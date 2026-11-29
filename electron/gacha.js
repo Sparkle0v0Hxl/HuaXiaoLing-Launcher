@@ -7,6 +7,8 @@ const { readImportGroups } = require('./gacha-import');
 const { loadGachaMeta, ENDFIELD_SLUG_ALIAS } = require('./gacha-meta');
 // 原神的抽卡记录没有 item_id，只能靠「名字 -> 观测枢图标」补头像
 const { loadIcons } = require('./gacha-icons');
+// 鸣潮的抽卡接口没有 icon 字段，用库街区 wiki 图鉴按名字补头像
+const { loadIcons: loadKuroIcons } = require('./kuro-icons');
 
 const GAME_DEFS = [
   {
@@ -188,7 +190,7 @@ const GAME_DEFS = [
 ];
 
 let sqlModule = null;
-let cache = { path: '', mtime: 0, metaAt: 0, data: null };
+let cache = { path: '', mtime: 0, metaAt: 0, iconsAt: 0, kuroIconsAt: 0, data: null };
 
 const META_TTL = 2 * 60 * 60 * 1000;
 const USER_AGENT =
@@ -406,11 +408,13 @@ function categoryOf(def, row) {
     return 'standard';
   }
   const type = Number(row.GachaType);
-  if (isStandardRow(def, row)) return 'standard';
   // 邦布频段是独立抽卡池，优先于武器判断
   if ((def.bangbooBanners || []).includes(type) || itemKind(def, row) === 'bangboo') return 'bangboo';
-  if (itemKind(def, row) === 'weapon') return 'weapon';
-  if ((def.weaponBanners || []).includes(type)) return 'weapon';
+  // 武器池优先于标准池：鸣潮的「武器常驻」池（类型 4）同时出现在 standard
+  // 和 weaponBanners 里，若先判 standard 会永远归入常驻，轮不到武器分类。
+  // 其余游戏的标准池与武器/邦布池互不重叠，调换顺序不改变它们的归类。
+  if (itemKind(def, row) === 'weapon' || (def.weaponBanners || []).includes(type)) return 'weapon';
+  if (isStandardRow(def, row)) return 'standard';
   return 'character';
 }
 
@@ -671,6 +675,13 @@ async function loadGachaHistory(dbPath, metaCachePath, force = false, importsPat
     force
   ).catch(() => null);
   const genshinIconsAt = genshinIcons ? Number(genshinIcons.updatedAt || 0) : 0;
+  // 鸣潮的抽卡接口不返回图标，用库街区 wiki 图鉴按名字补头像。
+  // 拉不到就是 null，下面跳过补图标，不影响其它游戏。
+  const kuroIcons = await loadKuroIcons(
+    path.join(path.dirname(metaCachePath), 'kuro-icons.json'),
+    force
+  ).catch(() => null);
+  const kuroIconsAt = kuroIcons ? Number(kuroIcons.updatedAt || 0) : 0;
 
   if (
     !force &&
@@ -679,6 +690,7 @@ async function loadGachaHistory(dbPath, metaCachePath, force = false, importsPat
     cache.importMtime === importMtime &&
     // 图鉴更新过（新角色上线）就得重算，否则新抽到的角色没有头像
     cache.iconsAt === genshinIconsAt &&
+    cache.kuroIconsAt === kuroIconsAt &&
     cache.data &&
     Date.now() - cache.metaAt < META_TTL
   ) {
@@ -788,6 +800,24 @@ async function loadGachaHistory(dbPath, metaCachePath, force = false, importsPat
           }
         }
       }
+      /*
+       * 鸣潮的抽卡接口不返回 icon 字段，和原神一样靠名字去图鉴对一遍。
+       * 数据源是库街区 wiki 图鉴（kuro-icons），拉不到就跳过，不能因为
+       * 图鉴接口挂了让抽卡页打不开。
+       */
+      if (def.key === 'wutheringwaves' && kuroIcons) {
+        const icons = kuroIcons;
+        for (const row of unique) {
+          if (row.icon) continue;
+          const name = String(row.Name || '').trim();
+          if (!name) continue;
+          const isWeapon = String(row.ItemType || '') === '武器' || String(row.ItemType || '') === '2';
+          const icon = isWeapon
+            ? icons.weapon?.[name] || icons.character?.[name] || ''
+            : icons.character?.[name] || icons.weapon?.[name] || '';
+          if (icon) row.icon = icon;
+        }
+      }
       games.push({
         key: def.key,
         name: def.name,
@@ -812,6 +842,7 @@ async function loadGachaHistory(dbPath, metaCachePath, force = false, importsPat
       importMtime,
       metaAt: meta.updatedAt,
       iconsAt: genshinIconsAt,
+      kuroIconsAt,
       data,
     };
     return data;

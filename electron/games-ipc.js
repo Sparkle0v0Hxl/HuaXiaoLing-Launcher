@@ -932,7 +932,14 @@ function installGamesIpc(ctx) {
             /* 记账失败不影响已经起来的游戏 */
           }
           writeLaunchLog(`launch ${id}: 蓝色星原启动成功 pid=${azurResult.pid || 0}`);
-          return { handled: true, result: { ok: true, pid: azurResult.pid, official: true, managed: true } };
+          /*
+           * 返回扁平结构（ok/error 直接在顶层），与终末地/鸣潮等其它分支一致。
+           * 蓝色星原曾返回 `{ handled: true, result: {...} }` 的嵌套结构，
+           * 而 preload 的 launch 直接透传、前端读的是 `result.ok / result.error`，
+           * 于是 ok/error 全为 undefined，前端只能显示 toast 默认的「操作失败，请重试」
+           * （2026-11-28 报障）。
+           */
+          return { ok: true, pid: azurResult.pid, official: true, managed: true };
         }
 
         launching.delete(id);
@@ -940,12 +947,9 @@ function installGamesIpc(ctx) {
         writeLaunchLog(`launch ${id}: 蓝色星原启动失败：${azurMsg}`);
         /* 已经替用户把官方启动器打开了，就到此为止，不要退回旧链路再起一次 */
         if (azurResult && (azurResult.reason === 'need-elevation' || azurResult.reason === 'manual-required')) {
-          return {
-            handled: true,
-            result: { ok: false, manualOpened: true, reason: azurResult.reason, error: azurMsg },
-          };
+          return { ok: false, manualOpened: true, reason: azurResult.reason, error: azurMsg };
         }
-        return { handled: true, result: { ok: false, error: azurMsg } };
+        return { ok: false, error: azurMsg };
       }
       if (game.builtinKey === 'endfield' && !getRunning().has(id)) {
         // 所有渠道统一先走自动生成：该渠道的独立运行时已建好且签名未变就只复用（很快），

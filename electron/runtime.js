@@ -400,14 +400,17 @@ async function placeOneFile({ rel, full, destination, shouldCopy }) {
    * 替换掉的旧文件」，即使断电也只是丢一个待替换文件，不是丢数据）。
    */
 
+  /* 记录链接失败原因，便于诊断「硬链接卡住 / 实际在复制」。 */
+  let linkFailureReason = '';
   /** 建一个硬链接到临时名，成功返回临时路径，失败返回 ''。 */
   const linkToTemp = async () => {
     const tmp = `${destination}.hxl-new-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     try {
       await fsp.link(full, tmp);
       return tmp;
-    } catch {
+    } catch (error) {
       try { await fsp.rm(tmp, { force: true }); } catch { /* ignore */ }
+      linkFailureReason = error && error.code ? error.code : (error && error.message) || 'unknown';
       return '';
     }
   };
@@ -478,7 +481,7 @@ async function placeOneFile({ rel, full, destination, shouldCopy }) {
    * ── 需要链接的：先探这个盘支不支持硬链接 ──
    * 不支持（FAT32/exFAT）就直接拷贝，省掉每个文件一次必然失败的尝试。
    */
-  if (!canHardlink(full)) {
+  if (!canHardlink(full, destination)) {
     const tmp = await copyToTemp();
     await commitTemp(tmp);
     return 'copy';
@@ -491,10 +494,12 @@ async function placeOneFile({ rel, full, destination, shouldCopy }) {
     return 'link';
   }
 
-  // 链接建不出来：退化成拷贝（同样走临时名 + 原子提交）
+  // 链接建不出来：退化成拷贝（同样走临时名 + 原子提交）。
+  // 与 shouldCopy / 盘不支持硬链接的「预期拷贝」区分开，便于诊断
+  // 「硬链接卡住 / 实际在复制」这类问题。
   const copyTmp = await copyToTemp();
   await commitTemp(copyTmp);
-  return 'copy';
+  return 'link-fallback-copy';
 }
 
 /** 下载中间态后缀：这些文件永远不该被硬链或复制（半成品，链过去就是共享一个残缺 inode）。 */
@@ -532,9 +537,21 @@ function volumeKey(p) {
  * @param {string} p
  * @returns {boolean}
  */
-function canHardlink(p) {
+function canHardlink(p, targetPath) {
   const key = volumeKey(p);
   if (!key) return false;
+  /*
+   * 硬链接的硬限制是「源与目标必须同卷」：跨卷时 fs.link 一定失败（EXDEV）。
+   * 以前只探测源盘支不支持硬链接，跨卷场景下每个文件都要先 link 失败一次、
+   * 再退化成全量复制。原神这类客户端文件多（5000+ 个、上百 GB），跨卷时
+   * 就是「每个文件先失败再复制」的双重开销，界面还显示「硬链接」阶段，
+   * 看起来就是卡死 / 不是真在硬链接。这里先判同卷，跨卷直接判「不能链」，
+   * 让 placeOneFile 直接走预期拷贝路径。
+   */
+  if (targetPath) {
+    const targetKey = volumeKey(targetPath);
+    if (targetKey && targetKey !== key) return false;
+  }
   if (volumeHardlinkCache.has(key)) return volumeHardlinkCache.get(key);
 
   let ok = false;
@@ -758,6 +775,7 @@ async function hardlinkTree({
   let processed = 0;
   let linked = 0;
   let copied = 0;
+  let linkFailed = 0;
   let lastEmit = 0;
   const placedFiles = collectPlaced ? [] : null;
   /*
@@ -903,6 +921,7 @@ async function hardlinkTree({
 
     if (placed === 'copy') copied += 1;
     else if (placed === 'reuse') { reused += 1; reusedBytes += Number(file.size) || 0; linked += 1; }
+    else if (placed === 'link-fallback-copy') { copied += 1; linkFailed += 1; }
     else linked += 1;
     /*
      * 收集落位清单（rel + 是链还是拷）。
@@ -924,6 +943,7 @@ async function hardlinkTree({
         total: effective.length,
         linked,
         copied,
+        linkFailed,
         bytesDone,
         totalBytes,
         current: file.rel,
@@ -938,13 +958,28 @@ async function hardlinkTree({
       total: effective.length,
       linked,
       copied,
+      linkFailed,
       bytesDone: totalBytes,
       totalBytes,
       current: '',
     });
   }
+  /*
+   * 硬链接大量失败时明确提示：界面上还显示「硬链接」阶段，实际在全量复制，
+   * 用户看到的就是「卡住 / 不是真在硬链接」。链接失败常见原因：源目录不可写
+   * （普通权限装在 Program Files）、跨卷（目标盘与源盘不同卷）、文件被占用。
+   */
+  if (linkFailed > 0) {
+    const ratio = effective.length ? linkFailed / effective.length : 0;
+    if (ratio >= 0.5) {
+      console.warn(
+        `[runtime] 硬链接大量失败（${linkFailed}/${effective.length}，已退化为全量复制，耗时会显著增加；` +
+        `常见原因：源目录不可写 / 跨卷 / 文件被占用，请检查权限与目标盘是否同卷）`
+      );
+    }
+  }
   // 记账落盘由调用方在最终路径确定后调 recordPlacedFiles 负责，这里不再处理。
-  const out = { total: effective.length, processed, linked, copied, reused, reusedBytes, totalBytes, skipped, skippedBytes };
+  const out = { total: effective.length, processed, linked, copied, linkFailed, reused, reusedBytes, totalBytes, skipped, skippedBytes };
   if (placedFiles) out.placedFiles = placedFiles;
   return out;
 }
@@ -965,6 +1000,7 @@ function recordPlacedFiles(placedFiles, finalRoot, meta = {}) {
   if (!Array.isArray(placedFiles) || !placedFiles.length) return result;
   if (!finalRoot || !meta.gameKey) return result;
   for (const item of placedFiles) {
+      if (isMutableIndexFile(item.rel)) continue;
     try {
       gameFileDb.upsert({
         path: path.join(finalRoot, item.rel),
@@ -1016,6 +1052,7 @@ async function recordPlacedFilesAsync(placedFiles, finalRoot, meta = {}, options
   for (let i = 0; i < placedFiles.length; i += 1) {
     if (signal && signal.cancelled) break;
     const item = placedFiles[i];
+      if (isMutableIndexFile(item.rel)) continue;
     const abs = path.join(finalRoot, item.rel);
     try {
       gameFileDb.upsert({

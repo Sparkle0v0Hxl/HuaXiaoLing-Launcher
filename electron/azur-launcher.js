@@ -215,17 +215,20 @@ function findLauncherForChannel(channelCode, customPath) {
     return { ok: false, error: '没找到蓝色星原官方启动器（launcher.exe）。请在设置里指定它的位置。' };
   }
 
-  /* 按渠道号匹配：读每个候选的 res/app_config.dat */
-  if (channelCode) {
-    let cutils = null;
-    try {
-      /* 用任意一个候选的原生模块都能解（全渠道通用） */
-      const mod = require('./azur-channel');
-      cutils = mod.loadCutils(candidates[0].dir);
-    } catch {
-      cutils = null;
-    }
-    if (cutils) {
+   /* 按渠道号匹配：读每个候选的 res/app_config.dat */
+   if (channelCode) {
+     let cutils = null;
+     /* 逐个候选目录尝试加载解密模块（不同启动器目录下原生模块状态可能不同） */
+     for (const item of candidates) {
+       try {
+         const mod = require('./azur-channel');
+         cutils = mod.loadCutils(item.dir);
+         if (cutils) break;
+       } catch {
+         cutils = null;
+       }
+     }
+     if (cutils) {
       for (const item of candidates) {
         const file = path.join(item.dir, 'res', 'app_config.dat');
         try {
@@ -245,11 +248,22 @@ function findLauncherForChannel(channelCode, customPath) {
           `没有找到 ${channelCode} 渠道的官方启动器。` +
           '请先安装一次该渠道的官方启动器（启动器里那份渠道配置必须由官方安装写入）。',
       };
-    }
-  }
+     }
+     /* 拿不到解密模块：无法确认渠道归属。
+        只有一个候选时不存在选错，可以兜底；多个候选时静默退回会「切了 B服 却起官服」。 */
+     if (candidates.length <= 1) {
+       return { ok: true, exe: candidates[0].exe, dir: candidates[0].dir, channelCode: '' };
+     }
+     return {
+       ok: false,
+       error:
+         `无法确认哪个启动器对应 ${channelCode} 渠道（渠道配置解密模块加载失败）。` +
+         '请先安装一次该渠道的官方启动器，或在设置里指定启动器的位置。',
+     };
+   }
 
-  /* 没有渠道要求 / 拿不到解密模块：退回第一个 */
-  return { ok: true, exe: candidates[0].exe, dir: candidates[0].dir, channelCode: '' };
+   /* 没有渠道要求：退回第一个 */
+   return { ok: true, exe: candidates[0].exe, dir: candidates[0].dir, channelCode: '' };
 }
 
 /**
@@ -336,18 +350,31 @@ async function launchViaAzurLauncher(options = {}) {
     return { ok: false, error: `启动官方启动器失败：${error.message}` };
   }
 
-  /* 等 CDP */
-  onProgress('正在连接官方启动器…');
-  const target = await waitCdp(port, 60000);
-  if (!target) {
-    return {
-      ok: false,
-      reason: 'need-elevation',
-      error:
-        '官方启动器起来了，但没能连上它的调试接口（可能 UAC 被拒绝，或安全软件拦了）。' +
-        '请在弹 UAC 时点「是」；如果反复失败，请手动打开蓝色星原官方启动器，在里面点「开始游戏」。',
-    };
-  }
+   /* 等 CDP */
+   onProgress('正在连接官方启动器…');
+   const target = await waitCdp(port, 60000);
+   if (!target) {
+     /* 区分「启动器还在但暂时连不上」与「启动器根本没起来」：
+        前者常见于启动器正在更新/下载资源，此时 CDP 页面可能还没就绪。 */
+     const launcherAlive = pidsOf(LAUNCH_PROCESS).length > 0;
+     if (launcherAlive) {
+       onLog('[azur] 等待 CDP 超时，但启动器进程仍在运行（可能在更新/下载资源）');
+       return {
+         ok: false,
+         reason: 'launcher-busy',
+         error:
+           '官方启动器正在运行，但暂时连不上它的调试接口（可能正在更新或下载资源）。' +
+           '请稍候片刻再试，或在启动器里手动点「开始游戏」。',
+       };
+     }
+     return {
+       ok: false,
+       reason: 'need-elevation',
+       error:
+         '官方启动器没能正常启动（可能 UAC 被拒绝，或安全软件拦了）。' +
+         '请在弹 UAC 时点「是」；如果反复失败，请手动打开蓝色星原官方启动器，在里面点「开始游戏」。',
+     };
+   }
   onLog(`[azur] CDP 已连接 ${target.url.slice(0, 80)}`);
 
   let cdp;

@@ -15,7 +15,11 @@ const { loadGachaMeta } = require('./gacha-meta');
 const { syncGacha, extractUrlFromCache } = require('./gacha-sync');
 const nteTool = require('./nte-tool');
 const nteCapture = require('./nte-capture');
-const { syncEndfieldGacha, readTokenFromLog } = require('./endfield-gacha');
+const {
+  syncEndfieldGacha,
+  readTokenFromLog,
+  readTokenFromAccount,
+} = require('./endfield-gacha');
 const miyoushe = require('./miyoushe-login');
 const { importUigf, importsPath } = require('./gacha-import');
 
@@ -166,12 +170,23 @@ function installGachaIpc(ctx) {
           }
         }
         if (!auth?.token) {
+          // 日志这条路在游戏 SDK 2026-10-15 更新后对新用户失效（日志不再写
+          // u8_token）。改从花筱灵本地已登录的鹰角账号自动换终末地 u8_token，
+          // 用户无需任何额外操作。
+          try {
+            const fromAccount = await readTokenFromAccount(app.getPath('userData'));
+            if (fromAccount?.token) auth = fromAccount;
+          } catch {
+            /* 没登录鹰角账号 / 网络失败时忽略，继续走 needLogin */
+          }
+        }
+        if (!auth?.token) {
           // 只有真正拿不到 token 才需要用户介入。
           // Electron 的 invoke 会丢掉自定义 error.code，所以用结构化结果返回。
           return {
             ok: false,
             needLogin: true,
-            error: '没有读到终末地抽卡凭据。请先在游戏里打开一次「抽卡记录」页面，再回来点同步；如果仍然失败，再选择网页登录。',
+            error: '没有读到终末地抽卡凭据。请确认花筱灵启动器已登录鹰角账号，或在游戏里打开一次「抽卡记录」页面，再回来点同步。',
           };
         }
         try {

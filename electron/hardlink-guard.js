@@ -53,6 +53,31 @@ $list | ConvertTo-Json -Compress`;
   }
 }
 
+/**
+ * 通用辅助进程名：崩溃处理器 / 崩溃上报 / 平台注入器这类程序。
+ *
+ * 这些程序**不属于任何具体游戏**：只要机器上有同类游戏（甚至别的软件）在跑，
+ * 就可能带起它们。如果拿根目录里的同名 exe 去 tasklist 查，会把「别的游戏
+ * 带起来的崩溃处理器」误判成「本游戏在运行」，导致硬链接被无谓拒绝。
+ *
+ * 蓝色星原客户端第一层就有 `UnityCrashHandler64.exe`（Unity 通用崩溃处理器），
+ * 任何 Unity 游戏在跑都会带起它，是 2026-11-28 报障的直接原因。
+ */
+const GENERIC_HELPER_NAMES = new Set([
+  'unitycrashhandler',
+  'unitycrashhandler64',
+  'unitycrashhandler32',
+  'crashpad_handler',
+  'crashpadhandler',
+  'werfault',
+  'werfaultui',
+  'wercore',
+  'wersvc',
+  'dwm',
+  'explorer',
+  'audiodg',
+]);
+
 /** 兜底：拿根目录第一层的 exe 名字，用 tasklist 查同名进程。 */
 function listProcessesByNames(root) {
   const dir = String(root || '');
@@ -61,7 +86,8 @@ function listProcessesByNames(root) {
     names = fs
       .readdirSync(dir, { withFileTypes: true })
       .filter((e) => e.isFile() && /\.exe$/i.test(e.name))
-      .map((e) => e.name.replace(/\.exe$/i, ''));
+      .map((e) => e.name.replace(/\.exe$/i, ''))
+      .filter((name) => !GENERIC_HELPER_NAMES.has(String(name).toLowerCase()));
   } catch {
     return [];
   }

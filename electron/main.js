@@ -6232,6 +6232,8 @@ const ARKNIGHTS_CHANNEL_FILES = [
 ];
 /** 只有 B服 才有的两样：官服运行时里绝不能残留。 */
 const ARKNIGHTS_BILIBILI_ONLY = ['PCGameSDK.dll', 'BLPlatform64'];
+/** 官服专属件：只有官服客户端才有，B服 运行时里绝不能残留。 */
+const ARKNIGHTS_OFFICIAL_ONLY = ['hgsdk.dll', 'sdkdata'];
 /** 切到 B服 时要用渠道件铺进去的全部条目。 */
 const ARKNIGHTS_BILIBILI_PAYLOAD = [...ARKNIGHTS_CHANNEL_FILES, ...ARKNIGHTS_BILIBILI_ONLY];
 /** 国服的两个渠道共用同一套安装目录；国际服 / 台服是各自独立的客户端。 */
@@ -6490,6 +6492,13 @@ async function ensureArknightsRuntime(game, server, options = {}) {
     fs.existsSync(path.join(server.root, name))
   );
   if (server.channel === 'bilibili') {
+    // B服 运行时里不能残留官服专属件（hgsdk.dll、sdkdata），否则会带着鹰角官方 SDK 启动
+    for (const name of ARKNIGHTS_OFFICIAL_ONLY) {
+      await fsp.rm(path.join(runtime.target, ...arknightsSegments(name)), {
+        recursive: true,
+        force: true,
+      });
+    }
     const packDir = baseIsBilibili ? '' : await ensureArknightsBilibiliPack(emit).catch(() => '');
     const missing = [];
     for (const name of ARKNIGHTS_BILIBILI_PAYLOAD) {
@@ -6529,7 +6538,7 @@ async function ensureArknightsRuntime(game, server, options = {}) {
     if (baseIsBilibili) {
       const packDir = await ensureArknightsOfficialPack(emit).catch(() => '');
       if (packDir) {
-        for (const name of ARKNIGHTS_CHANNEL_FILES) {
+        for (const name of [...ARKNIGHTS_CHANNEL_FILES, ...ARKNIGHTS_OFFICIAL_ONLY]) {
           await placeArknightsChannelFile(runtime.target, packDir, name);
         }
         emit({ phase: 'link', processed: 1, total: 1, current: '官服渠道文件已按官方清单补齐' });
