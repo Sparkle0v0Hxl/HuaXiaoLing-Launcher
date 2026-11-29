@@ -1,35 +1,32 @@
 {
-  "version": "2.14.0",
-  "title": "花筱灵启动器 2.14.0",
-  "date": "2026-11-26",
+  "version": "2.14.1",
+  "title": "花筱灵启动器 2.14.1",
+  "date": "2026-11-29",
   "notes": [
     "未签名程序：升级前请先把安装目录整个（重点是 resources 子目录）加进杀毒软件排除项，否则更新包可能被拦截或隔离。",
-    "2.14.0。",
-    "新增：蓝色星原：旅谣，官服与B服一键切换。",
-    "新增：蓝原启动走官方启动器托管，不伪造父进程。",
-    "新增：蓝原B服渠道件自愈，86条自动补齐。",
-    "新增：自绘安装器，体积降到约175MB。",
-    "新增：卸载改为程序内置窗口，只保留data。",
-    "新增：运行时一致性检查，区分版本差异与真损坏。",
-    "新增：热更层善后，只对终末地生效，米哈游三款不动。",
-    "改进：卸载入口统一指向新窗口，清理旧残留。",
-    "改进：硬链接加进程探活与占用探测，运行中不写坏。",
-    "改进：全部素材转WebP，界面不变体积更小。",
-    "改进：设置页补管理员状态显示，一眼看到当前权限。",
-    "修复：管理员判定改三路探测，解决死不提权。",
-    "修复：终末地官方托管超时，改由脚本自己设环境。",
-    "修复：终末地预下载字段名笔误，不再全量重下。",
-    "修复：音乐搜索加单曲与歌单分类，长歌名不再溢出。",
-    "修复：音乐模块循环依赖，搜索换源取地址恢复。",
-    "修复：星铁与绝区零国际服被判官服，改多字段判定。",
-    "清理：同步脚本备份只留最近3份，不再堆满磁盘。"
+    "2.14.1。",
+    "修复：终末地抽卡改账号兜底，日志失效也能同步。",
+    "修复：原神硬链接跨盘退化复制，不再卡死。",
+    "修复：硬链接守卫不再把崩溃处理器误判为在运行。",
+    "修复：明日方舟官服与B服切服不再残留或缺SDK。",
+    "修复：鸣潮抽卡补角色武器图标，分类修正。",
+    "修复：蓝色星原启动与记账误判等一批问题。"
   ],
-  "url": "https://github.com/Sparkle0v0Hxl/HuaXiaoLing-Launcher/releases/download/v2.14.0/HuaXiaoLing-2.14.0-Portable.zip",
-  "sha256": "a6a2a3dc81089631c315f9554fe3b10195e49b1c44b8727e4b379fd4b379a4f1",
-  "size": 213424945,
+  "url": "https://github.com/Sparkle0v0Hxl/HuaXiaoLing-Launcher/releases/download/v2.14.1/HuaXiaoLing-2.14.1-Portable.zip",
+  "deltas": [
+    {
+      "from": "2.14.0",
+      "to": "2.14.1",
+      "url": "https://github.com/Sparkle0v0Hxl/HuaXiaoLing-Launcher/releases/download/v2.14.1/delta-2.14.0-to-2.14.1.zip",
+      "sha256": "32c40635bb710e01940d83fa57020239ad376c20a431681be434465323561027",
+      "size": 15068
+    }
+  ],
+  "sha256": "310e85d2b7a62bb2fd18d100bcde40a93219b10a3bb251fb24a498af307feece",
+  "size": 213432333,
   "sig": {
     "alg": "ed25519",
     "keyId": "dff6dc4c71f12733",
-    "value": "YXCBtwkUn9ZlvBKnnvYKaLp8VyXznBmwqgWdqFS5fWHhnrtvKs7gfz4pDdMbxEppROL2sV1e2YOfcz0+0yseBw=="
+    "value": "i3dRHHTtVTLAwRc2lLMbdbuMUreIk+ORP+hOznbE5+ZA6PRWBiHDfuGtsTfrmFAtepM5M9AWPCFn1XrKg8yOCg=="
   }
 }
