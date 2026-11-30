@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * 鸣潮抽卡记录的头像 / 立绘图鉴。
+ * 鸣潮抽卡记录的头像图鉴。
  *
  * 为什么需要这个模块：
  *   鸣潮抽卡接口（gmserver-api.aki-game2.com）返回的字段只有
@@ -9,20 +9,26 @@
  *   只靠抽卡接口本身拿不到任何图标。要画头像只能另找一份
  *  「名字 -> 图片」的对照表。
  *
- * 数据来源选了库街区（kurobbs.com）的鸣潮 WIKI 图鉴：
- *   1. 官方站点，角色图标全，用户确认「全都有，还是官方的」；
- *   2. 图鉴接口 /wiki/core/catalogue/item/getPage 返回条目含名称与图标。
+ * 数据来源是库街区（kurobbs.com）的鸣潮 WIKI 图鉴：
+ *   1. 官方站点，角色图标全（共鸣者 67、武器 125，含星级）；
+ *   2. 图鉴接口 /wiki/core/catalogue/item/getPage 返回条目的
+ *      content.contentUrl 就是图标。
+ *
+ * 接口协议（2026-11-30 抓库街区前端 bundle 实测确认）：
+ *   - 请求头必须带 wiki_type=9（鸣潮的库 id，走 header 不走 body）、
+ *     source=web、devcode=任意 32 位设备码；
+ *   - Content-Type 是 application/x-www-form-urlencoded（发 JSON 会「系统异常」）；
+ *   - 目录树 /wiki/core/catalogue/config/getTree 空表单，共鸣者目录 id=1105、
+ *     武器目录 id=1106；条目分页 {catalogueId, page, limit}；
+ *   - 不需要访问令牌。
  *
  * 缓存策略跟 gacha-icons.js 一致：落盘 + TTL，抓取失败就退回上一次缓存，
  * 绝不让抽卡页因为图鉴接口挂了而打不开。
- *
- * 说明：getPage 接口不需要访问令牌，但需要 wikiType 参数。本机 DNS
- * 对 kurobbs.com 不可达，接口返回结构基于库街区 wiki 图鉴接口族推断，
- * 已做多重字段名容错，需在可访问库街区的机器上验证。
  */
 
 const fsp = require('node:fs/promises');
 const path = require('node:path');
+const { randomUUID } = require('node:crypto');
 
 const BROWSER_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
@@ -30,19 +36,36 @@ const BROWSER_UA =
 /** 图鉴一天拉一次就够 —— 新角色上线当天重开一次就会带上。 */
 const ICON_TTL = 24 * 60 * 60 * 1000;
 
-const KUROBBS_HOST = 'https://api.kurubbs.com';
-/** 鸣潮在库街区 wiki 的库类型（getPage 的 wikiType 参数）。 */
-const WIKI_TYPE = 1;
+const KUROBBS_HOST = 'https://api.kurobbs.com';
+/** 鸣潮在库街区 wiki 的库 id（请求头 wiki_type）。战双是 2，鸣潮是 9。 */
+const WIKI_TYPE = 9;
+/** 库街区图鉴目录 id：共鸣者 / 武器（从 getTree 实测取到）。 */
+const CATALOGUE_CHARACTER = 1105;
+const CATALOGUE_WEAPON = 1106;
 
-async function fetchPost(url, body, timeout = 20000) {
-  const response = await fetch(url, {
+/** 设备码：库街区前端用 localStorage 存一个 32 位随机串，这里进程级生成一个即可。 */
+const DEV_CODE = randomUUID().replace(/-/g, '') + randomUUID().replace(/-/g, '').slice(0, 32);
+
+function formBody(params) {
+  return Object.entries(params || {})
+    .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`)
+    .join('&');
+}
+
+async function fetchPost(pathname, params, timeout = 20000) {
+  const response = await fetch(`${KUROBBS_HOST}${pathname}`, {
     method: 'POST',
     headers: {
       'user-agent': BROWSER_UA,
-      accept: 'application/json',
-      'content-type': 'application/json',
+      accept: 'application/json, text/plain, */*',
+      'content-type': 'application/x-www-form-urlencoded',
+      origin: 'https://wiki.kurobbs.com',
+      referer: 'https://wiki.kurobbs.com/',
+      wiki_type: String(WIKI_TYPE),
+      source: 'web',
+      devcode: DEV_CODE,
     },
-    body: JSON.stringify(body),
+    body: formBody(params),
     signal: AbortSignal.timeout(timeout),
   });
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
@@ -50,10 +73,9 @@ async function fetchPost(url, body, timeout = 20000) {
 }
 
 /**
- * 递归收集图鉴条目里的「名字 -> 图标」。
- * 接口返回结构可能改版（list/items/records 等字段名不一，data 等中间层
- * 可能是对象而非数组），这里递归所有对象/数组子节点，结构改版时不会
- * 直接失效。
+ * 从 getPage 的 records 里收集「名字 -> 图标」。
+ * 实测结构：data.results.records[]，每条 { name, content: { contentUrl, star } }。
+ * 保留对 list/items 等字段名的容错，结构改版时不直接失效。
  */
 function collectEntries(node, out) {
   if (Array.isArray(node)) {
@@ -61,15 +83,8 @@ function collectEntries(node, out) {
     return;
   }
   if (!node || typeof node !== 'object') return;
-  const name = node.name || node.title || node.itemName || node.item_name;
-  const icon =
-    node.icon ||
-    node.iconUrl ||
-    node.icon_url ||
-    node.image ||
-    node.cover ||
-    node.pic ||
-    node.imageUrl;
+  const name = node.name || node.title;
+  const icon = node.contentUrl || (node.content && node.content.contentUrl);
   if (typeof name === 'string' && typeof icon === 'string' && name && icon) {
     const key = name.trim();
     if (key && !out[key]) out[key] = icon;
@@ -82,18 +97,35 @@ function collectEntries(node, out) {
   }
 }
 
-async function fetchCatalogue() {
-  const json = await fetchPost(`${KUROBBS_HOST}/wiki/core/catalogue/item/getPage`, {
-    wikiType: WIKI_TYPE,
-    page: 1,
-    size: 200,
-  });
-  // 库街区接口可能用 code 或 status 表示结果，都认。
-  const code = json.code !== undefined ? json.code : json.status;
-  if (code !== 0) throw new Error(json.msg || json.message || `code ${code}`);
+/** 拉某个目录的全部条目（分页拉到完）。 */
+async function fetchCataloguePage(catalogueId) {
   const out = {};
-  collectEntries(json.data, out);
+  for (let page = 1; page <= 20; page += 1) {
+    const json = await fetchPost('/wiki/core/catalogue/item/getPage', {
+      catalogueId,
+      page,
+      limit: 100,
+    });
+    const code = json.code !== undefined ? json.code : json.status;
+    if (code !== 200 && code !== 0) throw new Error(json.msg || json.message || `code ${code}`);
+    const results = json.data && json.data.results;
+    const records = (results && (results.records || results.list || results.items)) || [];
+    collectEntries(records, out);
+    const total = Number(results && results.total) || 0;
+    const pages = Number(results && results.pages) || 0;
+    if (records.length === 0) break;
+    if (pages > 0 && page >= pages) break;
+    if (!pages && records.length < 100) break;
+  }
   return out;
+}
+
+async function fetchCatalogue() {
+  const [character, weapon] = await Promise.all([
+    fetchCataloguePage(CATALOGUE_CHARACTER),
+    fetchCataloguePage(CATALOGUE_WEAPON),
+  ]);
+  return { character, weapon };
 }
 
 function emptyIcons() {
@@ -123,15 +155,16 @@ async function refresh(cachePath) {
   });
 
   if (catalogue) {
-    // 库街区图鉴的角色与武器都在同一份条目里，靠名称匹配；这里把条目
-    // 同时放进两张表，decorateRecords 会按 ItemType 决定优先查哪张。
-    icons.character = catalogue;
-    icons.weapon = catalogue;
+    icons.character = catalogue.character || {};
+    icons.weapon = catalogue.weapon || {};
   }
   icons.updatedAt = Date.now();
 
   // 一个都没拉到就别覆盖旧缓存 —— 网络抖一下不该把头像全清空
-  if (!catalogue) {
+  if (
+    !catalogue ||
+    (Object.keys(icons.character).length === 0 && Object.keys(icons.weapon).length === 0)
+  ) {
     const cached = await readCache(cachePath);
     if (cached) return cached;
     return icons;

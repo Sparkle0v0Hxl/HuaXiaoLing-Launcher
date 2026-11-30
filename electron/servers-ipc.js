@@ -1,4 +1,4 @@
-﻿'use strict';
+'use strict';
 
 const { ipcMain, app, shell, dialog } = require('electron');
 const path = require('node:path');
@@ -164,23 +164,27 @@ function installServersIpc(ctx) {
       if (serverPath) {
         if (!targetExists(serverPath)) throw new Error('这个启动程序不存在');
         /*
-         * 2026-11-17（）：
-         * 内置渠道的行不许指向另一个渠道的客户端目录。
+         * 2026-11-30：用户手选的启动程序，一律按用户的选择为准，不再拦截。
          *
-         * 客户端的 config.ini 是它自己写的身份声明 —— 第三方三服切换器把官服目录
-         * 改成 cps=bilibili 之后，这个目录其实还是官服那份。写进 B服 行就变成
-         * 「两个渠道共用一个目录」，切服时渠道配置、登录态、画质包全串。
-         * 自定义服务器（custom）不受限制：那是用户自己指的路。
+         * 原来这里会读 config.ini 判渠道，和这一行不一致就 throw 拒绝。本意是防
+         * 第三方切换器改 ini 导致串目录，但把「用户明确手选另一个 exe」也挡了：
+         * 自动识别把服务器认错行，用户想手动纠正，却被一句「这是xx服的客户端」
+         * 堵死 —— 认错了又不让改（2026-11-30 报障）。
+         *
+         * 现在：渠道标签以用户放置的这一行为准，记下 channelOverride 让后面的
+         * 渠道体检 / repairServerChannels 不要再来「纠正」它；再给调用方一条
+         * 警告（warning 字段，不抛错），前端可以提示「这个目录看起来是 xx 服」。
          */
+        let warning = '';
         if (server.channel && server.channel !== 'custom') {
           const resolved = clientChannel.resolveChannelFromRoot(path.dirname(serverPath));
           if (resolved.channel && resolved.channel !== server.channel) {
             const other = (game.servers || []).find((item) => item.channel === resolved.channel);
-            throw new Error(
-              `这个目录是${other ? other.name : clientChannel.channelLabel(resolved.channel)}的客户端，不能填到${server.name}这一行。` +
-                `每个渠道要一份独立目录：请点「硬链接生成一份」，或者把这一行留空、用另一个目录。`
-            );
+            warning =
+              `这个目录看起来是${other ? other.name : clientChannel.channelLabel(resolved.channel)}的客户端，` +
+              `已按你的选择保存到「${server.name}」。`;
           }
+          server.channelOverride = true;
         }
         server.path = serverPath;
         server.confirmed = true;
@@ -215,7 +219,7 @@ function installServersIpc(ctx) {
       ensureServers(game);
       await getStore().saveNow();
       pushState(true);
-      return publicGame(game);
+      return { ...publicGame(game), warning };
     });
 
     ipcMain.handle('servers:clear-path', async (_event, input) => {
@@ -255,6 +259,8 @@ function installServersIpc(ctx) {
     });
 
     ipcMain.handle('servers:activate', async (_event, input) => {
+      const selectedGame = getStore().data.games.find(item => item.id === input?.gameId);
+      return require('./azur-switch').withChannelAction(selectedGame, 'switch', async () => {
       const game = getStore().data.games.find((item) => item.id === input?.gameId);
       if (!game) throw new Error('没有找到这个游戏');
       if (getRunning().has(game.id)) throw new Error('游戏正在运行，先结束进程再切换服务器');
@@ -464,10 +470,12 @@ function installServersIpc(ctx) {
        */
       if (game.builtinKey === 'azurpromilia') {
         const azurSwitch = require('./azur-switch');
+        const launcher = azurSwitch.resolveLauncher(getStore().data.settings || {});
+        if (!launcher.ok) throw new Error(launcher.error);
         const outcome = await azurSwitch.applyChannelToLauncher({
           userData: app.getPath('userData'),
           channel: String(server.channel || 'official'),
-          launcherDir: String((getStore().data.settings || {}).azurLauncherDir || '').trim() || undefined,
+          launcherDir: launcher.dir,
           onLog: (msg) => writeLaunchLog(msg),
         });
         if (!outcome.ok) {
@@ -493,6 +501,7 @@ function installServersIpc(ctx) {
         refreshPredownloadAfterSwitch(game).catch(() => {});
       }, 400);
       return publicGame(game);
+      });
     });
 
     ipcMain.handle('servers:link', async (_event, input) => {

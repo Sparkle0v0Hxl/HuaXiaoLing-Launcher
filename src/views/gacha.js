@@ -77,6 +77,16 @@ function gachaMidLabel(game) {
   return game.key === 'zzz' ? 'A级' : '4★';
 }
 
+/**
+ * 最高档标签的配色档：终末地 6★ 单独用红，其余最高档一律金。
+ *
+ * 方舟虽然也是六星制，但它的 6★ 一直是金色，跟着改红反而和游戏里的印象对不上，
+ * 所以只有终末地走红。
+ */
+function gachaHighTierClass(game) {
+  return game.key === 'endfield' ? 'is-six' : 'is-high';
+}
+
 /** 每个游戏的保底上限，用于垫数进度条；没有官方保底的按 90 兜底。 */
 function gachaPityCap(game) {
   /* 方舟六星保底 99 抽（官方规则），别套米哈游那套 90。 */
@@ -187,11 +197,41 @@ function gachaIsUp(name, pool, standardNames) {
   return true;
 }
 
+/*
+ * 名字列该留多宽。
+ *
+ * 早先名字列是写死的 84px：那个宽度是按四个字算的（「提弗洛斯」「欢迎来到银河」），
+ * 星铁的光锥名能到十个字——「当第一声「阿哈」响起」「让告别，更美一些」——84px
+ * 装四个半字，后面全被省略号吃掉，光锥名只能看半截。
+ *
+ * 但也不能让列宽跟着每行名字长短走，否则每行的进度条起点都不一样（见下面 CSS 注释）。
+ * 所以按「这张卡里最长的那一条」统一算一个宽度，卡内所有行共用：既不截断，条也对齐。
+ *
+ * 估算而不是实测：渲染时还没进 DOM，量不到真实宽度。12px 字号下全角字约 12px、
+ * 半角约 6.6px，够准了——算宽一点最多是进度条短几像素，算窄了才会截断。
+ */
+function gachaNameWidth(names) {
+  const wide = /[\u1100-\u115F\u2E80-\uA4CF\uAC00-\uD7A3\uF900-\uFAFF\uFE30-\uFE6F\uFF00-\uFF60\uFFE0-\uFFE6]/;
+  let max = 0;
+  for (const entry of names) {
+    const text = typeof entry === 'string' ? entry : entry.text;
+    if (!text) continue;
+    let w = 0;
+    for (const ch of String(text)) w += wide.test(ch) ? 12 : 6.6;
+    // 「up」「NEW」「歪」这些小标也占位，挂在名字右边，得一起算进去
+    if (typeof entry === 'object' && entry.badge) w += 26;
+    if (w > max) max = w;
+  }
+  return Math.min(160, Math.max(84, Math.ceil(max) + 2));
+}
+
 /** 一张池子统计卡：头部（池名 + 日期范围 + 总抽数）、四行统计、5★/4★ 切换、条形列表 */
 function gachaPoolCard(pool, label, poolData, game, standardNames) {
   const cap = gachaPityCap(game);
   const high = gachaHighLabel(game);
   const mid = gachaMidLabel(game);
+  // 统计区的最高档也跟着星级色走：终末地 6★ 红，其余金
+  const tierHighClass = gachaHighTierClass(game);
   const lowLabel = game.key === 'endfield' ? '4★' : game.key === 'zzz' ? 'B级' : '3★';
   const midLetter = mid.replace('★', '') || '4';
   const total = poolData.total || 0;
@@ -210,11 +250,14 @@ function gachaPoolCard(pool, label, poolData, game, standardNames) {
 
   // —— 5★ 列表：最上面一条是当前已垫，往下是每次出金（条长 = 该次垫抽，红条 = 吃到保底）——
   const rows5 = [];
+  // 名字列宽度：5★ 和 4★ 两栏共用同一个宽度，切栏时进度条不会横向跳一下
+  const nameW = [];
   if (pityCur) {
+    nameW.push('已垫');
     rows5.push(`
       <div class="gacha-prow">
         <span class="gacha-prow-av is-pity">垫</span>
-        <span class="gacha-prow-name is-muted">已垫</span>
+        <span class="gacha-prow-name is-muted"><span class="gacha-prow-name-text">已垫</span></span>
         <span class="gacha-prow-count">${pityCur}</span>
         <span class="gacha-prow-bar"><i class="is-soft" style="width:${Math.min(100, (pityCur / cap) * 100).toFixed(1)}%"></i></span>
       </div>`);
@@ -231,15 +274,35 @@ function gachaPoolCard(pool, label, poolData, game, standardNames) {
       : gachaIsUp(name, pool, standardNames)
         ? '<em class="gacha-prow-up">up</em>'
         : '';
+    nameW.push({ text: name, badge: !!badges });
     rows5.push(`
       <div class="gacha-prow" title="${esc(name)} · ${esc(item.banner || '')} · ${esc(String(item.time).slice(0, 10))} · ${pity} 抽">
         ${gachaAvatarHtml(item)}
-        <span class="gacha-prow-name">${esc(name)}${badges}</span>
+        <span class="gacha-prow-name"><span class="gacha-prow-name-text">${esc(name)}</span>${badges}</span>
         <span class="gacha-prow-count">${pity}</span>
         <span class="gacha-prow-bar"><i${pity >= hotAt ? ' class="is-hot"' : ''} style="width:${Math.min(100, (pity / cap) * 100).toFixed(1)}%"></i></span>
       </div>`);
   }
-  const list5 = rows5.join('') || `<p class="gacha-empty-line">这个池子还没有出过${esc(high)}</p>`;
+  /*
+   * 星铁这种几千抽的老号，角色池能出四五十个金，铺下来把整页撑成一条长条，
+   * 想看点别的数据得一路滚。
+   *
+   * 所以超过 8 行就先收进一个高 8 行的框里，框内自己滚（最近几次出金直接可见），
+   * 想看完整履历点「展开全部」把框放开。8 行是量出来的：框高正好 8×32px，
+   * 不含半行，看着不会像被截断。
+   */
+  const ROWS_CLIP = 8;
+  const rows5Overflow = rows5.length > ROWS_CLIP;
+  const expandLabel = `展开全部 ${rows5.length} 条`;
+  const list5 = rows5Overflow
+    ? `<div class="gacha-prow-scroll is-clipped">${rows5.join('')}</div>`
+    : rows5.join('') || `<p class="gacha-empty-line">这个池子还没有出过${esc(high)}</p>`;
+  // 展开按钮摆在 5★/4★ 切换条右边，只在 5★ 那一栏有；切到 4★ 时由 actions 隐藏
+  const moreBtn = rows5Overflow
+    ? `<button class="gacha-pool-more" data-action="gacha-pool-more" data-expand-label="${esc(expandLabel)}" aria-expanded="false">
+         <span class="gacha-pool-more-label">${esc(expandLabel)}</span>${icon('chevron-down', 'xs')}
+       </button>`
+    : '';
 
   // —— 4★ 列表：按名字聚合次数，条长 = 次数占比，取前 8；头像用真图，缺图回落字牌 ——
   const fourCount = new Map();
@@ -255,6 +318,8 @@ function gachaPoolCard(pool, label, poolData, game, standardNames) {
   }
   const fourTop = [...fourCount.entries()].sort((a, b) => b[1].count - a[1].count).slice(0, 8);
   const maxFour = fourTop.length ? fourTop[0][1].count : 0;
+  for (const [name] of fourTop) nameW.push(name);
+  const nameWidth = gachaNameWidth(nameW);
   const list4 = fourTop.length
     ? fourTop
         .map(([name, hit]) => {
@@ -264,7 +329,7 @@ function gachaPoolCard(pool, label, poolData, game, standardNames) {
           return `
       <div class="gacha-prow">
         ${avatar}
-        <span class="gacha-prow-name">${esc(name)}</span>
+        <span class="gacha-prow-name"><span class="gacha-prow-name-text">${esc(name)}</span></span>
         <span class="gacha-prow-count">${hit.count}</span>
         <span class="gacha-prow-bar"><i class="is-four" style="width:${((hit.count / maxFour) * 100).toFixed(1)}%"></i></span>
       </div>`;
@@ -273,7 +338,7 @@ function gachaPoolCard(pool, label, poolData, game, standardNames) {
     : `<p class="gacha-empty-line">这个池子还没有${esc(mid)}记录</p>`;
 
   return `
-    <section class="gacha-pool-card" data-pool="${esc(pool)}">
+    <section class="gacha-pool-card" data-pool="${esc(pool)}" style="--prow-name-w:${nameWidth}px">
       <header class="gacha-pool-head">
         <div class="gacha-pool-title">
           <strong>${esc(label)}</strong>
@@ -282,14 +347,17 @@ function gachaPoolCard(pool, label, poolData, game, standardNames) {
         <div class="gacha-pool-total">${total}<small>抽</small></div>
       </header>
       <div class="gacha-pool-stats">
-        <div class="gacha-pstat"><span class="k is-high">${esc(high)} 平均</span><span class="v">${avg || '—'}${avg ? ` <em>/ 最快 ${poolData.luckiest || '—'} 抽</em>` : ''}</span></div>
-        <div class="gacha-pstat"><span class="k is-high">${esc(high)} 统计</span><span class="v">${five} <em>[${pct(five)}%]</em></span></div>
+        <div class="gacha-pstat"><span class="k ${tierHighClass}">${esc(high)} 平均</span><span class="v">${avg || '—'}${avg ? ` <em>/ 最快 ${poolData.luckiest || '—'} 抽</em>` : ''}</span></div>
+        <div class="gacha-pstat"><span class="k ${tierHighClass}">${esc(high)} 统计</span><span class="v">${five} <em>[${pct(five)}%]</em></span></div>
         <div class="gacha-pstat"><span class="k is-mid">${esc(mid)} 统计</span><span class="v">${four} <em>[${pct(four)}%]</em></span></div>
         <div class="gacha-pstat"><span class="k is-low">${esc(lowLabel)} 统计</span><span class="v">${low} <em>[${pct(low)}%]</em></span></div>
       </div>
-      <div class="gacha-pool-switch">
-        <button class="gacha-pool-tab active" data-action="gacha-pool-tab" data-tier="5">${esc(high)}</button>
-        <button class="gacha-pool-tab" data-action="gacha-pool-tab" data-tier="4">${esc(mid)}</button>
+      <div class="gacha-pool-bar">
+        <div class="gacha-pool-switch">
+          <button class="gacha-pool-tab ${gachaHighTierClass(game)} active" data-action="gacha-pool-tab" data-tier="5">${esc(high)}</button>
+          <button class="gacha-pool-tab is-mid" data-action="gacha-pool-tab" data-tier="4">${esc(mid)}</button>
+        </div>
+        ${moreBtn}
       </div>
       <div class="gacha-pool-rows is-on" data-tier="5">${list5}</div>
       <div class="gacha-pool-rows" data-tier="4">${list4}</div>
@@ -492,6 +560,13 @@ function gachaOverview(user, game, scope = 'all') {
    * 方舟的池子是常驻 / 限定 / 中坚三类，跟米哈游那套角色/武器/邦布完全不同，
    * 强行套用只会让「限定寻访」显示成「角色池」、常驻和限定垫数混在一起。
    */
+  /*
+   * 星铁的联动跃迁（Fate[UBW]）单开一栏。
+   *
+   * 官方口径里联动跃迁的保底和常规跃迁完全独立，并进角色池会把两套保底混成
+   * 一条垫数，显示的「已垫」既不是联动池的也不是主池的。所以只要这号抽过联动，
+   * 就多摆一张卡；没抽过的账号看不到它，不占地方。
+   */
   const POOLS = game.key === 'arknights'
     ? [
       ['limited', '限定寻访'],
@@ -503,6 +578,7 @@ function gachaOverview(user, game, scope = 'all') {
       ['weapon', '武器池'],
       ['standard', '常驻池'],
       ['bangboo', '邦布池'],
+      ['collab', '联动跃迁'],
     ];
   const cardHtml = ([key, label]) => {
     if (!bucket[key]) return '';
@@ -680,6 +756,7 @@ function gachaView2() {
         ['weapon', '武器池', (bucket.weapon && bucket.weapon.total) || 0],
         ['standard', '常驻池', (bucket.standard && bucket.standard.total) || 0],
         ['bangboo', '邦布池', (bucket.bangboo && bucket.bangboo.total) || 0],
+        ['collab', '联动跃迁', (bucket.collab && bucket.collab.total) || 0],
       ]
     ).filter(([key, , total]) => key === 'all' || total > 0)
     : [];
@@ -2457,7 +2534,24 @@ async function runGachaSync(kind) {
   setBusy(true);
   if (errorBox) errorBox.textContent = "";
   try {
-    const result = await api.gacha.sync(game.id, undefined, options);
+    let result = await api.gacha.sync(game.id, undefined, options);
+    /*
+     * 终末地：主进程读不到游戏日志里的抽卡凭据时会回 needLogin，而不是直接报错。
+     * 这里必须接住并弹内置浏览器网页登录 —— 以前这段兜底只写在旧弹窗
+     * openGachaSyncModal() 里，而抽卡页「同步」早就改成走本函数（四项菜单），
+     * 于是终末地点「从网页缓存获取」只会看到一句「没有读到抽卡凭据」，
+     * 网页登录窗口永远不弹。
+     */
+    if (game?.builtinKey === 'endfield' && result && result.needLogin) {
+      if (errorBox) errorBox.textContent = '正在打开终末地网页登录…登录完成后会自动继续。';
+      try {
+        const auth = await api.endfieldLogin();
+        result = await api.gacha.sync(game.id, auth);
+      } catch (loginError) {
+        if (errorBox) errorBox.textContent = humanError(loginError);
+        return;
+      }
+    }
     if (result && result.ok === false) {
       /*
        * 方舟没绑账号时后端会带 needToken —— 这里直接把绑定弹窗顶出来，

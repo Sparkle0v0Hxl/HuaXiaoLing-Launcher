@@ -7,6 +7,20 @@
   --gold-text: var(--gold);
   --gold-2-text: var(--gold-2);
 
+  /*
+   * 抽卡星级色：4★ / 5★ / 6★ 各一档，深浅主题各给一套。
+   *
+   * 4★ 的紫色沿用游戏里紫色品质的观感（原神 / 星铁 / 绝区零的 A 级都是紫），
+   * 6★ 只有终末地用，取红；5★ 金沿用已有的 --gold。
+   * -rgb 三个分量单独给，是为了能拼 rgba() 做底色，不用 color-mix 也能控透明度。
+   */
+  --tier-purple: #b98cff;
+  --tier-purple-rgb: 185, 140, 255;
+  --tier-purple-text: var(--tier-purple);
+  --tier-red: #ff7a7a;
+  --tier-red-rgb: 255, 122, 122;
+  --tier-red-text: var(--tier-red);
+
   --sidebar-w: 238px;
   --titlebar-h: 44px;
   --radius: 16px;
@@ -97,6 +111,9 @@
   --accent-2-text: color-mix(in srgb, var(--accent-2) 50%, #14100c);
   --gold-text: color-mix(in srgb, var(--gold) 62%, #14100c);
   --gold-2-text: color-mix(in srgb, var(--gold-2) 55%, #14100c);
+  /* 浅色底上的紫 / 红同样要压深，否则 #b98cff、#ff7a7a 对比度不够 */
+  --tier-purple-text: color-mix(in srgb, var(--tier-purple) 62%, #14100c);
+  --tier-red-text: color-mix(in srgb, var(--tier-red) 58%, #14100c);
   --bg: #f5f1e9;
   --bg-rgb: 245, 241, 233;
   --surface-rgb: 255, 255, 255;
@@ -263,7 +280,7 @@ button.recent-row {
   background:
     radial-gradient(1100px 700px at 76% -12%, var(--accent-soft), transparent 62%),
     radial-gradient(900px 600px at -10% 110%, rgba(255, 255, 255, 0.025), transparent 60%),
-    var(--bg);
+    color-mix(in srgb, var(--bg) calc(var(--ui-opacity, 1) * 100%), transparent);
 }
 
 .sidebar {
@@ -2983,7 +3000,7 @@ button.recent-row {
   background:
     radial-gradient(1100px 700px at 76% -12%, var(--accent-soft), transparent 62%),
     radial-gradient(900px 600px at -10% 110%, rgba(255, 255, 255, 0.025), transparent 60%),
-    var(--bg);
+    color-mix(in srgb, var(--bg) calc(var(--ui-opacity, 1) * 100%), transparent);
 }
 
 .sidebar {
@@ -6893,6 +6910,19 @@ body.sidebar-collapsed .sidebar-toggle span {
 /* minimized download task */
 body.sophon-minimized .modal-backdrop {
   display: none !important;
+}
+
+/*
+ * 硬链接任务在前台跑时，这张弹窗的遮罩不挡页面（2026-11-29 报障：
+ * 甲游戏硬链接时开乙游戏「服务器管理」没反应）。遮罩本身 pointer-events: none，
+ * 点击穿过它落到页面；只有弹窗主体恢复接收点击，保证弹窗里的按钮照常能点。
+ * 任务收尾（hideDock 移除 sophon-running-backdrop）后，遮罩恢复拦截，语义不变。
+ */
+.modal-backdrop.sophon-running-backdrop {
+  pointer-events: none;
+}
+.modal-backdrop.sophon-running-backdrop > .modal {
+  pointer-events: auto;
 }
 
 /* quick server launcher */
@@ -19154,13 +19184,14 @@ body.sidebar-collapsed .nav-item-parent .nav-caret {
   background: transparent;
 }
 
-/* 有材质 + 没自定义背景：给内容一层底，保证文字对比度。
-   42% 会让顶栏标题几乎看不见，抬到 62%。 */
+/* 有材质 + 没自定义背景：窗口背景层随「窗口背景不透明度」变透。
+   默认（100%）保持 62% 的底保证文字对比度（42% 会让顶栏标题几乎看不见）；
+   调低时露出更多材质与桌面，文字所在的顶栏 / 面板仍有各自实底，不受影响。 */
 :root[data-material='acrylic'] body:not(.has-backdrop) .app,
 :root[data-material='mica'] body:not(.has-backdrop) .app,
 :root[data-material='micaTabbed'] body:not(.has-backdrop) .app,
 :root[data-material='auto'] body:not(.has-backdrop) .app {
-  background: color-mix(in srgb, var(--bg) 62%, transparent);
+  background: color-mix(in srgb, var(--bg) calc(var(--ui-opacity, 1) * 62%), transparent);
   backdrop-filter: none;
 }
 
@@ -28551,6 +28582,15 @@ body.drawer-open .start-dock {
   font-size: 12px;
   padding: 5px 11px;
 }
+/* 备选站点：跟主站排成一组，用细线隔开，不抢主站的位置 */
+.tg-wiki-row.is-alt {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px dashed color-mix(in srgb, var(--muted) 26%, transparent);
+}
+.tg-wiki-row.is-alt .tg-wiki-site {
+  opacity: 0.82;
+}
 
 /* ------------------------------------------------------------------ */
 /* 二级页面顶部「返回工具页」条                                         */
@@ -34542,7 +34582,8 @@ body.sidebar-collapsed .sidebar::after {
 }
 .gacha-pstat .k { font-size: 11.5px; color: var(--muted, rgba(255, 255, 255, 0.45)); }
 .gacha-pstat .k.is-high { color: var(--gold-text); }
-.gacha-pstat .k.is-mid { color: var(--purple, #c9a6ff); }
+.gacha-pstat .k.is-mid { color: var(--tier-purple-text); }
+.gacha-pstat .k.is-six { color: var(--tier-red-text); }
 .gacha-pstat .k.is-low { color: var(--blue, #86b6ff); }
 .gacha-pstat .v { font-size: 11.5px; white-space: nowrap; }
 .gacha-pstat .v em {
@@ -34551,6 +34592,13 @@ body.sidebar-collapsed .sidebar::after {
   font-weight: 400;
 }
 
+/* 5★/4★ 切换条 + 右边的「展开全部」 */
+.gacha-pool-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
 .gacha-pool-switch {
   display: inline-flex;
   gap: 3px;
@@ -34560,10 +34608,16 @@ body.sidebar-collapsed .sidebar::after {
   background: rgba(255, 255, 255, 0.04);
   border: 1px solid rgba(255, 255, 255, 0.08);
 }
+/* 放进同一行的 bar 里时，外边距交给 bar，自己不要再撑开 */
+.gacha-pool-bar .gacha-pool-switch { margin-bottom: 0; }
 .gacha-pool-tab {
   border: 0;
   background: none;
-  color: rgba(255, 255, 255, 0.6);
+  /*
+   * 原来写死 rgba(255,255,255,0.6)，浅色主题下白字压米白底＝完全看不见，
+   * 用户截图里「4★」就是这么消失的。改成跟主题走的文字色。
+   */
+  color: var(--text-2, rgba(255, 255, 255, 0.6));
   font-size: 11.5px;
   font-family: inherit;
   padding: 4px 14px;
@@ -34577,8 +34631,91 @@ body.sidebar-collapsed .sidebar::after {
   color: var(--accent-text);
 }
 
+/*
+ * 星级色：最高档金（终末地 6★ 走红）、次高档紫。
+ *
+ * 未选中时用同色系的深一档文字（浅色主题靠 color-mix 压深），选中时才是
+ * 满色的底 + 亮字。这样两个标签一眼分出星级，也不依赖背景明暗。
+ */
+.gacha-pool-tab.is-high { color: var(--gold-text); }
+.gacha-pool-tab.is-high.active {
+  background: rgba(var(--gold-rgb), 0.2);
+  color: var(--gold-text);
+}
+.gacha-pool-tab.is-mid { color: var(--tier-purple-text); }
+.gacha-pool-tab.is-mid.active {
+  background: rgba(var(--tier-purple-rgb), 0.2);
+  color: var(--tier-purple-text);
+}
+.gacha-pool-tab.is-six { color: var(--tier-red-text); }
+.gacha-pool-tab.is-six.active {
+  background: rgba(var(--tier-red-rgb), 0.2);
+  color: var(--tier-red-text);
+}
+/* 悬浮时保持本星级的颜色，别再跳回强调色，否则鼠标一划过就串色 */
+.gacha-pool-tab.is-high:hover { color: var(--gold-text); }
+.gacha-pool-tab.is-mid:hover { color: var(--tier-purple-text); }
+.gacha-pool-tab.is-six:hover { color: var(--tier-red-text); }
+
 .gacha-pool-rows { display: none; }
 .gacha-pool-rows.is-on { display: block; }
+
+/* 超长五星列表：默认收成 8 行高的框，框内滚动；展开后整段铺开 */
+.gacha-prow-scroll {
+  max-height: calc(var(--prow-h, 32px) * 8);
+  overflow-y: auto;
+  overflow-x: hidden;
+  /* 滚动条收到 6px，别把条挤窄 */
+  scrollbar-width: thin;
+  scrollbar-gutter: stable;
+}
+.gacha-prow-scroll::-webkit-scrollbar { width: 6px; }
+.gacha-prow-scroll::-webkit-scrollbar-thumb {
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--text-2, rgba(255, 255, 255, 0.62)) 24%, transparent);
+}
+.gacha-prow-scroll::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--text-2, rgba(255, 255, 255, 0.62)) 38%, transparent);
+}
+.gacha-prow-scroll::-webkit-scrollbar-track { background: transparent; }
+.gacha-prow-scroll.is-clipped {
+  /* 底部淡出，暗示下面还有内容 */
+  mask-image: linear-gradient(180deg, #000 calc(100% - 18px), transparent 100%);
+  -webkit-mask-image: linear-gradient(180deg, #000 calc(100% - 18px), transparent 100%);
+}
+.gacha-prow-scroll:not(.is-clipped) {
+  max-height: none;
+  overflow-y: visible;
+}
+
+.gacha-pool-more {
+  flex: none;
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px 8px;
+  border: 0;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--text-2, rgba(255, 255, 255, 0.62)) 6%, transparent);
+  color: var(--text-2, rgba(255, 255, 255, 0.62));
+  font-size: 11px;
+  font-family: inherit;
+  line-height: 1.5;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+.gacha-pool-more[hidden] { display: none; }
+.gacha-pool-more:hover {
+  background: rgba(var(--accent-rgb), 0.14);
+  color: var(--accent-text);
+}
+.gacha-pool-more svg {
+  transition: transform 0.18s ease;
+}
+.gacha-pool-more.is-open svg {
+  transform: rotate(180deg);
+}
 
 .gacha-prow {
   display: flex;
@@ -34612,18 +34749,40 @@ body.sidebar-collapsed .sidebar::after {
   box-shadow: 0 0 0 1px rgba(201, 166, 255, 0.4);
 }
 .gacha-prow-av.is-pity {
-  color: rgba(255, 255, 255, 0.66);
-  background: rgba(255, 255, 255, 0.07);
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14);
+  /* 同样的问题：写死的白字白底，浅色主题下整块「垫」字牌糊成一团，改用主题色 */
+  color: var(--text-2, rgba(255, 255, 255, 0.66));
+  background: color-mix(in srgb, var(--text-2, rgba(255, 255, 255, 0.66)) 8%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text-2, rgba(255, 255, 255, 0.66)) 16%, transparent);
 }
 .gacha-prow-name {
-  flex: 0 1 auto;
+  /*
+   * 宽度由渲染时算好，写进卡片上的 --prow-name-w（见 gacha.js 的 gachaNameWidth）。
+   *
+   * 早先这里写死 84px，是按「提弗洛斯」四个字量的：星铁的光锥名能到十个字
+   * （「当第一声「阿哈」响起」），84px 装不下，后面全被省略号吃掉。
+   * 但也不能让宽度跟着名字长短走 —— 那样每行进度条起点都不一样，会参差不齐。
+   * 所以由 JS 按「这张卡里最长的那条」算一个统一宽度，卡内每行共用，条仍然对齐。
+   *
+   * flex-shrink 保留 1：卡片窄到放不下时宁可让名字列（和各行的条一起）等比收窄，
+   * 也不要撑破卡片；收窄后仍然每行同样宽，对齐不会乱。兜底 84px 给没传变量的场景。
+   */
+  flex: 0 1 var(--prow-name-w, 84px);
+  width: var(--prow-name-w, 84px);
+  max-width: var(--prow-name-w, 84px);
   min-width: 0;
-  max-width: 40%;
   font-size: 12px;
   display: flex;
   align-items: center;
   gap: 4px;
+  /*
+   * 省略号放在里面的 .gacha-prow-name-text 上，这里不能 overflow: hidden ——
+   * 名字旁边的 up / NEW / 歪 小标挂在同一层，裁在这里会把小标一起切掉。
+   */
+  overflow: visible;
+}
+.gacha-prow-name-text {
+  flex: 0 1 auto;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -34641,10 +34800,17 @@ body.sidebar-collapsed .sidebar::after {
 }
 .gacha-prow-count {
   flex: none;
-  min-width: 24px;
+  /*
+   * 原来是 min-width: 24px，宽度跟着数字长短走（「6」和「179」不一样宽），
+   * 后面的进度条起点还是会漂。改成固定宽度，条才能真正对齐。
+   * 颜色原来写死 rgba(255, 255, 255, 0.62)，浅色主题下白字压米白底看不见，
+   * 改用主题文字色，明暗两套都读得到。
+   */
+  width: 34px;
+  min-width: 34px;
   text-align: right;
   font-size: 11.5px;
-  color: rgba(255, 255, 255, 0.62);
+  color: var(--text-2, rgba(255, 255, 255, 0.62));
   font-variant-numeric: tabular-nums;
 }
 .gacha-prow-bar {
@@ -34652,7 +34818,8 @@ body.sidebar-collapsed .sidebar::after {
   min-width: 0;
   height: 14px;
   border-radius: 6px;
-  background: rgba(255, 255, 255, 0.05);
+  /* 轨道原来写死白色 0.05，浅色主题下白底压米白看不出来，跟着主题走 */
+  background: color-mix(in srgb, var(--text-2, rgba(255, 255, 255, 0.62)) 7%, transparent);
   overflow: hidden;
 }
 .gacha-prow-bar i {
@@ -34663,7 +34830,17 @@ body.sidebar-collapsed .sidebar::after {
 }
 .gacha-prow-bar i.is-hot { background: linear-gradient(90deg, #ff8f8f, #e2565c); }
 .gacha-prow-bar i.is-four { background: linear-gradient(90deg, #c9a6ff, #9a76e0); }
-.gacha-prow-bar i.is-soft { background: linear-gradient(90deg, rgba(255, 255, 255, 0.34), rgba(255, 255, 255, 0.18)); }
+/*
+ * 「已垫」那一行的条：原来是白色半透明渐变，浅色主题下白条压米白底等于看不见。
+ * 改成跟随主题文字色的半透明，明暗两套都能看出条的长度。
+ */
+.gacha-prow-bar i.is-soft {
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--text-2, rgba(255, 255, 255, 0.34)) 34%, transparent),
+    color-mix(in srgb, var(--text-2, rgba(255, 255, 255, 0.18)) 18%, transparent)
+  );
+}
 
 .gacha-pool-card .gacha-empty-line {
   margin: 6px 0;
@@ -37609,11 +37786,38 @@ body.is-idle .modal-backdrop {
   gap: 12px;
 }
 
-/* 顶部三个游戏切换 */
+/* 顶部三个游戏切换 + 右侧账号下拉 */
+.roster-tabs-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
 .roster-tabs {
   display: flex;
   gap: 8px;
   flex-wrap: wrap;
+}
+.roster-account-pick {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  min-width: 0;
+}
+.roster-account-label {
+  font-size: 11.5px;
+  color: var(--text-soft);
+  white-space: nowrap;
+}
+/* 下拉本体：跟标签胶囊同高、同圆角，宽度跟着最长账号名走但不超过一半 */
+.roster-account-select {
+  max-width: 190px;
+  height: 31px;
+  padding: 0 9px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  cursor: pointer;
 }
 .roster-tab {
   display: inline-flex;
@@ -37639,6 +37843,55 @@ body.is-idle .modal-backdrop {
   font-size: 11px;
   opacity: 0.75;
   font-variant-numeric: tabular-nums;
+}
+
+/* 账号切换：这款游戏下登录了多个米游社账号时才出现，每个游戏各记各的 */
+.roster-accounts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 11px;
+  border: 1px solid var(--line);
+  border-radius: calc(var(--radius) - 4px);
+  background: var(--surface-2, rgba(255, 255, 255, 0.03));
+}
+.roster-accounts-label {
+  font-size: 11px;
+  color: var(--text-soft);
+  margin-right: 2px;
+}
+.roster-account {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-soft);
+  font-size: 11.5px;
+  line-height: 1.6;
+  cursor: pointer;
+  transition: border-color 0.15s, color 0.15s, background 0.15s;
+}
+.roster-account:hover { border-color: var(--line-strong); color: var(--text); }
+/* 加号那个「添加」按钮，跟账号胶囊区分开：虚线框、不带选中态 */
+.roster-account.is-add {
+  gap: 3px;
+  border-style: dashed;
+  padding: 3px 9px;
+}
+.roster-account.is-add .icon { width: 12px; height: 12px; }
+.roster-accounts-hint {
+  font-size: 11px;
+  color: var(--text-soft);
+  opacity: 0.72;
+  margin-left: auto;
+}
+.roster-account.is-on {
+  border-color: var(--rc, var(--line-strong));
+  color: var(--text);
+  background: color-mix(in srgb, var(--rc, var(--text-soft)) 14%, transparent);
 }
 
 /* 主体：左网格 + 右详情 */
@@ -37842,6 +38095,67 @@ body.is-idle .modal-backdrop {
 .roster-relic-copy strong { font-size: 12px; }
 .roster-relic-copy strong em { font-style: normal; font-size: 10.5px; color: var(--text-soft); }
 .roster-relic-copy small { font-size: 10.5px; color: var(--text-soft); }
+/* 单件圣遗物分数 + 角色总分：颜色随分档变化，浅色主题靠 color-mix 叠在正文色上 */
+.roster-relic-score {
+  display: inline-block;
+  margin-left: 5px;
+  padding: 0 5px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-style: normal;
+  line-height: 15px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-2, var(--text-soft));
+  background: color-mix(in srgb, var(--text-2, #8b93a1) 12%, transparent);
+}
+.roster-relic-score.is-mid {
+  color: color-mix(in srgb, #e0a63c 78%, var(--text, #fff));
+  background: color-mix(in srgb, #e0a63c 20%, transparent);
+}
+.roster-relic-score.is-high {
+  color: color-mix(in srgb, #d96a4a 82%, var(--text, #fff));
+  background: color-mix(in srgb, #d96a4a 20%, transparent);
+}
+.roster-relic-score.is-low { opacity: 0.66; }
+.roster-score {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 17px;
+  font-variant-numeric: tabular-nums;
+  vertical-align: 1px;
+  color: var(--text-2, var(--text-soft));
+  background: color-mix(in srgb, var(--text-2, #8b93a1) 12%, transparent);
+}
+.roster-score.is-mid {
+  color: color-mix(in srgb, #e0a63c 78%, var(--text, #fff));
+  background: color-mix(in srgb, #e0a63c 20%, transparent);
+}
+.roster-score.is-high {
+  color: color-mix(in srgb, #d96a4a 82%, var(--text, #fff));
+  background: color-mix(in srgb, #d96a4a 20%, transparent);
+}
+.roster-score.is-low { opacity: 0.66; }
+.roster-score.is-card {
+  margin-left: 0;
+  padding: 0 5px;
+  font-size: 10px;
+  line-height: 15px;
+}
+.roster-recommend {
+  margin: 0;
+  font-size: 10.5px;
+  color: var(--text-soft);
+}
+/* 底栏左侧的数据时间：打开不自动刷新，得让人知道手里这份是什么时候读的 */
+.roster-stamp {
+  font-size: 10.5px;
+  color: var(--text-soft);
+  white-space: nowrap;
+}
 .roster-main {
   margin-top: 2px;
   font-size: 10.5px;
@@ -40997,8 +41311,13 @@ select:focus-visible {
 .sidebar,
 .main,
 #modal-root {
-  opacity: var(--ui-opacity, 1);
-  transition: opacity 0.18s ease;
+  /*
+   * 窗口背景不透明度（2026-11-29 改作用目标）：不再用 opacity 作用在
+   * 侧栏 / 主内容 / 弹窗上——它们各自有底，跟着变透会让界面内容发虚。
+   * 只作用在窗口背景层：.app 的底色（见 2997 / 5643 的 background 里的
+   * color-mix(in srgb, var(--bg) calc(var(--ui-opacity, 1) * 100%), transparent)）。
+   * 调低时窗口背景变透、透出被遮挡的桌面；侧栏、设置等界面内容保持不透明。
+   */
 }
 
 
@@ -42180,4 +42499,73 @@ select:focus-visible {
   .song-search-mode {
     display: none;
   }
+}
+
+.ds-loading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 18px 4px;
+  color: var(--muted);
+  font-size: 13.5px;
+}
+
+.ds-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  margin-bottom: 10px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.ds-item:hover {
+  border-color: var(--accent-soft);
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.ds-item input[type='checkbox'] {
+  margin-top: 3px;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.ds-item-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.ds-item-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.ds-item-title strong {
+  font-size: 14px;
+}
+
+.ds-item-path {
+  color: var(--muted);
+  font-size: 12px;
+  word-break: break-all;
+  margin-bottom: 4px;
+}
+
+.ds-item-meta {
+  display: flex;
+  gap: 12px;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.ds-md5 {
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
 }

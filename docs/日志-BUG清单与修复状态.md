@@ -71,6 +71,15 @@
 - **渠道配置登记完整**：`resources/azur-channel/C000.dat`(192B)/`C001.dat`(368B) 已通过 `package.json` extraResources 登记（`resources/azur-channel` → `azur-channel`），新用户路径②内置配置可用（零下载、零依赖装启动器）。JS 模块 5 个已在 sync MARKS + ASAR_MUST_HAVE 双登记。
 - **状态**：启动器两处已修复，已同步运行副本，逐字节校验 SAME（2026-11-29 08:2x）；游戏更新无需处理；渠道配置登记完整。
 
+### 9. 抽卡记录·鸣潮角色/武器图标缺失
+- **用户诉求**（m14145 追问「角色图武器图那些呢？都有了吗？」；m15068/m15080/m15094「先修好抽卡图标」）。
+- **根因**：鸣潮抽卡接口只返回 name/resourceId/resourceType/qualityLevel，**无 icon 字段**；不在 `META_FETCHERS`，无图鉴来源。其它 6 个游戏（原神观测枢/星铁绝区零官方图鉴/明日方舟自带/终末地异环 meta 图鉴）都有图标。
+- **图标来源**：库街区（kurobbs.com）鸣潮 WIKI 图鉴，官方、图标全。接口 `POST https://api.kurobbs.com/wiki/core/catalogue/item/getPage`，参数 `{wikiType:1,page:1,size:200}`（**不需要访问令牌**，只需 wikiType）。
+- **修复**：新增 `electron/kuro-icons.js`（仿 `gacha-icons.js`，`fetchPost` + `collectEntries` 递归容错 + `fetchCatalogue` + `loadIcons` 24h 缓存 + `decorateRecords` 按 ItemType 区分角色/武器）；`gacha.js` require 并接入 `loadGachaHistory` 图标补全；**双登记**（sync MARKS + pack.js ASAR_MUST_HAVE）。
+- **验证**：`node --check` 通过；单元测试 PASS；端到端测试（预置缓存 + 鸣潮 imports）——「吟霖」「忌炎」补角色图标、「不灭刃」补武器图标、「没图标角色」正确留空。**本机 kurobbs.com DNS 不可达，无法端到端验证真实接口返回结构，需在可访问库街区的机器上复验 wikiType 与返回字段**。
+- **日志**：`docs/日志-鸣潮抽卡图标修复.md`
+- **状态**：已修，已同步运行副本，逐字节校验 SAME（kuro-icons.js sha c80d918e064e5524、gacha.js sha 529667a56b7b9ff2，2026-11-29 09:2x）。
+
 ## 汇总
 
 | 编号 | Bug | 状态 |
@@ -83,7 +92,19 @@
 | 6 | 米哈游硬链接不可诊断 | 已修，已同步 |
 | 7 | 版本索引 bug（记账） | 已加固，已同步 |
 | 8 | 蓝色星原启动器与游戏更新 | 已修，已同步 |
+| 9 | 鸣潮角色/武器图标缺失 | 已修，已同步 |
 
-**统一同步（2026-11-29 08:2x 已完成）**：启动器退出后已跑 `sync-runtime-asar.js`，同步 1、2、6、7、8 共 5 项修复，8 个修改文件逐字节校验全部 SAME。
+**统一同步（2026-11-29 08:2x 已完成）**：启动器退出后已跑 `sync-runtime-asar.js`，同步 1、2、6、7、8 共 5 项修复，8 个修改文件逐字节校验全部 SAME。后续鸣潮图标（第 9 项）也已同步（kuro-icons.js + gacha.js）。
 
 **语法验证**：8 个源码文件 `node --check` 全部通过（endfield-gacha.js、gacha-ipc.js、gacha.js、runtime.js、azur-launcher.js、games-ipc.js、hardlink-guard.js、main.js）。记账修复实际 require 调用验证 8/8 通过。
+
+## 发版 v2.14.1（2026-11-29）
+
+**打包**：`pack.js` 用新安装器（`installer-build.js` 构建 Inno 自绘 `-Setup-Custom.exe` → 改名 `-Setup.exe`），产物 `HuaXiaoLing-2.14.1-Setup.exe`(169.5MB) / `-Portable.zip`(203.5MB) / 增量包（2.14.0→2.14.1，0.01MB）/ `latest.json`。
+
+**发布链（绕过本机 hosts 拦截）**：本机 hosts（Steam++ 块）把 GitHub 域名全指到 127.0.0.1，用 `_dns-override-github.js`（NODE_OPTIONS 预加载，覆盖 `dns.lookup`）注入 GitHub 真实 IP 绕过。重跑后全部成功：
+- ⓪ 文档同步、① GitHub 源码推送（commit `3593760`）、② GitHub Release 资产（`uploads.github.com` 需补覆盖）、③ Gitee 清单、④ Gitee 发行版、⑤ Gitee 发行版、⑥ GitCode 清单、⑧ GitHub `latest.json`（commit `1665dbd`）。
+- 三源校验通过：GitHub Release v2.14.1、Gitee latest.json 2.14.1、GitCode latest.json 2.14.1。
+- 资产：Setup.exe / Portable.zip / 增量包 / latest.json 全部上传。
+
+**遗留**：鸣潮图标接口因本机 kurobbs.com DNS 不可达未端到端验证，需在可访问库街区的机器上复验 `wikiType` 取值与 `getPage` 返回字段。

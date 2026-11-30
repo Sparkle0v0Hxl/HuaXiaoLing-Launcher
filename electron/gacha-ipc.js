@@ -5,37 +5,100 @@ const path = require('node:path');
 const fs = require('node:fs');
 const fsp = require('node:fs/promises');
 
-const { loadSecret, saveSecret } = require('./secret-store');
+/* ------------------------------------------------------------------ */
+/* 模块护栏                                                            */
+/* ------------------------------------------------------------------ */
 
-const { loadGachaHistory } = require('./gacha');
+/**
+ * 加载失败的游戏模块登记表：`模块 id → Error`。
+ *
+ * 为什么需要这个：
+ *   下面那批 require 原本是顶层裸调用。只要任何一个子模块在加载期抛异常
+ *   （语法错、依赖缺失、上游改了文件名），整个 gacha-ipc.js 就加载失败，
+ *   而它由 main.js 顶层 require —— 于是整个启动器连窗口都出不来。
+ *   加一个游戏的代价不该是「所有游戏一起挂」。
+ *
+ * 现在改成逐个 try/catch：加载失败的模块换成占位对象，只有真正调用到它
+ * 的 handler 会报错，其余游戏、其余功能照常工作。
+ */
+const MODULE_ERRORS = new Map();
+
+/**
+ * 占位对象：任何属性访问都返回一个「一调用就抛错」的函数。
+ *
+ * 这样既不影响 `const x = require(...)` 的解构（解构出来的是函数），
+ * 也不会在模块加载期就炸 —— 错误被推迟到用户真正点那个功能的时候，
+ * 并且带上是哪个模块坏了，比一句 TypeError 好定位得多。
+ */
+function moduleStub(id, error) {
+  const fail = () => {
+    throw new Error(`模块 ${id} 加载失败（${error && error.message ? error.message : error}），这项功能暂时不可用`);
+  };
+  return new Proxy(Object.create(null), {
+    get(_target, prop) {
+      if (prop === '__loadError') return error;
+      if (prop === 'then' || prop === 'toJSON') return undefined;
+      if (typeof prop === 'symbol') return undefined;
+      return fail;
+    },
+    apply: fail,
+  });
+}
+
+/** 带护栏的 require：失败只登记，不抛出。 */
+function safeRequire(id) {
+  try {
+    return require(id);
+  } catch (error) {
+    MODULE_ERRORS.set(id, error);
+    console.warn(`[gacha-ipc] 模块 ${id} 加载失败，相关功能将不可用：`, error && error.message);
+    return moduleStub(id, error);
+  }
+}
+
+const { loadSecret, saveSecret } = safeRequire('./secret-store');
+
+const { loadGachaHistory } = safeRequire('./gacha');
 // loadGachaMeta 在 gacha-meta.js，不在 gacha.js。
 // 模块化拆分时这里误写成从 gacha.js 解构，导致 gacha:refresh-meta 一调就
 // "loadGachaMeta is not a function"（图鉴刷新按钮点了没反应）。
-const { loadGachaMeta } = require('./gacha-meta');
-const { syncGacha, extractUrlFromCache } = require('./gacha-sync');
-const nteTool = require('./nte-tool');
-const nteCapture = require('./nte-capture');
+const { loadGachaMeta } = safeRequire('./gacha-meta');
+const { syncGacha, extractUrlFromCache } = safeRequire('./gacha-sync');
+const nteTool = safeRequire('./nte-tool');
+const nteCapture = safeRequire('./nte-capture');
 const {
   syncEndfieldGacha,
   readTokenFromLog,
   readTokenFromAccount,
-} = require('./endfield-gacha');
-const miyoushe = require('./miyoushe-login');
-const { importUigf, importsPath } = require('./gacha-import');
+} = safeRequire('./endfield-gacha');
+const miyoushe = safeRequire('./miyoushe-login');
+const { importUigf, importsPath } = safeRequire('./gacha-import');
 
-const arknightsGacha = require('./arknights-gacha');
-const stokenSync = require('./stoken-sync');
-const gachaBackup = require('./gacha-backup');
-const qrLogin = require('./qr-login');
-const gachaIcons = require('./gacha-icons');
-const roster = require('./roster');
-const kuroGacha = require('./kuro-gacha');
-const kuroPredownload = require('./kuro-predownload');
-const renderApi = require('./render-api');
+const arknightsGacha = safeRequire('./arknights-gacha');
+const stokenSync = safeRequire('./stoken-sync');
+const gachaBackup = safeRequire('./gacha-backup');
+const qrLogin = safeRequire('./qr-login');
+const gachaIcons = safeRequire('./gacha-icons');
+const roster = safeRequire('./roster');
+const kuroGacha = safeRequire('./kuro-gacha');
+const kuroPredownload = safeRequire('./kuro-predownload');
+const renderApi = safeRequire('./render-api');
 
 /* 云备份密码 / 加密口令在 safeStorage 里的键名，与 main.js 里那份必须一致 */
 const GACHA_BACKUP_PASSWORD_KEY = 'gachaBackupPassword';
 const GACHA_BACKUP_SECRET_KEY = 'gachaBackupSecret';
+
+/**
+ * 支持官方抽卡同步的 builtinKey 清单。
+ *
+ * 以前这个数组硬编码在 `gacha:sync` 的 if 里，加游戏要去几百行的 handler
+ * 中间找。抽出来之后，「新游戏要接同步」只有两个动作：
+ *   1. 在这里加一个 key；
+ *   2. 在 gacha:sync 里加一个同名的 if 分支（或者让它走下面的米哈游共用段）。
+ * 纯 UIGF 导入型的游戏不必进来 —— 它走 gacha:import-uigf，是独立 IPC，
+ * 不经过这张表（异环 neverness 就是这种）。
+ */
+const GACHA_SYNC_KEYS = ['genshin', 'starrail', 'zzz', 'endfield', 'wutheringwaves', 'arknights'];
 
 /**
  * 抽卡记录：同步、导入、SToken 账号、云备份、meta 刷新。
@@ -96,7 +159,7 @@ function installGachaIpc(ctx) {
 
     ipcMain.handle('gacha:sync', async (_event, input = {}) => {
       const game = getStore().data.games.find((item) => item.id === input?.gameId);
-      if (!game || !['genshin', 'starrail', 'zzz', 'endfield', 'wutheringwaves', 'arknights'].includes(game.builtinKey)) {
+      if (!game || !GACHA_SYNC_KEYS.includes(game.builtinKey)) {
         throw new Error('这个游戏没有接入官方抽卡同步');
       }
       /*
@@ -169,10 +232,10 @@ function installGachaIpc(ctx) {
             /* 日志不存在或格式变化时忽略 */
           }
         }
+        // 日志从 2026-10-15 SDK 更新后不再写 u8_token，这条路已经死了。
+        // 兜底：用本地已登录的鹰角账号 token 换一个终末地 u8_token，
+        // 全程后台完成，不需要用户做任何事（实测 2026-11-28 可用）。
         if (!auth?.token) {
-          // 日志这条路在游戏 SDK 2026-10-15 更新后对新用户失效（日志不再写
-          // u8_token）。改从花筱灵本地已登录的鹰角账号自动换终末地 u8_token，
-          // 用户无需任何额外操作。
           try {
             const fromAccount = await readTokenFromAccount(app.getPath('userData'));
             if (fromAccount?.token) auth = fromAccount;
@@ -186,7 +249,7 @@ function installGachaIpc(ctx) {
           return {
             ok: false,
             needLogin: true,
-            error: '没有读到终末地抽卡凭据。请确认花筱灵启动器已登录鹰角账号，或在游戏里打开一次「抽卡记录」页面，再回来点同步。',
+            error: '没有读到终末地抽卡凭据。请确认花筱灵启动器已登录鹰角账号；如果仍然失败，再选择网页登录。',
           };
         }
         try {

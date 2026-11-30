@@ -1832,8 +1832,17 @@ case 'music-accounts':
       if (result.ok) {
         toast(`已找到 ${game ? game.name : '游戏'} 的安装位置`, 'success');
       } else {
-        toast(`${result.error || '没有自动检测到'}，可以手动选择启动程序`, 'info');
-        if (game) openGameModal(id);
+        /*
+         * 快速路径（注册表 + 固定目录）没找到，再做一次全盘扫描兜底：
+         * 扫到的客户端列成选择界面，让用户勾选要添加的
+         * （2026-11-30，参考 Starward 的全盘扫描 + MD5 表匹配）。
+         */
+        if (typeof openDeepScanPicker === 'function') {
+          openDeepScanPicker(id);
+        } else {
+          toast(`${result.error || '没有自动检测到'}，可以手动选择启动程序`, 'info');
+          if (game) openGameModal(id);
+        }
       }
       break;
     }
@@ -1856,6 +1865,9 @@ case 'music-accounts':
       const result = await api.games.detect();
       if (result.ok) {
         toast(`检测完成，${result.updated.length} 个游戏已就绪`, 'success');
+      } else if (typeof openDeepScanPicker === 'function') {
+        // 一个都没扫到时，用全盘扫描兜底，弹出选择界面
+        openDeepScanPicker();
       } else {
         toast(result.error, 'info');
       }

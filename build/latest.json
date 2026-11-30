@@ -1,16 +1,13 @@
 {
-  "version": "2.14.1",
-  "title": "花筱灵启动器 2.14.1",
-  "date": "2026-11-29",
-  "notes": [
-    "未签名程序：升级前请先把安装目录整个（重点是 resources 子目录）加进杀毒软件排除项，否则更新包可能被拦截或隔离。",
-    "2.14.1。",
-    "修复：终末地抽卡改账号兜底，日志失效也能同步。",
-    "修复：原神硬链接跨盘退化复制，不再卡死。",
-    "修复：硬链接守卫不再把崩溃处理器误判为在运行。",
-    "修复：明日方舟官服与B服切服不再残留或缺SDK。",
-    "修复：鸣潮抽卡补角色武器图标，分类修正。",
-    "修复：蓝色星原启动与记账误判等一批问题。"
-  ],
-  "manifest": "https://raw.githubusercontent.com/Sparkle0v0Hxl/HuaXiaoLing-Launcher/main/latest.json"
+    "version":  "2.14.2",
+    "title":  "花筱灵启动器 2.14.2 · 蓝色星原一键启动修复",
+    "date":  "2026-12-01",
+    "notes":  [
+                  "未签名程序：升级前请先把安装目录整个（重点是 resources 子目录）加进杀毒软件排除项，否则更新包可能被拦截或隔离。",
+                  "2.14.2。",
+                  "修复：蓝色星原官服和B服共用启动器。",
+                  "修复：蓝色星原等待切服完成后启动。",
+                  "修复：蓝色星原启动器窗口识别。"
+              ],
+    "manifest":  "https://raw.githubusercontent.com/Sparkle0v0Hxl/HuaXiaoLing-Launcher/main/latest.json"
 }

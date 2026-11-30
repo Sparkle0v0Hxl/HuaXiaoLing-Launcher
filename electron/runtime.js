@@ -556,7 +556,7 @@ function canHardlink(p, targetPath) {
 
   let ok = false;
   try {
-    const probeDir = path.dirname(path.resolve(p));
+    const probeDir = path.dirname(path.resolve(targetPath || p));
     fs.mkdirSync(probeDir, { recursive: true });
     const a = path.join(probeDir, `.hxl-link-probe-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
     const b = a + '.b';
@@ -571,7 +571,7 @@ function canHardlink(p, targetPath) {
   } catch {
     ok = false;
   }
-  volumeHardlinkCache.set(key, ok);
+  if (ok) volumeHardlinkCache.set(key, true);
   if (!ok) {
     console.warn('[runtime] 盘 ' + key + ' 不支持硬链接（非 NTFS/ReFS），该盘上的文件将走复制');
   }

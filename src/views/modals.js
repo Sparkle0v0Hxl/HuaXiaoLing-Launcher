@@ -26,6 +26,23 @@
 /* ------------------------------------------------------------------ */
 
 function openModal(html, options = {}) {
+  /*
+   * 有硬链接 / 下载任务弹窗正在前台跑时，先把它的 DOM 收进任务坞，再装新弹窗。
+   * 否则 innerHTML 一换，那个任务的界面就被冲掉了，任务条再点也挂不回来
+   * （2026-11-29 报障：甲游戏硬链接时开乙游戏的面板，甲的窗口再也调不出来）。
+   * taskModalGuard 是模块级 let，模块初始化前调用会处于 TDZ，这里兜住。
+   */
+  try {
+    if (taskModalGuard) taskModalGuard();
+  } catch {
+    /* 任务弹窗还没就绪，直接装新弹窗 */
+  }
+  /*
+   * 任务弹窗被收进任务坞后，body 上的 sophon-minimized 会通过
+   * `body.sophon-minimized .modal-backdrop { display:none }` 连新弹窗的遮罩一起藏掉，
+   * 所以这里摘掉：新弹窗照常显示，被收起来的任务不受影响（它的 DOM 已经不在页面上）。
+   */
+  document.body.classList.remove('sophon-minimized');
   modalOnClose = options.onClose || null;
   dom.modalRoot.innerHTML = html;
   document.body.classList.add('modal-open');
@@ -639,13 +656,16 @@ function openServerModal(gameId, serverId = null) {
     const button = document.querySelector('#save-server');
     button.disabled = true;
     try {
+      let warning = '';
       if (server) {
-        await api.servers.update({ gameId, serverId: server.id, name, path: serverPath, root: serverRoot });
-        toast('服务器配置已更新', 'success');
+        const result = await api.servers.update({ gameId, serverId: server.id, name, path: serverPath, root: serverRoot });
+        warning = (result && result.warning) || '';
+        toast(warning ? '已按你的选择保存' : '服务器配置已更新', 'success');
       } else {
         await api.servers.add({ gameId, name, path: serverPath, root: serverRoot });
         toast('服务器已添加', 'success');
       }
+      if (warning) setTimeout(() => toast(warning, 'info'), 400);
       closeModal();
     } catch (err) {
       error.textContent = humanError(err);
@@ -2138,9 +2158,21 @@ function openSophonModal(gameId, serverId, mode = 'prepare', options = {}) {
        */
       minimizeTask();
     } else {
+      /*
+       * 还没点「开始」就关窗：这条任务压根没跑，直接丢掉。
+       * 否则它以 status='starting' 的僵尸身份留在 sophonJobs 里，把后面所有
+       * 硬链接弹窗的忙守卫全卡死，只能大退清内存才能再开（2026-11-29 报障）。
+       */
+      let droppedNotStarted = false;
+      if (job.status === 'starting') {
+        sophonJobs = sophonJobs.filter((item) => item !== job);
+        droppedNotStarted = true;
+      }
       // 完成 / 失败的那一条留在坞里，用户回头看还能点回来
       pruneSophonHistory();
       renderTaskDock();
+      // 丢掉的这一条不占着队列，放行后面排队的任务
+      if (droppedNotStarted) startNextSophonJob();
     }
     // 队列在「完成」时没有被放行（那时窗口还开着看结果），关窗这一步才轮到下一个
     if (finishedOk) startNextSophonJob();
@@ -2168,6 +2200,8 @@ function openSophonModal(gameId, serverId, mode = 'prepare', options = {}) {
     sophonUi = null;
     taskModalGuard = null;
     document.body.classList.remove('sophon-minimized');
+    // 任务收尾后就是一张普通弹窗，遮罩恢复拦截点击
+    if (backdrop) backdrop.classList.remove('sophon-running-backdrop');
     renderTaskDock();
   };
 
@@ -2480,6 +2514,8 @@ function openSophonModal(gameId, serverId, mode = 'prepare', options = {}) {
       },
     };
     renderTaskDock();
+    // 任务在跑时这张弹窗的遮罩不挡页面，用户还能开别的游戏的面板
+    if (backdrop) backdrop.classList.add('sophon-running-backdrop');
     start.disabled = true;
     start.textContent = '正在生成…';
     cancel.style.display = '';
@@ -3623,4 +3659,152 @@ function openNewsModal(id) {
       </div>
     </div>`;
   openModal(html);
+}
+
+function openDeepScanPicker(gameId) {
+  const game = gameId ? state.games.find((g) => g.id === gameId) : null;
+  const dsAbort = { aborted: false };
+
+  openModal(
+    `
+    <div class="modal-backdrop" data-backdrop>
+      <div class="modal" role="dialog" aria-modal="true">
+        <div class="modal-head">
+          <div>
+            <h2>全盘扫描结果</h2>
+            <p class="modal-sub">${
+              game ? esc(game.name) : '所有游戏'
+            }：快速路径没找到客户端，已扫描所有固定盘。勾选要添加的客户端，点「添加」写入。</p>
+          </div>
+          <button class="modal-close" data-close title="关闭">${icon('x')}</button>
+        </div>
+        <div class="modal-body">
+          <div id="ds-loading" class="ds-loading">${icon('refresh')}正在扫描所有盘，可能需要一两分钟…</div>
+          <div id="ds-error" class="field-error" hidden></div>
+          <div id="ds-list" hidden></div>
+        </div>
+        <div class="modal-foot">
+          <button class="btn btn-ghost" id="ds-select-all">全选</button>
+          <button class="btn btn-ghost" data-close>取消</button>
+          <button class="btn btn-primary" id="ds-apply" disabled>添加</button>
+        </div>
+      </div>
+    </div>`,
+    {
+      onClose: () => {
+        dsAbort.aborted = true;
+      },
+    }
+  );
+
+  const loading = document.querySelector('#ds-loading');
+  const errorBox = document.querySelector('#ds-error');
+  const list = document.querySelector('#ds-list');
+  const applyBtn = document.querySelector('#ds-apply');
+  const selectAllBtn = document.querySelector('#ds-select-all');
+
+  let candidates = [];
+  const selected = new Set();
+
+  const renderList = () => {
+    if (!candidates.length) {
+      list.innerHTML = `<p class="hint">没有扫到任何已知游戏的客户端。可以手动选路径，或稍后再试。</p>`;
+      return;
+    }
+    list.innerHTML = candidates
+      .map((item, index) => {
+        const gameName =
+          (state.games.find((g) => g.builtinKey === item.gameKey) || {}).name || item.gameKey;
+        const channel = item.channel ? esc(item.channel) : '未识别';
+        const size = item.size ? formatSize(item.size) : '—';
+        const pathShort = esc(
+          item.exePath.length > 46 ? `…${item.exePath.slice(-44)}` : item.exePath
+        );
+        return `
+          <label class="ds-item">
+            <input type="checkbox" class="ds-check" data-index="${index}" ${
+              selected.has(index) ? 'checked' : ''
+            }>
+            <div class="ds-item-main">
+              <div class="ds-item-title"><strong>${esc(gameName)}</strong><span class="st-chip">${channel}</span></div>
+              <div class="ds-item-path" title="${esc(item.exePath)}">${pathShort}</div>
+              <div class="ds-item-meta">
+                <span>${esc(item.exe)}</span>
+                <span>${size}</span>
+                <span class="ds-md5" title="${esc(item.md5)}">${esc(item.md5.slice(0, 10))}…</span>
+              </div>
+            </div>
+          </label>`;
+      })
+      .join('');
+    list.querySelectorAll('.ds-check').forEach((cb) => {
+      cb.addEventListener('change', () => {
+        const index = Number(cb.dataset.index);
+        if (cb.checked) selected.add(index);
+        else selected.delete(index);
+        applyBtn.disabled = selected.size === 0;
+      });
+    });
+  };
+
+  (async () => {
+    loading.style.display = '';
+    list.hidden = true;
+    try {
+      const result = await api.games.deepScan();
+      if (dsAbort.aborted) return;
+      loading.style.display = 'none';
+      if (!result || !result.ok) {
+        errorBox.hidden = false;
+        errorBox.textContent = (result && result.error) || '全盘扫描失败';
+        list.hidden = false;
+        return;
+      }
+      candidates = (result.results || []).filter((item) => item && item.exePath);
+      renderList();
+      list.hidden = false;
+      applyBtn.disabled = candidates.length === 0;
+    } catch (error) {
+      if (dsAbort.aborted) return;
+      loading.style.display = 'none';
+      errorBox.hidden = false;
+      errorBox.textContent = humanError(error);
+      list.hidden = false;
+    }
+  })();
+
+  selectAllBtn.addEventListener('click', () => {
+    if (candidates.length && selected.size === candidates.length) {
+      selected.clear();
+    } else {
+      candidates.forEach((_, index) => selected.add(index));
+    }
+    renderList();
+    applyBtn.disabled = selected.size === 0;
+  });
+
+  applyBtn.addEventListener('click', async () => {
+    const items = candidates
+      .filter((_, index) => selected.has(index))
+      .map((item) => ({ gameKey: item.gameKey, exePath: item.exePath, channel: item.channel }));
+    if (!items.length) return;
+    applyBtn.disabled = true;
+    applyBtn.textContent = '写入中…';
+    try {
+      const result = await api.games.applyDeepScan(items);
+      if (result && result.ok) {
+        const count = (result.updated || []).length;
+        toast(count ? `已添加 ${count} 个客户端` : '没有可添加的客户端', count ? 'success' : 'info');
+        closeModal();
+      } else {
+        toast((result && result.error) || '写入失败', 'error');
+        applyBtn.disabled = false;
+        applyBtn.textContent = '添加';
+      }
+    } catch (error) {
+      toast(humanError(error), 'error');
+      applyBtn.disabled = false;
+      applyBtn.textContent = '添加';
+    }
+  });
 }

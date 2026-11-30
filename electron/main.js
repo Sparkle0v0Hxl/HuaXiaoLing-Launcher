@@ -1546,6 +1546,8 @@ const GAME_DETECTION = {  genshin: {
       'Games\\Genshin Impact Game\\YuanShen.exe',
     ],
     relative: ['YuanShen.exe', 'Genshin Impact Game\\YuanShen.exe', 'Game\\YuanShen.exe'],
+    // 第三层递归扫盘的独有标志文件（见 discoverGameByMarkers）
+    markers: ['pkg_version'],
   },
   starrail: {
     exe: 'StarRail.exe',
@@ -1564,6 +1566,8 @@ const GAME_DETECTION = {  genshin: {
       'Games\\Star Rail\\Game\\StarRail.exe',
     ],
     relative: ['StarRail.exe', 'Game\\StarRail.exe'],
+    // 第三层递归扫盘的独有标志文件（见 discoverGameByMarkers）
+    markers: ['pkg_version'],
   },
   zzz: {
     exe: 'ZenlessZoneZero.exe',
@@ -1582,6 +1586,8 @@ const GAME_DETECTION = {  genshin: {
       'Games\\ZenlessZoneZero Game\\ZenlessZoneZero.exe',
     ],
     relative: ['ZenlessZoneZero.exe', 'Game\\ZenlessZoneZero.exe'],
+    // 第三层递归扫盘的独有标志文件（见 discoverGameByMarkers）
+    markers: ['pkg_version'],
   },
   neverness: {
     exe: 'HTGame.exe',
@@ -1605,6 +1611,8 @@ const GAME_DETECTION = {  genshin: {
       'HT\\Binaries\\Win64\\HTGame.exe',
       'WindowsNoEditor\\HT\\Binaries\\Win64\\HTGame.exe',
     ],
+    // 第三层递归扫盘的独有标志文件（见 discoverGameByMarkers）
+    markers: ['NTELauncher.exe'],
   },
   endfield: {
     exe: 'Endfield.exe',
@@ -1621,6 +1629,8 @@ const GAME_DETECTION = {  genshin: {
       'Games\\Arknights Endfield\\Endfield.exe',
     ],
     relative: ['Endfield.exe', 'PlatformProcess.exe'],
+    // 第三层递归扫盘的独有标志文件（见 discoverGameByMarkers）
+    markers: ['EndfieldBase.dll', '.hxl-endfield-runtime-v2'],
   },
   // 2.4.0 合并自对方分支：崩坏3 检测（BH3.exe + 常见安装路径 + 注册表）
   bh3: {
@@ -1646,6 +1656,8 @@ const GAME_DETECTION = {  genshin: {
       'bh3_global\\BH3.exe',
     ],
     relative: ['BH3.exe', '..\\BH3.exe'],
+    // 第三层递归扫盘的独有标志文件（见 discoverGameByMarkers）
+    markers: ['pkg_version'],
   },
   // 2.4.0 合并自对方分支：明日方舟 PC 端检测（安装目录默认 <盘>\Arknights）
   arknights: {
@@ -1677,6 +1689,8 @@ const GAME_DETECTION = {  genshin: {
     ],
     // PlatformProcess.exe 只在鹰角启动器的子目录里出现，不能当作游戏入口
     relative: ['Arknights.exe', 'games\\Arknights Game\\Arknights.exe'],
+    // 第三层递归扫盘的独有标志文件（见 discoverGameByMarkers）
+    markers: [],
   },
   // 鸣潮（库洛）：主程序是 UE 的 Client-Win64-Shipping.exe，根目录另有启动壳 Wuthering Waves.exe。
   // 渠道判据（kuroPacks.detectChannelOfSync）：KRSDKRes/Bilibili/ 目录 = B服；
@@ -1710,6 +1724,8 @@ const GAME_DETECTION = {  genshin: {
       'Client\\Binaries\\Win64\\Client-Win64-Shipping.exe',
       'Wuthering Waves.exe',
     ],
+    // 第三层递归扫盘的独有标志文件（见 discoverGameByMarkers）
+    markers: ['launcherDownloadConfig.json', 'rail_files\\rail_game_identify.json'],
   },
 
   /*
@@ -1743,6 +1759,8 @@ const GAME_DETECTION = {  genshin: {
       '花筱灵下载\\azurpromilia\\AzurPromilia.exe',
     ],
     relative: ['AzurPromilia.exe'],
+    // 第三层递归扫盘的独有标志文件（见 discoverGameByMarkers）
+    markers: ['AzurPromiliaBase.dll'],
   },
 };
 
@@ -7540,8 +7558,8 @@ async function discoverBuiltinServers() {
   return changed;
 }
 
-async function detectGame(key) {
-  const found = await collectGameCandidates(key);
+async function detectGame(key, options = {}) {
+  const found = await collectGameCandidates(key, options);
   return found[0] || null;
 }
 
@@ -7552,8 +7570,12 @@ async function detectGame(key) {
  * 时不行：注册表和常见目录里官服大概率排在前面，第一个命中的往往是官服 exe，
  * 记进 B服 那一行就成了「扫描B服扫到官服去了」。这个函数只负责全收，
  * 由调用方按 detectionChannel 过滤。
+ *
+ * options.deep：用户点「自动检测」时传 true。注册表 + 固定目录这条快速路径
+ * 找不到时，再做一次全盘扫描兜底（见 collectDeepScan）。启动时的
+ * detectBuiltins 不传，保持快速。
  */
-async function collectGameCandidates(key) {
+async function collectGameCandidates(key, options = {}) {
   const def = GAME_DETECTION[key];
   if (!def) return [];
   const out = [];
@@ -7589,7 +7611,282 @@ async function collectGameCandidates(key) {
       push(checkPath(path.join(root, rel), def));
     }
   }
+
+  /*
+   * 全盘扫描兜底（参考 Starward FindGamesDialog 的全盘扫描 + MD5 表匹配）。
+   *
+   * 快速路径有两个盲区：
+   *   · miHoYo 系注册表键慢（打开本身就要数秒），600ms 超时经常查不到；
+   *   · 游戏装在 Steam / Epic 库 / 自定义目录时，不在固定目录模板里。
+   * options.deep（用户点「自动检测」）且快速路径一个都没找到时，遍历所有
+   * 固定盘递归找目标 exe，算 MD5 查表精确匹配游戏与渠道。
+   */
+  if (options.deep && out.length === 0) {
+    await collectDeepScan(key, def, push);
+  }
   return out;
+}
+
+/* ---------------- 全盘扫描 + MD5 表匹配 ---------------- */
+
+/**
+ * MD5 表：记录「某个 exe 的 MD5 → 属于哪个游戏 / 哪个渠道」。
+ *
+ * 参考 Starward 的 GameScanInfo（官方给各版本 exe 的 md5 表）。花筱灵没有
+ * 官方 MD5 接口，改为本地持久化：第一次全盘扫描时对发现的 exe 算 MD5 并
+ * 记表，之后扫描时先查 MD5 表 —— 命中就能直接确定游戏/渠道，不依赖目录
+ * 名或路径模板；版本更新（exe 变了）后 MD5 变，表自然更新。
+ *
+ * 落在 userData/detection-md5.json，可随启动器一起删，不影响功能。
+ */
+const DETECTION_MD5_FILE = () => path.join(app.getPath('userData'), 'detection-md5.json');
+
+function loadMd5Table() {
+  try {
+    const raw = JSON.parse(fs.readFileSync(DETECTION_MD5_FILE(), 'utf8'));
+    if (raw && typeof raw === 'object') return raw;
+  } catch {
+    /* 第一次没有 / 文件损坏 */
+  }
+  return {};
+}
+
+function saveMd5Table(table) {
+  try {
+    fs.writeFileSync(DETECTION_MD5_FILE(), JSON.stringify(table));
+  } catch {
+    /* 落盘失败不影响本次扫描 */
+  }
+}
+
+/** 算一个 exe 的 MD5（流式读，避免大文件一次性进内存）。 */
+function exeMd5(file) {
+  return new Promise((resolve) => {
+    const hash = crypto.createHash('md5');
+    let settled = false;
+    const done = (value) => {
+      if (settled) return;
+      settled = true;
+      resolve(value || '');
+    };
+    let stream;
+    try {
+      stream = fs.createReadStream(file);
+    } catch {
+      done('');
+      return;
+    }
+    stream.on('data', (chunk) => hash.update(chunk));
+    stream.on('error', () => done(''));
+    stream.on('end', () => done(hash.digest('hex')));
+  });
+}
+
+/** 算一个目录的总大小（字节）。全盘扫描时逐个候选算，用于界面展示。 */
+function folderSizeOf(dir) {
+  try {
+    let total = 0;
+    const walk = (d) => {
+      let entries;
+      try {
+        entries = fs.readdirSync(d, { withFileTypes: true });
+      } catch {
+        return;
+      }
+      for (const entry of entries) {
+        try {
+          if (entry.isDirectory()) walk(path.join(d, entry.name));
+          else if (entry.isFile()) total += fs.statSync(path.join(d, entry.name)).size;
+        } catch {
+          /* 单项出错不影响总量 */
+        }
+      }
+    };
+    walk(dir);
+    return total;
+  } catch {
+    return 0;
+  }
+}
+
+/**
+ * 全盘扫描单个游戏：遍历所有固定盘，递归找目标 exe，算 MD5 查表匹配。
+ *
+ * 只认「文件名正好是这款游戏主程序」的 exe（别的游戏也叫 launcher.exe，
+ * 按名字泛匹配会把整盘 launcher.exe 都算一遍 MD5），命中后先用 MD5 表
+ * 精确定位，表里没有再用特征文件 checkPath 确认并补表。
+ */
+async function collectDeepScan(key, def, push) {
+  const exeName = def.exe.toLowerCase();
+  const md5Table = loadMd5Table();
+  const roots = [];
+  for (const letter of 'CDEFGHIJKLMNOPQRSTUVWXYZ') {
+    const drive = `${letter}:\\`;
+    if (fs.existsSync(drive)) roots.push(drive);
+  }
+
+  const scanDir = async (dir) => {
+    let entries;
+    try {
+      entries = await fsp.readdir(dir, { withFileTypes: true });
+    } catch {
+      return; // 目录不可访问 / 权限不足，跳过
+    }
+    for (const entry of entries) {
+      try {
+        if (entry.isDirectory()) {
+          // 跳过隐藏目录与系统目录，避免扫进 System Volume Information 等
+          if (entry.name.startsWith('.') || entry.name.startsWith('$') || entry.name === 'System Volume Information') continue;
+          // eslint-disable-next-line no-await-in-loop
+          await scanDir(path.join(dir, entry.name));
+        } else if (entry.isFile() && entry.name.toLowerCase() === exeName) {
+          const full = path.join(dir, entry.name);
+          // eslint-disable-next-line no-await-in-loop
+          const md5 = await exeMd5(full);
+          if (!md5) continue;
+          // MD5 表命中：直接确定游戏/渠道，不依赖路径模板
+          const table = md5Table[md5];
+          if (table && table.gameKey && GAME_DETECTION[table.gameKey]) {
+            const hit = checkPath(full, GAME_DETECTION[table.gameKey]);
+            if (hit) {
+              md5Table[md5] = { gameKey: table.gameKey, channel: table.channel, path: hit };
+              push(hit);
+              continue;
+            }
+          }
+          // MD5 表未命中：按目标游戏的特征文件确认后写表
+          const verified = checkPath(full, def);
+          if (verified) {
+            md5Table[md5] = { gameKey: key, channel: '', path: verified };
+            push(verified);
+          }
+        }
+      } catch {
+        // 单项出错不影响整体扫描
+      }
+    }
+  };
+
+  await Promise.all(roots.map((root) => scanDir(root)));
+  saveMd5Table(md5Table);
+}
+
+/**
+ * 全盘扫描所有内置游戏，返回候选列表供渲染层选择。
+ *
+ * 一次遍历所有固定盘，枚举所有 *.exe，只对「名字是已知游戏主程序」的
+ * 算 MD5（避免给无关 exe 白算），再查 MD5 表 + 特征文件确认，逐个判定渠道。
+ *
+ * 返回：[{ gameKey, exePath, exe, md5, channel, size }]
+ */
+async function deepScanAll() {
+  const md5Table = loadMd5Table();
+  const exeToGame = new Map();
+  for (const [key, def] of Object.entries(GAME_DETECTION)) {
+    exeToGame.set(def.exe.toLowerCase(), key);
+  }
+  const roots = [];
+  for (const letter of 'CDEFGHIJKLMNOPQRSTUVWXYZ') {
+    const drive = `${letter}:\\`;
+    if (fs.existsSync(drive)) roots.push(drive);
+  }
+
+  const seen = new Set();
+  const results = [];
+  const scanDir = async (dir) => {
+    let entries;
+    try {
+      entries = await fsp.readdir(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      try {
+        if (entry.isDirectory()) {
+          if (entry.name.startsWith('.') || entry.name.startsWith('$') || entry.name === 'System Volume Information') continue;
+          // eslint-disable-next-line no-await-in-loop
+          await scanDir(path.join(dir, entry.name));
+        } else if (entry.isFile() && entry.name.toLowerCase().endsWith('.exe')) {
+          const gameKey = exeToGame.get(entry.name.toLowerCase());
+          if (!gameKey) continue; // 不是已知游戏的主程序，跳过
+          const full = path.join(dir, entry.name);
+          const stamp = full.toLowerCase();
+          if (seen.has(stamp)) continue;
+          seen.add(stamp);
+          // eslint-disable-next-line no-await-in-loop
+          const md5 = await exeMd5(full);
+          if (!md5) continue;
+          const def = GAME_DETECTION[gameKey];
+          const verified = checkPath(full, def);
+          if (!verified) continue; // 特征文件对不上，不是真客户端
+          const table = md5Table[md5];
+          md5Table[md5] = { gameKey, channel: table ? table.channel : '', path: verified };
+          // eslint-disable-next-line no-await-in-loop
+          const channel = await detectionChannel({ builtinKey: gameKey }, verified);
+          md5Table[md5].channel = channel;
+          results.push({
+            gameKey,
+            exePath: verified,
+            exe: def.exe,
+            md5,
+            channel,
+            size: folderSizeOf(verified),
+          });
+        }
+      } catch {
+        // 单项出错不影响整体扫描
+      }
+    }
+  };
+
+  await Promise.all(roots.map((root) => scanDir(root)));
+  saveMd5Table(md5Table);
+  return results;
+}
+
+/**
+ * 把用户在「全盘扫描结果」里勾选的客户端写进对应渠道行。
+ *
+ * 复用 serverForDetected + 占用检查，与 detectBuiltins / games:detect 一致：
+ * 非官服行的目标目录已被别的渠道占用时不写，避免两个渠道共用一个目录。
+ */
+async function applyDeepScanResults(items) {
+  if (!store) return { ok: false, error: '数据还没加载' };
+  const norm = (value) => String(value || '').replace(/[\\/]+$/, '').toLowerCase();
+  const updated = [];
+  for (const item of items || []) {
+    const game = store.data.games.find((g) => g.builtinKey === item.gameKey);
+    if (!game) continue;
+    const channel = item.channel || '';
+    const detected = serverForDetected(game, channel);
+    if (!detected) continue;
+    const foundRoot =
+      (game.builtinKey === 'wutheringwaves' ? wuwaClientRootOf(item.exePath) : null) ||
+      path.dirname(item.exePath);
+    const normTarget = norm(foundRoot);
+    const occupied = (game.servers || []).some((other) => {
+      if (!other || other.id === detected.id || other.channel === detected.channel) return false;
+      const otherRoot = norm(other.root || '');
+      if (!otherRoot) return false;
+      return otherRoot === normTarget || otherRoot.startsWith(`${normTarget}\\`) || otherRoot.startsWith(`${normTarget}/`);
+    });
+    if (detected.channel !== 'official' && occupied) continue;
+    detected.path = item.exePath;
+    detected.root = foundRoot;
+    detected.incomplete = false;
+    detected.unavailable = false;
+    if (!(game.servers || []).some((s) => s.id === game.activeServerId && s.path)) {
+      game.activeServerId = detected.id;
+      game.target = item.exePath;
+      game.workDir = path.dirname(item.exePath);
+    }
+    updated.push(game.name);
+  }
+  if (updated.length) {
+    await store.saveNow().catch(() => {});
+    pushState(true);
+  }
+  return { ok: true, updated };
 }
 
 /**
@@ -7643,7 +7940,7 @@ async function repairServerChannels() {
        * 就该把它清掉（而不是让它一直占着官服目录）。
        * 仍然是「不动」的情况保留 —— 用户手动确认过的行由用户负责。
        */
-      if (server.confirmed || server.packPath) continue;
+      if (server.confirmed || server.packPath || server.channelOverride) continue;
       const ownPath = norm(server.path);
       const ownRoot = norm(server.root || path.dirname(server.path));
       const shared = servers.some(
@@ -11240,6 +11537,8 @@ function installIpc() {
     ensureServers,
     detectBuiltins,
     detectGame,
+    deepScanAll,
+    applyDeepScanResults,
     // 用户点「自动检测」时先清注册表负缓存，否则新装的游戏会被上次的失败结果挡住
     clearRegistryCache,
     // 重构拆分时漏掉的依赖

@@ -259,6 +259,9 @@ contextBridge.exposeInMainWorld('launcher', {
     detect: (id) => ipcRenderer.invoke('games:detect', id),
     // 按渠道扫：只认这个服自己的客户端，不会把官服 exe 记到 B服 那一行
     detectServer: (id, serverId) => ipcRenderer.invoke('games:detect-server', id, serverId),
+    deepScan: () => ipcRenderer.invoke('games:deep-scan'),
+    // 把勾选的扫描结果写进对应渠道行
+    applyDeepScan: (items) => ipcRenderer.invoke('games:apply-deep-scan', items),
     syncOfficial: () => ipcRenderer.invoke('games:sync-official'),
     launch: (id, options) => ipcRenderer.invoke('games:launch', id, options),
     stop: (id) => ipcRenderer.invoke('games:stop', id),

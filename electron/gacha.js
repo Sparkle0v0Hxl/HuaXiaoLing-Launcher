@@ -7,7 +7,7 @@ const { readImportGroups } = require('./gacha-import');
 const { loadGachaMeta, ENDFIELD_SLUG_ALIAS } = require('./gacha-meta');
 // 原神的抽卡记录没有 item_id，只能靠「名字 -> 观测枢图标」补头像
 const { loadIcons } = require('./gacha-icons');
-// 鸣潮的抽卡接口没有 icon 字段，用库街区 wiki 图鉴按名字补头像
+// 鸣潮的抽卡记录没有 icon 字段，用库街区 wiki 图鉴按名字补头像
 const { loadIcons: loadKuroIcons } = require('./kuro-icons');
 
 const GAME_DEFS = [
@@ -32,6 +32,15 @@ const GAME_DEFS = [
     // 以及独立的邦布池（目前只有绝区零的邦布频段）
     standard: [200],
     weaponBanners: [302],
+    /*
+     * 原神按**卡池**归类。抽卡保底是按卡池各自累计的，而每个卡池里都会混着
+     * 低星陪跑（角色池 301 里 560 条是三星武器，只有 70 条角色），
+     * 按物品类型分池必然把陪跑算到隔壁去。
+     *   100 新手祈愿 / 200 常驻祈愿 / 301 角色活动祈愿
+     *   302 武器活动祈愿 / 400 集录祈愿（角色+武器混池，保底独立）
+     * 表里没有的卡池类型（官方以后新加的）继续走 itemKind 兜底。
+     */
+    poolBanners: { 100: 'standard', 200: 'standard', 301: 'character', 302: 'weapon', 400: 'character' },
   },
   {
     key: 'starrail',
@@ -51,6 +60,26 @@ const GAME_DEFS = [
     },
     standard: [1],
     weaponBanners: [12],
+    /*
+     * 星铁同样按跃迁类型归类：
+     *   1 常驻跃迁 / 2、11 角色活动跃迁 / 12 光锥活动跃迁
+     *   21 联动跃迁（Fate[UBW] 角色）、22 联动光锥跃迁
+     * 角色跃迁里 2053 条是三星光锥陪跑、只有 244 条角色，按物品类型分池会把这些
+     * 陪跑全部算进光锥池（和绝区零那个 bug 同源）。
+     *
+     * 21 / 22 是联动专属跃迁，官方口径的保底与常规跃迁**完全独立**
+     * （联动说明里写明「联动跃迁保底单独计算，不与其他跃迁共享」），
+     * 所以它们不能并进角色池 / 光锥池 —— 并进去会把两套保底混成一条垫数，
+     * 用户看到的「已垫」既不是联动池的、也不是主池的。单独归成 collab。
+     */
+    poolBanners: {
+      1: 'standard',
+      2: 'character',
+      11: 'character',
+      12: 'weapon',
+      21: 'collab',
+      22: 'collab',
+    },
   },
   {
     key: 'zzz',
@@ -68,10 +97,29 @@ const GAME_DEFS = [
       3: '音擎频段',
       4: '邦布频段',
       5: '邦布频段',
+      102: '音擎回响',
     },
     standard: [1],
     weaponBanners: [3],
     bangbooBanners: [5],
+    /*
+     * 绝区零必须**按频段**分类，不能按物品类型分。
+     *
+     * 代理人频段（2）抽卡时会大量掉 B/A 级音擎当陪跑（实测该段 1684 条里有 1453 条
+     * 是音擎），但它一次 S 级音擎都不会出 —— S 级只出代理人。按物品类型分类时，
+     * 那 1453 条陪跑音擎全被算进「武器池」，而武器池里永远等不到 S 级来清零，
+     * 「已垫」就变成整个池子的长度（用户 2026-11-29 报的「已垫 1649」正是此因）。
+     * 反过来角色池又只统计到 231 条代理人记录，垫数少算了陪跑的那部分。
+     *
+     * 保底本来就是按频段各自累计的，所以频段 -> 卡池 才是权威口径；
+     * itemKind 只在频段未知（记录缺 GachaType）时才当兜底。
+     */
+    poolBanners: { 1: 'standard', 2: 'character', 3: 'weapon', 4: 'bangboo', 5: 'bangboo', 102: 'weapon' },
+    /*
+     * 音擎回响（102）是限时送十连的活动频段：整池只有 B/A 级音擎，按设计就没有 S 级。
+     * 它不参与保底，必须从垫数里排除 —— 否则「0 个 S 级」的池子会让已垫恒等于它的抽数。
+     */
+    nonPityBanners: [102],
   },
 {
     key: 'endfield',
@@ -190,7 +238,7 @@ const GAME_DEFS = [
 ];
 
 let sqlModule = null;
-let cache = { path: '', mtime: 0, metaAt: 0, iconsAt: 0, kuroIconsAt: 0, data: null };
+let cache = { path: '', mtime: 0, metaAt: 0, data: null };
 
 const META_TTL = 2 * 60 * 60 * 1000;
 const USER_AGENT =
@@ -374,7 +422,8 @@ function bannerName(def, type) {
 
 // 抽卡分类：角色池 / 武器池 / 常驻池 / 邦布池
 // 只按「记录本身」判断，不依赖卡池名字，卡池改名也不影响分类。
-// 绝区零是本地化中文名：邦布=/邦布/，音擎=/音擎/，代理人算角色。
+// 各游戏对武器的叫法不同，必须全部列上：
+//   原神 武器 / 星铁 光锥 / 绝区零 音擎 / 终末地·异环 weapon(w-引擎)
 function itemKind(def, row) {
   // 只有终末地 / 异环把武器记录放在 101+ 的 gachaType 里；
   // 原神的 100/200/301/302 是「卡池类型」，不能当成武器。
@@ -382,12 +431,32 @@ function itemKind(def, row) {
   const gachaType = Number(row.GachaType);
   const itemType = String(row.ItemType || '').toLowerCase();
   if (/邦布|bangboo/.test(itemType)) return 'bangboo';
-  if (itemType === 'weapon' || /音擎|w-?engine/.test(itemType)) return 'weapon';
+  /*
+   * 光锥（星铁）以前漏了：只写了音擎。星铁的光锥池（12）靠 weaponBanners 兜住，
+   * 所以没暴露出问题；但角色池（11）里抽角色时掉的低星光锥同样会被当成「角色」，
+   * 反过来把垫数算错。这和绝区零「陪跑音擎被算进武器池」是同一类错误，一并补齐。
+   */
+  if (itemType === 'weapon' || /音擎|光锥|w-?engine|light ?cone/.test(itemType)) return 'weapon';
   return usesWeaponTypeRange && gachaType >= 100 ? 'weapon' : 'character';
 }
 
 function isStandardRow(def, row) {
   return (def.standard || []).includes(Number(row.GachaType));
+}
+
+/*
+ * 一次十连的 10 条记录时间戳完全相同，真实抽卡顺序要看 pos：
+ * 接口按 pos 降序返回，而真实顺序是 pos 升序（gacha-import.js 落盘时已按此排好）。
+ * 这里给「五星记录」列表按时间降序排列时，同一秒内还需要用 pos 做二次比较，
+ * 否则同秒出的几个五星会保持落盘的升序，最后抽出的那个反而被排到下面。
+ * pos 的来源有两种：导入记录自带 pos 字段（终末地网页获取即如此，pos = seqId），
+ * 明日方舟则从 Id 里抠，Id 形如 ak-<gachaTs>-<pos>-<charId>。
+ */
+function recordPos(record) {
+  const direct = Number(record && record.pos);
+  if (Number.isFinite(direct)) return direct;
+  const matched = /^ak-\d+-(\d+)-/.exec(String((record && record.Id) || ''));
+  return matched ? Number(matched[1]) : NaN;
 }
 
 function categoryOf(def, row) {
@@ -408,13 +477,24 @@ function categoryOf(def, row) {
     return 'standard';
   }
   const type = Number(row.GachaType);
-  // 邦布频段是独立抽卡池，优先于武器判断
+  // 邦布频段是独立抽卡池，优先于武器与标准池判断。鸣潮武器常驻池（4）与
+  // 标准池（[3,4]）重叠，若 isStandardRow 先判会把武器常驻错算进常驻，
+  // 所以先判武器/邦布，再判标准池。
   if ((def.bangbooBanners || []).includes(type) || itemKind(def, row) === 'bangboo') return 'bangboo';
-  // 武器池优先于标准池：鸣潮的「武器常驻」池（类型 4）同时出现在 standard
-  // 和 weaponBanners 里，若先判 standard 会永远归入常驻，轮不到武器分类。
-  // 其余游戏的标准池与武器/邦布池互不重叠，调换顺序不改变它们的归类。
   if (itemKind(def, row) === 'weapon' || (def.weaponBanners || []).includes(type)) return 'weapon';
   if (isStandardRow(def, row)) return 'standard';
+  /*
+   * 有 poolBanners 的游戏（目前只有绝区零）按**频段**归类，不按物品类型。
+   *
+   * 保底是按频段各自累计的：独家频段出的 S 级永远是代理人，抽代理人时掉的
+   * B/A 级音擎只是陪跑，不能把它们算进音擎频段的垫数里（那样音擎频段的
+   * 「已垫」会被撑到整个池子的长度）。poolBanners 就是这张权威表。
+   */
+  if (def.poolBanners && def.poolBanners[type]) return def.poolBanners[type];
+  // 邦布频段是独立抽卡池，优先于武器判断
+  if ((def.bangbooBanners || []).includes(type) || itemKind(def, row) === 'bangboo') return 'bangboo';
+  if (itemKind(def, row) === 'weapon') return 'weapon';
+  if ((def.weaponBanners || []).includes(type)) return 'weapon';
   return 'character';
 }
 
@@ -464,6 +544,11 @@ function buildBreakdown(def, list, infoMap) {
     weapon: pick('weapon'),
     standard: pick('standard'),
     bangboo: pick('bangboo'),
+    /*
+     * 联动跃迁（星铁 21 / 22）：保底与常规跃迁独立，单开一栏。
+     * 只有星铁会有这一项，其它游戏恒为 null，前端按「有没有数据」决定画不画。
+     */
+    collab: pick('collab'),
   };
 }
 
@@ -533,7 +618,14 @@ function summarize(def, rows, infoMap, withBreakdown = true) {
     }
 
     const pities = [];
+    /*
+     * 不参与保底的频段（绝区零 102 音擎回响：整池没有 S 级，只送十连）。
+     * 这类池子必须排除在垫数之外，否则「0 个 S 级」会让已垫恒等于它的抽数。
+     * 抽数和记录仍保留在 total / fiveHistory 之外的地方照常统计，只是不算垫。
+     */
+    const nonPity = new Set(def.nonPityBanners || []);
     for (const [type, pulls] of byType) {
+      if (nonPity.has(type)) continue;
       let lastFiveIndex = -1;
       for (let i = 0; i < pulls.length; i += 1) {
         if (Number(pulls[i].RankType) === def.fiveRank) lastFiveIndex = i;
@@ -548,9 +640,31 @@ function summarize(def, rows, infoMap, withBreakdown = true) {
         five: fiveList.length,
         pity: lastFiveIndex >= 0 ? pity : pulls.length,
         lastFive: lastFiveIndex >= 0 ? pulls[lastFiveIndex].Time : null,
+        // 这一池最后一次抽卡的时间：选出「当前正在垫的那一池」用它（见 currentPity）
+        lastPull: pulls[pulls.length - 1] ? pulls[pulls.length - 1].Time : null,
       });
     }
     pities.sort((a, b) => b.pulls - a.pulls);
+
+    /*
+     * 「已垫」只代表**当前在抽的那一池**攒到哪了。
+     *
+     * 以前这里是 `Math.max(...pities.map(p => p.pity))`，取「各池垫数的最大值」，
+     * 结果是垫数被一个用户早就没在抽的池子决定：
+     *   · 原神角色池显示 81（来自集录祈愿 400 的 81 抽），而真正在抽的角色活动
+     *     祈愿 301 只垫了 4；
+     *   · 星铁角色池显示 46（来自 type 21 的 46 抽），而主力池 11 只垫了 4。
+     * 用户看到「已垫 81」再去抽，和游戏里的实际保底进度完全对不上。
+     *
+     * 现在改成：按最后一次抽卡时间，取**最近还在抽**的那一池。同一时间戳（十连）
+     * 时退回垫数较大的那个，保证结果稳定可复现。
+     */
+    const activePity = pities.reduce((best, item) => {
+      if (!best) return item;
+      const byTime = String(item.lastPull || '').localeCompare(String(best.lastPull || ''));
+      if (byTime !== 0) return byTime > 0 ? item : best;
+      return (item.pity || 0) > (best.pity || 0) ? item : best;
+    }, null);
 
     // 逐池统计垫数：保底只在同一卡池内累计，跨池连加会算错。
     const fiveDetails = [];
@@ -584,13 +698,28 @@ function summarize(def, rows, infoMap, withBreakdown = true) {
           up: row.up === true ? true : row.up === false ? false : null,
           isNew: row.isNew === true,
           poolName: row.poolName || '',
+          // 排序用：同一秒内靠 Id / pos 还原真实抽卡先后，见 recordPos 注释
+          Id: row.Id,
+          pos: row.pos,
         });
         counter = 0;
       }
     }
 
-    // 新的在前，供「五星记录」列表直接渲染
-    fiveDetails.sort((a, b) => String(b.time).localeCompare(String(a.time)));
+    /*
+     * 新的在前，供「五星记录」列表直接渲染。
+     * 同一秒内还要按 pos 降序 —— 否则十连里同秒出的两个五星会保持落盘的
+     * 升序排列，最后抽出的那个反而排在下面（例如同一次十连里小刻在前、
+     * 黎风在后，但黎风才是最后抽出的，应该显示在最上面）。
+     */
+    fiveDetails.sort((a, b) => {
+      const byTime = String(b.time).localeCompare(String(a.time));
+      if (byTime !== 0) return byTime;
+      const pa = recordPos(a);
+      const pb = recordPos(b);
+      if (Number.isFinite(pa) && Number.isFinite(pb) && pa !== pb) return pb - pa;
+      return 0;
+    });
 
     // 四星明细：合并版抽卡页的「4★」一栏要按名字聚合出次数榜
     const fourDetails = [];
@@ -624,8 +753,11 @@ function summarize(def, rows, infoMap, withBreakdown = true) {
       four: four.length,
       // 低于四星的抽数（绝区零是 B 级，原神/铁道是 3★）
       low: list.filter((row) => Number(row.RankType) < def.fourRank).length,
-      // 这个分类里当前攒下的垫抽：各卡池类型取最大（铁道/原神的 400 集录一般没抽，主池就是它）
-      currentPity: pities.length ? Math.max(...pities.map((item) => item.pity || 0)) : 0,
+      // 这个分类里当前攒下的垫抽：取最近还在抽的那一池（见上面 activePity 的注释）
+      currentPity: activePity ? activePity.pity || 0 : 0,
+      // 这一池叫什么，界面上可以直接写「音擎频段 已垫 9」而不是含糊的「已垫 9」
+      currentPityName: activePity ? activePity.name : '',
+      currentPityType: activePity ? activePity.type : null,
       fiveRate: list.length ? (five.length / list.length) * 100 : 0,
       fourRate: list.length ? (four.length / list.length) * 100 : 0,
       averagePity,
@@ -675,14 +807,21 @@ async function loadGachaHistory(dbPath, metaCachePath, force = false, importsPat
     force
   ).catch(() => null);
   const genshinIconsAt = genshinIcons ? Number(genshinIcons.updatedAt || 0) : 0;
-  // 鸣潮的抽卡接口不返回图标，用库街区 wiki 图鉴按名字补头像。
-  // 拉不到就是 null，下面跳过补图标，不影响其它游戏。
+  // 鸣潮的抽卡记录没有 icon 字段，用库街区 wiki 图鉴按名字补头像
   const kuroIcons = await loadKuroIcons(
     path.join(path.dirname(metaCachePath), 'kuro-icons.json'),
     force
   ).catch(() => null);
   const kuroIconsAt = kuroIcons ? Number(kuroIcons.updatedAt || 0) : 0;
 
+  /*
+   * 冷启动直接复用上次缓存，不重新获取（2026-11-29 用户要求）。
+   * 缓存按「数据文件 / 导入文件 / 图鉴是否变化」判定，而不是固定时间：
+   * 抽卡库没变（mtime 没动）、导入没变、官方图鉴没更新，就沿用上次的结果；
+   * 有新抽卡、导入变了或图鉴更新过，才会重新加载。
+   * 不再用 META_TTL 做固定时间过期 —— 那样每次冷启动间隔超过两小时，
+   * 缓存就会作废、重新拉一遍抽卡记录。
+   */
   if (
     !force &&
     cache.path === (dbExists ? dbPath : importsPath) &&
@@ -691,8 +830,7 @@ async function loadGachaHistory(dbPath, metaCachePath, force = false, importsPat
     // 图鉴更新过（新角色上线）就得重算，否则新抽到的角色没有头像
     cache.iconsAt === genshinIconsAt &&
     cache.kuroIconsAt === kuroIconsAt &&
-    cache.data &&
-    Date.now() - cache.metaAt < META_TTL
+    cache.data
   ) {
     return cache.data;
   }
@@ -785,6 +923,19 @@ async function loadGachaHistory(dbPath, metaCachePath, force = false, importsPat
        * 补在 row 上 —— summarize 那边用 row.icon 兜底。
        * 图鉴拉不到就跳过，不能因为头像接口挂了让抽卡页打不开。
        */
+      if (def.key === 'wutheringwaves' && kuroIcons) {
+        for (const row of unique) {
+          if (row.icon) continue;
+          const name = String(row.Name || "").trim();
+          if (!name) continue;
+          const icon =
+            kuroIcons.character?.[name] ||
+            kuroIcons.weapon?.[name] ||
+            kuroIcons.character?.[String(row.ItemId || "")] ||
+            kuroIcons.weapon?.[String(row.ItemId || "")];
+          if (icon) row.icon = icon;
+        }
+      }
       if (def.key === 'genshin' && genshinIcons) {
         const icons = genshinIcons;
         {
@@ -798,24 +949,6 @@ async function loadGachaHistory(dbPath, metaCachePath, force = false, importsPat
               : icons.character?.[name] || icons.weapon?.[name] || '';
             if (icon) row.icon = icon;
           }
-        }
-      }
-      /*
-       * 鸣潮的抽卡接口不返回 icon 字段，和原神一样靠名字去图鉴对一遍。
-       * 数据源是库街区 wiki 图鉴（kuro-icons），拉不到就跳过，不能因为
-       * 图鉴接口挂了让抽卡页打不开。
-       */
-      if (def.key === 'wutheringwaves' && kuroIcons) {
-        const icons = kuroIcons;
-        for (const row of unique) {
-          if (row.icon) continue;
-          const name = String(row.Name || '').trim();
-          if (!name) continue;
-          const isWeapon = String(row.ItemType || '') === '武器' || String(row.ItemType || '') === '2';
-          const icon = isWeapon
-            ? icons.weapon?.[name] || icons.character?.[name] || ''
-            : icons.character?.[name] || icons.weapon?.[name] || '';
-          if (icon) row.icon = icon;
         }
       }
       games.push({

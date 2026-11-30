@@ -787,7 +787,7 @@ function settingsView() {
           </div>
           ${officialBgGridHtml()}
           <div class="setting-row">
-            <div class="setting-copy"><strong>界面不透明度</strong><span>40%–100%。调低后侧栏与内容整体变透，背景图保持原样。</span></div>
+            <div class="setting-copy"><strong>窗口背景不透明度</strong><span>40%–100%。调低后窗口背景变透，能透过窗口看见被遮挡的桌面；侧栏、设置等界面内容不受影响。</span></div>
             <div class="setting-control volume-control">
               <input class="volume-range" id="ui-opacity" type="range" min="40" max="100" step="1" value="${Number(settings.uiOpacity ?? 100)}" aria-label="界面不透明度" />
               <span class="volume-value" id="ui-opacity-value">${Number(settings.uiOpacity ?? 100)}%</span>
@@ -1369,10 +1369,20 @@ function settingsView() {
               <button class="btn btn-ghost" data-action="open-external" data-url="${REPO_FEEDBACK_URL()}" title="${REPO_NEW_ISSUE_URL}">${icon('external')}提交问题</button>
             </div>
           </div>
+          <div class="setting-row">
+            <div class="setting-copy">
+              <strong>报错日志</strong>
+              <span>启动器出错时会把现场写进日志文件。<code>launch.log</code> 记每一次启动和运行过程，<code>crash.log</code> 只有真崩过才有内容。点左边会在资源管理器里定位到日志文件（同一目录下两份都能看到，方便直接拖进 issue），复制按钮把内容整段放进剪贴板。</span>
+            </div>
+            <div class="setting-control update-action-control">
+              <button class="btn btn-ghost" data-action="open-error-log" title="在资源管理器里定位到日志文件">${icon('folder')}打开日志位置</button>
+              <button class="btn btn-ghost" data-action="copy-error-log">${icon('file-text')}复制日志</button>
+            </div>
+          </div>
           <div class="setting-row" style="border-bottom:0">
             <div class="setting-copy">
               <strong>反馈时附上这些信息</strong>
-              <span>启动器版本 <code>${esc((state.app && state.app.version) || '未知')}</code> · Electron <code>${esc((state.app && state.app.electron) || '未知')}</code> · 系统 <code>${esc(platformText())}</code>。上面那段可以直接复制进 issue 里。</span>
+              <span>启动器版本 <code>${esc((state.app && state.app.version) || '未知')}</code> · Electron <code>${esc((state.app && state.app.electron) || '未知')}</code> · 系统 <code>${esc(platformText())}</code>。复制日志时会自动带上这一段。</span>
             </div>
           </div>
         </section>

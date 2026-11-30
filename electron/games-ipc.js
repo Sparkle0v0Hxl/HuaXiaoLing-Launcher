@@ -338,7 +338,7 @@ async function tryOfficialLaunch(game, target, cwd, args, deps) {
 }
 
 function installGamesIpc(ctx) {
-  const { getStore, getRunning, getLaunching, pushState, send, detectServerExecutable, fetchAllGameNotices, syncAllOfficial, writeLaunchLog, targetExists, finishGame, killGame, markLaunched, updater, ensureServers, detectBuiltins, detectGame, clearRegistryCache, currentElevation } = ctx;
+  const { getStore, getRunning, getLaunching, pushState, send, detectServerExecutable, fetchAllGameNotices, syncAllOfficial, writeLaunchLog, targetExists, finishGame, killGame, markLaunched, updater, ensureServers, detectBuiltins, detectGame, deepScanAll, applyDeepScanResults, clearRegistryCache, currentElevation } = ctx;
   /*
    * 下面这批是从 main.js 顶层直接传进来的（函数提升 / require 的常量）。
    * 拆分时漏掉过，导致 games:launch / games:update / games:detect 一调用就 ReferenceError。
@@ -784,9 +784,39 @@ function installGamesIpc(ctx) {
       return { ok: true, path: found, name: server.name };
     });
 
+    ipcMain.handle('games:deep-scan', async () => {
+      if (typeof deepScanAll !== 'function') {
+        return { ok: false, error: '全盘扫描组件没有加载出来' };
+      }
+      try {
+        const results = await deepScanAll();
+        return { ok: true, results };
+      } catch (error) {
+        writeLaunchLog(`deep-scan failed: ${error && error.message}`);
+        return { ok: false, error: (error && error.message) || '全盘扫描失败' };
+      }
+    });
+
+    /*
+     * 把用户在「全盘扫描结果」里勾选的客户端写进对应渠道行。
+     */
+    ipcMain.handle('games:apply-deep-scan', async (_event, items) => {
+      if (typeof applyDeepScanResults !== 'function') {
+        return { ok: false, error: '写入组件没有加载出来' };
+      }
+      try {
+        return await applyDeepScanResults(items);
+      } catch (error) {
+        writeLaunchLog(`apply-deep-scan failed: ${error && error.message}`);
+        return { ok: false, error: (error && error.message) || '写入失败' };
+      }
+    });
+
     ipcMain.handle('games:sync-official', async () => syncAllOfficial());
 
     ipcMain.handle('games:launch', async (_event, id, options) => {
+      const selectedGame = getStore().data.games.find(item => item.id === id);
+      return require('./azur-switch').withChannelAction(selectedGame, 'launch', async () => {
       const game = getStore().data.games.find((g) => g.id === id);
       if (!game) return { ok: false, error: '没有找到这个游戏' };
       /*
@@ -812,10 +842,17 @@ function installGamesIpc(ctx) {
           // 重建失败又被「尽力而为」吞掉，最后静默启动那个 3~9 秒就崩的目录。
           !isEndfieldLegacyWorkRoot(path.dirname(server.path))
       );
+      const selectedServer = (game.servers || []).find(server => server.id === game.activeServerId);
+      const mihoyoB = selectedServer?.channel === 'bilibili' &&
+        ['genshin', 'starrail', 'zzz', 'bh3'].includes(game.builtinKey);
+      if (mihoyoB && !activeServer) {
+        writeLaunchLog(`launch ${id}: B服启动路径不可用 ${selectedServer.path || '(空)'}`);
+        return { ok: false, error: '当前选中 B 服，但它的启动程序不存在。请在服务器管理中重新选择 B 服目录里的游戏程序。' };
+      }
       if (activeServer) {
         target = activeServer.path;
         game.target = activeServer.path;
-        game.workDir = activeServer.root || path.dirname(activeServer.path);
+        game.workDir = mihoyoB ? path.dirname(target) : activeServer.root || path.dirname(target);
       }
       /*
        * 鸣潮 WeGame 版不能用本地 exe 直接启动：缺 Rail 登录票据（rail_api64.dll
@@ -847,81 +884,35 @@ function installGamesIpc(ctx) {
          */
         const launching = getLaunching();
         launching.set(id, Date.now());
-        /*
-         * 启动前先把启动器的渠道配置换成这一行对应的渠道。
-         *
-         * 蓝原的渠道身份完全由 <启动器目录>/res/app_config.dat 决定
-         * （官服 C000=192 字节 / B服 C001=368 字节，整份复制即可，不解密不改字段）。
-         * 用户实测：只换这一个文件，launcher.exe 和其余 79 个文件都不动，就能进 B服。
-         *
-         * 拿不到对应渠道的配置时不阻断启动 —— 至少还能用当前渠道跑起来，
-         * 只是提示一句，别让「没装另一个启动器」变成「游戏打不开」。
-         */
-        try {
-          const azurSwitch = require('./azur-switch');
-          const activeChannel = String(
-            (activeServer && activeServer.channel) || game.servers.find((s) => s.id === game.activeServerId)?.channel || 'official'
-          );
-          const switched = await azurSwitch.applyChannelToLauncher({
-            userData: app.getPath('userData'),
-            channel: activeChannel,
-            launcherDir: String((getStore().data.settings || {}).azurLauncherDir || '').trim() || undefined,
-            onLog: (msg) => writeLaunchLog(`launch ${id}: ${msg}`),
-          });
-          if (switched.ok) {
-            writeLaunchLog(`launch ${id}: 渠道配置已就绪 ${switched.channelCode}（来源 ${switched.source}）`);
-          } else {
-            writeLaunchLog(`launch ${id}: 渠道配置未切换（${switched.error}），用当前配置继续`);
-          }
-        } catch (error) {
-          writeLaunchLog(`launch ${id}: 渠道配置切换异常 ${error.message}，用当前配置继续`);
-        }
-        /*
-         * 渠道文件自愈：硬链接生成出来的运行时，游戏目录里仍是官服的
-         * mj_sdk/res/app_config.dat 与 Plugins/mj_sdk/*。启动前按 B服 官方清单
-         * 把这批文件换成 C001 版本（已有且正确时只做一次快速校验，开销很小）。
-         * 这样「切到 B服 → 开始游戏」不会因为目录仍是官服而进错服。
-         */
-        try {
-          const azurServer =
-            activeServer || (game.servers || []).find((s) => s.id === game.activeServerId);
-          const azurRoot = String((azurServer && azurServer.root) || '').trim();
-          const azurChannel = String((azurServer && azurServer.channel) || '');
-          if (azurRoot && azurChannel === 'bilibili') {
-            const azurChannelFiles = require('./azur-channel-files');
-            const healed = await azurChannelFiles.ensureChannelRuntime({
-              root: azurRoot,
-              channel: azurChannel,
-              onLog: (m) => writeLaunchLog(`launch ${id}: ${m}`),
-            });
-            if (healed && healed.skipped) {
-              writeLaunchLog(`launch ${id}: 渠道文件已就绪（${healed.note || 'skip'}）`);
-            }
-          }
-        } catch (error) {
-          writeLaunchLog(`launch ${id}: 渠道文件自愈异常 ${error.message}，继续尝试启动`);
-        }
-        writeLaunchLog(`launch ${id}: 蓝色星原走官方启动器托管`);
         let azurResult;
         try {
-          /* 按当前渠道挑启动器：官服 C000 / B服 C001 是两个独立安装，挑错就串渠道 */
-          const azurChannelCode =
-            String(
-              (activeServer && activeServer.channel) ||
-                game.servers.find((s) => s.id === game.activeServerId)?.channel ||
-                'official'
-            ) === 'bilibili'
-              ? 'C001'
-              : 'C000';
+          const channel = selectedServer?.channel || 'official';
+          const azurSwitch = require('./azur-switch');
+          const code = azurSwitch.channelToCode(channel);
+          if (!code) throw new Error('当前渠道不支持官方启动器托管');
+          const found = azurSwitch.resolveLauncher(getStore().data.settings || {});
+          if (!found.ok) throw new Error(found.error);
+          if (found.channelCode !== code) {
+            const switched = await azurSwitch.applyChannelToLauncher({
+              userData: app.getPath('userData'), channel, launcherDir: found.dir,
+              onLog: (msg) => writeLaunchLog(msg),
+            });
+            if (!switched.ok) throw new Error(switched.error);
+          }
+          if (channel === 'bilibili') {
+            if (!activeServer) throw new Error('请先配置有效的蓝色星原 B 服游戏路径');
+            const healed = await require('./azur-channel-files').ensureChannelRuntime({
+              root: path.dirname(activeServer.path), channel, onLog: (msg) => writeLaunchLog(msg),
+            });
+            if (!healed.ok) throw new Error((healed.errors || []).join('，') || 'B 服渠道文件准备失败');
+          }
           azurResult = await azurLauncher.launchViaAzurLauncher({
-            customLauncher: String((getStore().data.settings || {}).azurLauncherExe || '').trim(),
-            channelCode: azurChannelCode,
-            elevated: typeof currentElevation === 'function' ? Boolean(currentElevation()) : false,
-            onProgress: (msg) => writeLaunchLog(`launch ${id}: [蓝色星原] ${msg}`),
-            onLog: (msg) => writeLaunchLog(`launch ${id}: ${msg}`),
+            customLauncher: found.exe, channelCode: code,
+            elevated: typeof currentElevation === 'function' && Boolean(currentElevation()),
+            onProgress: (msg) => writeLaunchLog(msg), onLog: (msg) => writeLaunchLog(msg),
           });
         } catch (error) {
-          azurResult = { ok: false, error: '蓝色星原启动异常：' + error.message };
+          azurResult = { ok: false, error: '蓝色星原启动失败：' + error.message };
         }
 
         if (azurResult && azurResult.ok) {
@@ -1421,6 +1412,7 @@ function installGamesIpc(ctx) {
         writeLaunchLog(`launch ${id}: exception ${error.message}`);
         return { ok: false, error: error.message };
       }
+      }).catch(error => ({ ok: false, error: error.message }));
     });
 
     ipcMain.handle('games:stop', async (_event, id) => {

@@ -1978,6 +1978,9 @@ async function boot() {
     if (!localStorage.getItem('vela:privacy-ack') && typeof confirmPrivacyNotice === 'function') {
       confirmPrivacyNotice();
     }
+    /* 冷启动的抽卡记录直接复用上次缓存，不重新获取：
+       缓存由「抽卡数据 / 导入 / 图鉴是否变化」判定，没变就直接用上次的结果，
+       避免每次冷启动都重新拉一遍抽卡记录（2026-11-29 用户要求）。 */
     if (state.route === 'gacha') loadGacha();
     if (state.route === 'start') {
       const startGame =

@@ -50,6 +50,68 @@ const LAUNCHER_ROOTS = [
   'D:\\AzurPromilia',
   'E:\\AzurPromilia',
 ];
+/** 获取所有逻辑盘符（动态，不硬编码，避免漏 Y/Z 等盘）。 */
+function listLogicalDrives() {
+  try {
+    const out = execFileSync(powershellExe, [
+      '-NoProfile', '-NonInteractive', '-Command',
+      "Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' | Select-Object -ExpandProperty DeviceID",
+    ], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+    return out.split(/\r?\n/).map(s => s.trim()).filter(s => /^[A-Za-z]:$/.test(s));
+  } catch {
+    return [];
+  }
+}
+
+/** 所有逻辑盘符（动态获取，避免硬编码漏盘）。 */
+const DRIVES = listLogicalDrives();
+
+/** 明显无关的系统/依赖目录，跳过以减少全盘扫描开销。 */
+const SKIP_DIRS = new Set([
+  '$recycle.bin', 'system volume information', '$sysstore', '$winreagent',
+  'recovery', 'perflogs', '$quota$', 'windows', 'programdata',
+  'node_modules', '.git', '.svn', 'windowsapps',
+]);
+
+/**
+ * 发现蓝色星原官方启动器目录。
+ * 不靠目录名、不靠 launcher.exe 文件名（别的游戏也叫 launcher.exe），
+ * 而是靠蓝色星原**独有**的 res/app_config.dat（加密渠道身份文件，
+ * 只有官方安装才会写入，别的游戏不存在这个文件）来识别。
+ * 找到含 res/app_config.dat 的目录，确认里面有 launcher.exe，即为启动器目录。
+ * 递归所有逻辑盘，深度限制 MAX_DEPTH 控制开销。
+ */
+const MAX_DEPTH = 6;
+function discoverLauncherDirs() {
+  const found = [];
+  const seen = new Set();
+  const add = (dir, exe) => {
+    const key = dir.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    found.push({ dir, exe });
+  };
+  const walk = (root, depth) => {
+    if (depth > MAX_DEPTH) return;
+    let entries = [];
+    try { entries = fs.readdirSync(root, { withFileTypes: true }); } catch { return; }
+    for (const e of entries) {
+      if (!e.isDirectory()) continue;
+      const name = e.name.toLowerCase();
+      if (SKIP_DIRS.has(name)) continue;
+      const dir = path.join(root, e.name);
+      // 识别关键：蓝色星原独有的 res/app_config.dat（别的游戏不会有）
+      if (fs.existsSync(path.join(dir, 'res', 'app_config.dat'))) {
+        const exe = path.join(dir, LAUNCHER_EXE);
+        if (fs.existsSync(exe)) add(dir, exe);
+      }
+      walk(dir, depth + 1);
+    }
+  };
+  for (const root of LAUNCHER_ROOTS) walk(root, 1);
+  for (const drv of DRIVES) walk(drv + '\\', 1);
+  return found;
+}
 
 function delay(ms) {
   return new Promise((r) => setTimeout(r, ms));
@@ -99,6 +161,40 @@ function pidsOf(name) {
     return out ? out.split(',').map((x) => parseInt(x, 10)).filter(Boolean) : [];
   } catch {
     return [];
+  }
+}
+
+/** 根据进程映像路径找到选中渠道的现有窗口，兼容管理员运行的启动器。 */
+function findExistingLauncher(exe) {
+  const script = [
+    '$ErrorActionPreference = "Stop"',
+    'Add-Type -Namespace Hxl -Name AzurProcess -MemberDefinition @"',
+    '[System.Runtime.InteropServices.DllImport("kernel32")] public static extern System.IntPtr OpenProcess(int access, bool inherit, int pid);',
+    '[System.Runtime.InteropServices.DllImport("kernel32", CharSet=System.Runtime.InteropServices.CharSet.Unicode)] public static extern bool QueryFullProcessImageName(System.IntPtr handle, int flags, System.Text.StringBuilder path, ref int size);',
+    '[System.Runtime.InteropServices.DllImport("kernel32")] public static extern bool CloseHandle(System.IntPtr handle);',
+    '"@',
+    'foreach ($proc in Get-Process -Name launcher -ErrorAction SilentlyContinue) {',
+    '  if ($proc.MainWindowHandle -eq [IntPtr]::Zero) { continue }',
+    '  $handle = [Hxl.AzurProcess]::OpenProcess(4096, $false, $proc.Id)',
+    '  if ($handle -eq [IntPtr]::Zero) { continue }',
+    '  try {',
+    '    $buffer = [Text.StringBuilder]::new(32768)',
+    '    $size = $buffer.Capacity',
+    '    if ([Hxl.AzurProcess]::QueryFullProcessImageName($handle, 0, $buffer, [ref]$size) -and $buffer.ToString() -eq $env:HXL_SELECTED_LAUNCHER) {',
+    '      $proc.Id',
+    '      break',
+    '    }',
+    '  } finally { [void][Hxl.AzurProcess]::CloseHandle($handle) }',
+    '}',
+  ].join('\n');
+  try {
+    const output = execFileSync(powershellExe(), ['-NoProfile', '-NonInteractive', '-Command', script], {
+      encoding: 'utf8', timeout: 10000, windowsHide: true,
+      env: { ...process.env, HXL_SELECTED_LAUNCHER: path.resolve(exe) },
+    }).trim();
+    return /^\d+$/.test(output) ? Number(output) : null;
+  } catch {
+    return null;
   }
 }
 
@@ -180,90 +276,29 @@ async function connectCdp(wsUrl) {
  * @returns {{ok:boolean, exe?:string, dir?:string, channelCode?:string, error?:string}}
  */
 function findLauncherForChannel(channelCode, customPath) {
-  /* 手填的优先（用户明确指定） */
+  const channels = require('./azur-channel');
   const manual = String(customPath || '').trim();
-  if (manual) {
+  const candidates = manual ? [{ exe: manual, dir: path.dirname(manual) }] : discoverLauncherDirs();
+  for (const item of candidates) {
     try {
-      if (fs.statSync(manual).isFile() && /launcher\.exe$/i.test(manual)) {
-        return { ok: true, exe: manual, dir: path.dirname(manual), channelCode: '', manual: true };
-      }
-    } catch {
-      /* 手填无效，继续自动找 */
-    }
-  }
-
-  /* 收集所有候选启动器目录 */
-  const candidates = [];
-  for (const root of LAUNCHER_ROOTS) {
-    if (!fs.existsSync(root)) continue;
-    const direct = path.join(root, LAUNCHER_EXE);
-    if (fs.existsSync(direct)) candidates.push({ dir: root, exe: direct });
-    let entries = [];
-    try {
-      entries = fs.readdirSync(root, { withFileTypes: true });
-    } catch {
-      continue;
-    }
-    for (const e of entries) {
-      if (!e.isDirectory()) continue;
-      const dir = path.join(root, e.name);
-      const exe = path.join(dir, LAUNCHER_EXE);
-      if (fs.existsSync(exe)) candidates.push({ dir, exe });
-    }
-  }
-  if (!candidates.length) {
-    return { ok: false, error: '没找到蓝色星原官方启动器（launcher.exe）。请在设置里指定它的位置。' };
-  }
-
-   /* 按渠道号匹配：读每个候选的 res/app_config.dat */
-   if (channelCode) {
-     let cutils = null;
-     /* 逐个候选目录尝试加载解密模块（不同启动器目录下原生模块状态可能不同） */
-     for (const item of candidates) {
-       try {
-         const mod = require('./azur-channel');
-         cutils = mod.loadCutils(item.dir);
-         if (cutils) break;
-       } catch {
-         cutils = null;
-       }
-     }
-     if (cutils) {
-      for (const item of candidates) {
-        const file = path.join(item.dir, 'res', 'app_config.dat');
-        try {
-          if (!fs.existsSync(file)) continue;
-          const parsed = JSON.parse(cutils.extApi1(file));
-          if (String(parsed.channelCode || '') === channelCode) {
-            return { ok: true, exe: item.exe, dir: item.dir, channelCode };
-          }
-        } catch {
-          /* 解不开就跳过 */
+      if (path.basename(item.exe).toLowerCase() !== 'launcher.exe' || !fs.statSync(item.exe).isFile()) continue;
+      const config = fs.readFileSync(path.join(item.dir, 'res', 'app_config.dat'));
+      for (const code of ['C000', 'C001']) {
+        if (channelCode && code !== channelCode) continue;
+        const sample = channels.bundledConfigPath(code);
+        if (sample && config.equals(fs.readFileSync(sample))) {
+          return { ok: true, ...item, channelCode: code, manual: Boolean(manual) };
         }
       }
-      /* 没找到同渠道的：说明这个渠道的启动器没装 */
-      return {
-        ok: false,
-        error:
-          `没有找到 ${channelCode} 渠道的官方启动器。` +
-          '请先安装一次该渠道的官方启动器（启动器里那份渠道配置必须由官方安装写入）。',
-      };
-     }
-     /* 拿不到解密模块：无法确认渠道归属。
-        只有一个候选时不存在选错，可以兜底；多个候选时静默退回会「切了 B服 却起官服」。 */
-     if (candidates.length <= 1) {
-       return { ok: true, exe: candidates[0].exe, dir: candidates[0].dir, channelCode: '' };
-     }
-     return {
-       ok: false,
-       error:
-         `无法确认哪个启动器对应 ${channelCode} 渠道（渠道配置解密模块加载失败）。` +
-         '请先安装一次该渠道的官方启动器，或在设置里指定启动器的位置。',
-     };
-   }
-
-   /* 没有渠道要求：退回第一个 */
-   return { ok: true, exe: candidates[0].exe, dir: candidates[0].dir, channelCode: '' };
+      if (!manual) {
+        const info = channels.readChannelCode(item.dir, channels.loadCutils(item.dir));
+        if (info?.channelCode && (!channelCode || info.channelCode === channelCode)) {
+          return { ok: true, ...item, channelCode: info.channelCode };
+        }
+      }
+    } catch { /* 无法读取的候选继续检查下一项 */ }
+  }
+  return { ok: false, error: '无法确认蓝色星原启动器的渠道，请检查所选 launcher.exe 和官方渠道配置。' };
 }
 
 /**
@@ -290,22 +325,15 @@ async function launchViaAzurLauncher(options = {}) {
     return { ok: false, error: '蓝色星原已经在运行了。' };
   }
 
-  /*
-   * 启动器有单实例锁：已有实例在跑时，新实例会把 argv 转给旧实例然后自己退出，
-   * 那样我们拿不到 CDP（端口是旧实例的）。所以先清掉旧实例。
-   * 只清 launcher，不碰游戏进程。
-   */
-  const existing = pidsOf(LAUNCHER_PROCESS);
-  if (existing.length) {
-    onLog(`[azur] 清理已有启动器实例: ${existing.join(',')}`);
-    try {
-      execFileSync(powershellExe(), ['-NoProfile', '-Command',
-        "Get-Process -Name 'launcher' -ErrorAction SilentlyContinue | ForEach-Object { try { $_.Kill() } catch {} }"],
-        { stdio: 'ignore', timeout: 12000 });
-    } catch {
-      /* 清不掉就继续，后面 CDP 会失败再报 */
-    }
-    await delay(2000);
+  // 同渠道的现有窗口会接管后续启动请求，复用它并反馈真实状态。
+  const existing = findExistingLauncher(found.exe);
+  if (existing) {
+    onLog(`[azur] 已有当前渠道启动器窗口 pid=${existing} path=${found.exe}`);
+    return {
+      ok: false,
+      reason: 'manual-required',
+      error: '当前渠道的蓝色星原启动器已打开，请在该窗口点击「启动游戏」。',
+    };
   }
 
   const port = await pickPort();
@@ -344,7 +372,7 @@ async function launchViaAzurLauncher(options = {}) {
 
   try {
     const args = [found.exe, `--remote-debugging-port=${port}`];
-    const child = spawn(elevateExe, args, { detached: true, stdio: 'ignore', windowsHide: false, cwd: found.root });
+    const child = spawn(elevateExe, args, { detached: true, stdio: 'ignore', windowsHide: false, cwd: found.dir });
     child.unref();
   } catch (error) {
     return { ok: false, error: `启动官方启动器失败：${error.message}` };
@@ -356,7 +384,7 @@ async function launchViaAzurLauncher(options = {}) {
    if (!target) {
      /* 区分「启动器还在但暂时连不上」与「启动器根本没起来」：
         前者常见于启动器正在更新/下载资源，此时 CDP 页面可能还没就绪。 */
-     const launcherAlive = pidsOf(LAUNCH_PROCESS).length > 0;
+     const launcherAlive = pidsOf(LAUNCHER_PROCESS).length > 0;
      if (launcherAlive) {
        onLog('[azur] 等待 CDP 超时，但启动器进程仍在运行（可能在更新/下载资源）');
        return {
@@ -469,8 +497,8 @@ async function launchViaAzurLauncher(options = {}) {
   await delay(3000);
   try {
     execFileSync(powershellExe(), ['-NoProfile', '-Command',
-      "Get-Process -Name 'launcher' -ErrorAction SilentlyContinue | ForEach-Object { try { $_.Kill() } catch {} }"],
-      { stdio: 'ignore', timeout: 12000 });
+      "Get-Process -Name 'launcher' -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $env:HXL_SELECTED_LAUNCHER } | ForEach-Object { try { $_.Kill() } catch {} }"],
+      { stdio: 'ignore', timeout: 12000, env: { ...process.env, HXL_SELECTED_LAUNCHER: path.resolve(found.exe) } });
     onLog('[azur] 官方启动器已关闭');
   } catch {
     onLog('[azur] 官方启动器关闭失败（不影响游戏）');

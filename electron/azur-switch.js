@@ -48,7 +48,7 @@ async function applyChannelToLauncher({ userData, channel, launcherDir, onLog = 
   }
 
   /* 目标启动器目录 */
-  const targetDir = launcherDir || pickLauncherDir(channelCode);
+  const targetDir = launcherDir || pickLauncherDir();
   if (!targetDir) {
     return {
       ok: false,
@@ -102,22 +102,16 @@ function channelToCode(channel) {
   return '';
 }
 
-/**
- * 按渠道挑一个启动器目录。
- *
- * 优先找「当前配置就是该渠道」的（说明那个目录本来就是这个渠道的启动器）；
- * 找不到就退回第一个可用的（换配置后它就变成该渠道了）。
- */
-function pickLauncherDir(channelCode) {
-  const dirs = azurChannel.findLauncherDirs(LAUNCHER_ROOTS);
-  if (!dirs.length) return '';
-  for (const d of dirs) {
-    const cutils = azurChannel.loadCutils(d.dir);
-    const info = azurChannel.readChannelCode(d.dir, cutils);
-    if (info && info.channelCode === channelCode) return d.dir;
-  }
-  /* 没有现成同渠道的，用第一个（官服优先） */
-  return dirs[0].dir;
+/** 两个渠道共用设置指定或自动发现的首个可用启动器。 */
+function resolveLauncher(settings = {}) {
+  const dir = String(settings.azurLauncherDir || '').trim();
+  const manual = String(settings.azurLauncherExe || '').trim() ||
+    (dir ? path.join(dir, 'launcher.exe') : '');
+  return require('./azur-launcher').findLauncherForChannel('', manual);
+}
+
+function pickLauncherDir() {
+  return resolveLauncher().dir || '';
 }
 
 /** 读当前启动器是哪个渠道（给界面显示用）。 */
@@ -151,10 +145,29 @@ function listLaunchers() {
   });
 }
 
+const pendingChannelActions = new Map();
+
+async function withChannelAction(game, action, operation) {
+  if (game?.builtinKey !== 'azurpromilia') return operation();
+  const previous = pendingChannelActions.get(game.id);
+  if (previous && !(previous.action === 'switch' && action === 'launch')) {
+    throw new Error('蓝原正在切服或启动，请稍候再试');
+  }
+  const promise = (previous ? previous.promise : Promise.resolve()).then(operation);
+  pendingChannelActions.set(game.id, { action, promise });
+  try {
+    return await promise;
+  } finally {
+    if (pendingChannelActions.get(game.id)?.promise === promise) pendingChannelActions.delete(game.id);
+  }
+}
+
 module.exports = {
+  withChannelAction,
   applyChannelToLauncher,
   channelToCode,
   pickLauncherDir,
+  resolveLauncher,
   currentLauncherChannel,
   listLaunchers,
   LAUNCHER_ROOTS,
