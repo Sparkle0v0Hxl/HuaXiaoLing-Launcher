@@ -1,13 +1,20 @@
 {
   "version": "2.14.2",
-  "title": "花筱灵启动器 2.14.2 · 蓝色星原一键启动修复",
+  "title": "花筱灵启动器 2.14.2 · 蓝色星原、抽卡与硬链接修复",
   "date": "2026-12-01",
   "notes": [
     "未签名程序：升级前请先把安装目录整个（重点是 resources 子目录）加进杀毒软件排除项，否则更新包可能被拦截或隔离。",
     "2.14.2。",
-    "修复：蓝色星原官服和B服共用启动器。",
-    "修复：蓝色星原等待切服完成后启动。",
-    "修复：蓝色星原启动器窗口识别。"
+    "修复：蓝色星原两服共用启动器并等待切服完成。",
+    "修复：蓝色星原启动器路径与窗口识别。",
+    "修复：终末地抽卡账号兜底和十连顺序。",
+    "改进：终末地抽卡账号、配置和同步模块分层。",
+    "优化：抽卡数据未变时复用冷启动缓存。",
+    "修复：鸣潮角色武器图标和卡池分类。",
+    "修复：硬链接弹窗取消重开和跨游戏操作。",
+    "修复：路径扫描与勾选结果保存。",
+    "修复：B服硬链接与渠道配置隔离。",
+    "修复：窗口不透明度只调整背景。"
   ],
   "url": "https://github.com/Sparkle0v0Hxl/HuaXiaoLing-Launcher/releases/download/v2.14.2/HuaXiaoLing-2.14.2-Portable.zip",
   "deltas": [
@@ -15,15 +22,15 @@
       "from": "2.14.1",
       "to": "2.14.2",
       "url": "https://github.com/Sparkle0v0Hxl/HuaXiaoLing-Launcher/releases/download/v2.14.2/delta-2.14.1-to-2.14.2.zip",
-      "sha256": "401788511c54fba7a8c4a227731d7698416327c0474153d60981896932c4eddb",
-      "size": 36972
+      "sha256": "8844267a4e967bbee069382aaa25b5ad13d66fe9d9253489c7e6a7a96cae2ed3",
+      "size": 57954
     }
   ],
-  "sha256": "10fa4af6ece78db154dad87cd07956522af98bd74d4b9769ba3a36d361ac7754",
-  "size": 213451499,
+  "sha256": "0e8220bb60d49f29f42109dc080d427734c6aa8ed149eaed3096f98a089f1019",
+  "size": 213456042,
   "sig": {
     "alg": "ed25519",
     "keyId": "dff6dc4c71f12733",
-    "value": "Y9k71CiqSHhiEOX31M1eO785veu2nqWOUxVhcPLoJmiB0Y2wMDWTvhaaOHJZ1XakoGfi+UFR6yZfGZlw+U6kBg=="
+    "value": "kvVo10hMPqT1kq3Wi85/TrKeSxZ+SofjLVp8umowvcEkVX0J8Glc7Pry1Hpt6QkkQgM/7J+IcU4Z3L0fH/mwCQ=="
   }
 }
