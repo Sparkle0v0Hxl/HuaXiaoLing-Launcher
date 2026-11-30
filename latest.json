@@ -22,15 +22,15 @@
       "from": "2.14.1",
       "to": "2.14.2",
       "url": "https://github.com/Sparkle0v0Hxl/HuaXiaoLing-Launcher/releases/download/v2.14.2/delta-2.14.1-to-2.14.2.zip",
-      "sha256": "8844267a4e967bbee069382aaa25b5ad13d66fe9d9253489c7e6a7a96cae2ed3",
-      "size": 57954
+      "sha256": "85fabdf8579299932c70c818d7873f57b42a0572b26b70d177072f7d133d5fd9",
+      "size": 37756
     }
   ],
-  "sha256": "0e8220bb60d49f29f42109dc080d427734c6aa8ed149eaed3096f98a089f1019",
-  "size": 213456042,
+  "sha256": "2dfc5ace3d381db13416f9204e64b035dd00d7324cf501160ef0b6ef98069e8c",
+  "size": 213452202,
   "sig": {
     "alg": "ed25519",
     "keyId": "dff6dc4c71f12733",
-    "value": "kvVo10hMPqT1kq3Wi85/TrKeSxZ+SofjLVp8umowvcEkVX0J8Glc7Pry1Hpt6QkkQgM/7J+IcU4Z3L0fH/mwCQ=="
+    "value": "HfF6Pm9gE23xmkxCXAdCEQI52Er/Fk47miB+EfoXV3DXiWcuiHpyYHIifj7+lqi9aRiNLWRYquFt06HudnOCCw=="
   }
 }
