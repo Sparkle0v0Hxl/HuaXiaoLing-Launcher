@@ -6,11 +6,15 @@
 
 <p align="center">一个完全便携的 Windows 游戏启动器 —— 把原神、星穹铁道、绝区零、鸣潮、异环、终末地、明日方舟、崩坏3、蓝色星原收进同一个舞台。</p>
 <p align="center">
-[![作者](https://img.shields.io/badge/作者-Sparkle0v0Hxl-e2435a?style=flat-square&logo=github&logoColor=white)](https://github.com/Sparkle0v0Hxl) [![版本](https://img.shields.io/badge/版本-v2.14.2-ffb454?style=flat-square)](https://github.com/Sparkle0v0Hxl/HuaXiaoLing-Launcher/releases/latest) [![License](https://img.shields.io/badge/license-MIT-3ddc97?style=flat-square)](LICENSE) [![Platform](https://img.shields.io/badge/platform-Windows%2010%20%2F%2011-0078d6?style=flat-square&logo=windows&logoColor=white)](https://github.com/Sparkle0v0Hxl/HuaXiaoLing-Launcher/releases/latest) [![便携版](https://img.shields.io/badge/便携版-解压即用-ffb454?style=flat-square)](https://github.com/Sparkle0v0Hxl/HuaXiaoLing-Launcher/releases/latest)
+  <a href="https://github.com/Sparkle0v0Hxl"><img src="https://img.shields.io/badge/作者-Sparkle0v0Hxl-e2435a?style=flat-square&logo=github&logoColor=white" alt="作者" /></a>
+  <a href="https://github.com/Sparkle0v0Hxl/HuaXiaoLing-Launcher/releases/latest"><img src="https://img.shields.io/badge/版本-v2.14.2-ffb454?style=flat-square" alt="版本" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-3ddc97?style=flat-square" alt="License" /></a>
+  <a href="https://github.com/Sparkle0v0Hxl/HuaXiaoLing-Launcher/releases/latest"><img src="https://img.shields.io/badge/platform-Windows%2010%20%2F%2011-0078d6?style=flat-square&logo=windows&logoColor=white" alt="Platform" /></a>
+  <a href="https://github.com/Sparkle0v0Hxl/HuaXiaoLing-Launcher/releases/latest"><img src="https://img.shields.io/badge/便携版-解压即用-ffb454?style=flat-square" alt="便携版" /></a>
 </p>
 
 <p align="center">
-[![Listed in Awesome NTE](https://raw.githubusercontent.com/zzstar101/awesome-nte/main/assets/badge-listed.svg)](https://github.com/zzstar101/awesome-nte)
+  <a href="https://github.com/zzstar101/awesome-nte"><img src="https://raw.githubusercontent.com/zzstar101/awesome-nte/main/assets/badge-listed.svg" alt="Listed in Awesome NTE" /></a>
 </p>
 
 > **作者：[Sparkle0v0Hxl](https://github.com/Sparkle0v0Hxl)** —— 独立开发与维护。
