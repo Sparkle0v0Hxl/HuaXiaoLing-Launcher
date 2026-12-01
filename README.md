@@ -5,6 +5,7 @@
 [![License](https://img.shields.io/badge/license-MIT-3ddc97?style=flat-square)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%20%2F%2011-0078d6?style=flat-square&logo=windows&logoColor=white)](https://github.com/Sparkle0v0Hxl/HuaXiaoLing-Launcher/releases/latest)
 [![便携版](https://img.shields.io/badge/便携版-解压即用-ffb454?style=flat-square)](https://github.com/Sparkle0v0Hxl/HuaXiaoLing-Launcher/releases/latest)
+[![Listed in Awesome NTE](https://raw.githubusercontent.com/zzstar101/awesome-nte/main/assets/badge-listed.svg)](https://github.com/zzstar101/awesome-nte)
 
 > **作者：[Sparkle0v0Hxl](https://github.com/Sparkle0v0Hxl)** —— 独立开发与维护。
 > 问题反馈请开 [Issue](https://github.com/Sparkle0v0Hxl/HuaXiaoLing-Launcher/issues)，作者与贡献者名单见 [AUTHORS.md](AUTHORS.md)。
