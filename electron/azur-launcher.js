@@ -45,10 +45,14 @@ const LAUNCHER_PROCESS = 'launcher';
 const LAUNCHER_ROOTS = [
   'H:\\AzurPromilia',
   'H:\\AzurPromilia bilibili',
+  'H:\\AzurPromilia global',
   'C:\\Program Files\\AzurPromilia',
   'C:\\Program Files (x86)\\AzurPromilia',
+  'C:\\Program Files\\AzurPromilia global',
   'D:\\AzurPromilia',
+  'D:\\AzurPromilia global',
   'E:\\AzurPromilia',
+  'E:\\AzurPromilia global',
 ];
 /** 获取所有逻辑盘符（动态，不硬编码，避免漏 Y/Z 等盘）。 */
 function listLogicalDrives() {
@@ -283,7 +287,7 @@ function findLauncherForChannel(channelCode, customPath) {
     try {
       if (path.basename(item.exe).toLowerCase() !== 'launcher.exe' || !fs.statSync(item.exe).isFile()) continue;
       const config = fs.readFileSync(path.join(item.dir, 'res', 'app_config.dat'));
-      for (const code of ['C000', 'C001']) {
+      for (const code of ['C000', 'C001', 'C500']) {
         if (channelCode && code !== channelCode) continue;
         const sample = channels.bundledConfigPath(code);
         if (sample && config.equals(fs.readFileSync(sample))) {
@@ -297,6 +301,23 @@ function findLauncherForChannel(channelCode, customPath) {
         }
       }
     } catch { /* 无法读取的候选继续检查下一项 */ }
+  }
+  /*
+   * 找不到时按渠道给不同提示。
+   *
+   * 国际服是独立的一套启动器（asar 里内嵌的接口域都不同），国服那份不能顶替；
+   * 用户只装了国服启动器时，这里必须说清「还需要装国际服的」，而不是笼统报错。
+   */
+  if (channelCode === 'C500') {
+    return {
+      ok: false,
+      missingLauncher: true,
+      channelCode,
+      error:
+        '没有找到蓝色星原国际服（繁体中文）的官方启动器。国际服与国服的启动器不能共用一套' +
+        '（两者连服务器的接口域名都不同），需要一个国际服启动器。' +
+        '可以在「设置 → 蓝色星原」里点「下载国际服启动器」，下载安装后会自动定位到它。',
+    };
   }
   return { ok: false, error: '无法确认蓝色星原启动器的渠道，请检查所选 launcher.exe 和官方渠道配置。' };
 }

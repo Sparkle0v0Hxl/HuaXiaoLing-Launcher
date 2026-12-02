@@ -436,7 +436,11 @@ async function downloadPatchPackages({
   const branchUrl = `https://${
     info.server === 'global' ? 'sg-hyp-api.hoyoverse.com' : 'hyp-api.mihoyo.com'
   }/hyp/hyp-connect/api/getGameBranches?launcher_id=${info.launcher}&language=zh-cn&game_ids[]=${info.game}`;
-  const branchResponse = await fetch(branchUrl, { headers: { 'user-agent': UA } });
+  const branchResponse = await fetch(branchUrl, {
+    headers: { 'user-agent': UA },
+    /* 预下载分支查询挂住会让「预下载」按钮一直转圈 */
+    signal: AbortSignal.timeout(20000),
+  });
   const branchJson = await branchResponse.json();
   const branchData = (branchJson.data?.game_branches || []).find((item) => item.game?.id === info.game);
   const pre = branchData?.pre_download;
@@ -567,7 +571,11 @@ async function applyHdiffPrepass({
   const branchUrl = `https://${
     info.server === 'global' ? 'sg-hyp-api.hoyoverse.com' : 'hyp-api.mihoyo.com'
   }/hyp/hyp-connect/api/getGameBranches?launcher_id=${info.launcher}&language=zh-cn&game_ids[]=${info.game}`;
-  const branchResponse = await fetch(branchUrl, { headers: { 'user-agent': UA } });
+  const branchResponse = await fetch(branchUrl, {
+    headers: { 'user-agent': UA },
+    /* 预下载分支查询挂住会让「预下载」按钮一直转圈 */
+    signal: AbortSignal.timeout(20000),
+  });
   const branchJson = await branchResponse.json();
   const branchData = (branchJson.data?.game_branches || []).find((item) => item.game?.id === info.game);
   if (!branchData?.main) return { ...empty, reason: 'no-branch', localVersion };

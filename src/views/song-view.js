@@ -1172,7 +1172,11 @@ function playlistCardMarkup(item, platform, active) {
       <span class="playlist-card-name">${esc(item.name)}</span>
       <span class="playlist-card-sub">${
         item.plaza
-          ? [item.creator, item.playcount ? formatPlaycount(item.playcount) + '次播放' : ''].filter(Boolean).join(' · ') || '公开歌单'
+          ? /*
+             * creator 来自歌单广场 API（网易云/QQ/酷狗），第三方可控内容。
+             * 同函数的 id / platform / cover / name 都做了 esc()，唯独这里漏了。
+             */
+            [esc(item.creator), item.playcount ? formatPlaycount(item.playcount) + '次播放' : ''].filter(Boolean).join(' · ') || '公开歌单'
           : item.imported ? '链接导入' : item.subscribed ? '收藏歌单' : '自建歌单'
       }</span>
     </div>`;

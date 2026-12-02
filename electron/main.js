@@ -3116,6 +3116,14 @@ async function convertImageToPngBuffer(imagePath) {
     pngConvertWindow.on('closed', () => {
       pngConvertWindow = null;
     });
+    /*
+     * 纵深防御：这个窗口为了把 file:// 图片画进 canvas 而关掉了同源校验，
+     * 虽然它没有 preload、没有桥、只加载一段内置 data:text/html，
+     * 但一旦里面被导航到别处，webSecurity:false 就成了更大的问题。
+     * 显式把导航和开窗全部禁掉 —— 它只需要那一张 canvas 页面。
+     */
+    pngConvertWindow.webContents.on('will-navigate', (event) => event.preventDefault());
+    pngConvertWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     await pngConvertWindow.loadURL('data:text/html,<canvas id="c"></canvas>');
   }
   // 每次用到就把「闲时销毁」往后推一次：一次启动刷新可能连着转好几张图
@@ -7939,8 +7947,14 @@ async function repairServerChannels() {
        * 所以「共用」本身不再豁免：只要这一行的 config.ini 强声明了别的渠道，
        * 就该把它清掉（而不是让它一直占着官服目录）。
        * 仍然是「不动」的情况保留 —— 用户手动确认过的行由用户负责。
+       *
+       * 关于 channelOverride（2026-12-01）：
+       * 它唯一的写入点是 servers-ipc 的 servers:update，且**总是和 confirmed = true 同块置位**
+       * （见 servers-ipc.js:187/190）。所以把它从这里摘掉不会改变「用户手选后不被动」的行为 ——
+       * confirmed 仍然挡着。摘掉它的收益是：万一将来出现只置 override、不置 confirmed 的路径，
+       * 也不会因为一个「显示层授权」而让整行永久躲过渠道体检。
        */
-      if (server.confirmed || server.packPath || server.channelOverride) continue;
+      if (server.confirmed || server.packPath) continue;
       const ownPath = norm(server.path);
       const ownRoot = norm(server.root || path.dirname(server.path));
       const shared = servers.some(
@@ -10631,8 +10645,28 @@ win.webContents.on('did-finish-load', () => {
     return { action: 'deny' };
   });
 
+  /*
+   * 导航守卫。
+   *
+   * 以前只拦「非 file://」，等于放行任意本地 HTML —— 理论上只要有一个能左右
+   * 导航目标的入口，就能把主窗口导到一个本地页面上（虽然那个页面没有 preload 桥、
+   * 也受 CSP 约束，但这是不必要的攻击面）。
+   *
+   * 现在改成白名单：只允许停在应用自己的 src/ 目录下（index.html 及其同目录资源）。
+   * 页面内的 hash 变化（#xxx）不会触发 will-navigate，所以不影响正常路由。
+   */
+  const appPageRoot = path.join(ROOT, 'src');
   win.webContents.on('will-navigate', (event, url) => {
-    if (!url.startsWith('file://')) event.preventDefault();
+    try {
+      const parsed = new URL(url);
+      if (parsed.protocol !== 'file:') { event.preventDefault(); return; }
+      const target = path.resolve(decodeURIComponent(parsed.pathname.replace(/^\//, '')));
+      const inside = target === appPageRoot || target.startsWith(appPageRoot + path.sep);
+      if (!inside) event.preventDefault();
+    } catch {
+      /* URL 解析不了就一律拦掉 */
+      event.preventDefault();
+    }
   });
 
   return win;

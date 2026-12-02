@@ -159,8 +159,32 @@ function sharedRootWith(game, server) {
 /* 切换服务器：所有入口共用同一套操作                                    */
 /* ------------------------------------------------------------------ */
 
-/* 切换中标记：终末地切服要整树重建该渠道的硬链接运行时，可能要几十秒（首次更久），这期间再点同一行只会叠出第二条提示 */
-let switchingKey = '';
+/*
+ * 切换中标记：**按游戏分开记**，不是全局一个。
+ *
+ * 终末地切服要整树重建该渠道的硬链接运行时（几十秒，首次更久），这期间再点同一个
+ * 服务器只会叠出第二条提示，所以要挡住 —— 但挡的范围只该是「这一个游戏」。
+ *
+ * 以前这里是 `let switchingKey = ''`：赋值时拼了 `${gameId}:${serverId}`，
+ * 判断时却只写 `if (switchingKey)`，等于任何一个游戏在切服，别的游戏点切服也全被拦下
+ * （用户报「游戏在硬链接的时候，别的游戏切换服务器点击没反应」）。
+ *
+ * 现在用 Set 存 `gameId:serverId`，只拦同一个目标；不同游戏可以并行切。
+ */
+const switchingGames = new Set();
+
+/** 判断某个「游戏 + 服务器」当前是否正在切换。 */
+function isSwitching(gameId, serverId) {
+  return switchingGames.has(`${gameId}:${serverId}`);
+}
+
+/** 这个游戏当前是否有任何服务器正在切换（用于 UI 上的按钮态）。 */
+function isGameSwitching(gameId) {
+  for (const key of switchingGames) {
+    if (key.startsWith(`${gameId}:`)) return true;
+  }
+  return false;
+}
 
 /**
  * 一条不会自己消失的提示，给「切换服务器」这种要等一会儿的操作报进度。
@@ -738,8 +762,15 @@ async function switchServerProfile(gameId, serverId, options = {}) {
     await launchGameOrExplain(game);
     return { ok: true };
   }
-  if (switchingKey) {
-    toast('上一次切换还没完成，等它跑完再点', 'info');
+  /*
+   * 这里原本是 `if (switchingKey) { toast('上一次切换还没完成…'); return }` ——
+   * 一个全局字符串，任何游戏在切服都会拦住所有其他游戏。
+   * 现在改成按 `gameId:serverId` 判断，并且真正的占位锁挪到了下面
+   * （紧挨着 ensureChannelPackReady，避免确认框期间的 TOCTOU）。这里只做一次
+   * 早退提示，不改变行为语义，纯粹是为了在明显忙碌时省掉后面的等待。
+   */
+  if (isSwitching(gameId, serverId)) {
+    toast('这个服务器正在切换，等它跑完再点', 'info');
     return { ok: false };
   }
   if (game.running) {
@@ -763,11 +794,25 @@ async function switchServerProfile(gameId, serverId, options = {}) {
    * 一句「要下 194 MB，下不下」，点了才下。放在 busy toast 之前 —— 下载确认
    * 有自己的弹窗和进度条，两套进度叠在一起会互相抢文案。
    */
-  const packReady = await ensureChannelPackReady(game, server);
-  if (!packReady) return { ok: false, cancelled: true };
+  /*
+   * 锁必须在**任何 await 之前**拿到，否则双击同一个服务器会各自弹出一个确认框
+   * （两次都还没进锁，等确认框回来才排队），也就是典型的检查点放在 await 之后。
+   * 所以这里先占位，确认框被取消再释放。
+   */
+  const switchKey = `${gameId}:${serverId}`;
+  if (switchingGames.has(switchKey)) {
+    toast('这个服务器正在切换，等它跑完再点', 'info');
+    return { ok: false };
+  }
+  switchingGames.add(switchKey);
+
+  const packReady = await ensureChannelPackReady(game, server).catch(() => false);
+  if (!packReady) {
+    switchingGames.delete(switchKey);
+    return { ok: false, cancelled: true };
+  }
 
   const busy = beginBusyToast(`正在切换到 ${server.name}…`);
-  switchingKey = `${gameId}:${serverId}`;
   const offProgress =
     typeof api.onEndfieldProgress === 'function'
       ? api.onEndfieldProgress((progress) => {
@@ -802,7 +847,7 @@ async function switchServerProfile(gameId, serverId, options = {}) {
     return { ok: false, error };
   } finally {
     if (offProgress) offProgress();
-    switchingKey = '';
+    switchingGames.delete(switchKey);
   }
 
   if (!launch) return { ok: true };

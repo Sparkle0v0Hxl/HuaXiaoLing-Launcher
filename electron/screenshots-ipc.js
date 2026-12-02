@@ -95,11 +95,34 @@ function installScreenshotsIpc(ctx) {
       }
     });
 
-    ipcMain.handle('screenshots:open', async (_event, filePath) => {
+    /*
+     * 打开 / 定位截图文件。
+     *
+     * 这里以前完全没有校验：`shell.openPath(任意路径)`，而 shell 对 .exe 就是
+     * **直接执行** —— 只要渲染层能传进一个路径（UI 注入诱导、将来任何一处渲染层
+     * 缺陷），就能启动任意可执行文件。同文件的 screenshots:thumb 反而有
+     * 白名单 + 大小 + mime 三重校验，兄弟接口的防护等级差得太远。
+     *
+     * 现在对齐 thumb 的口径：只允许「本次扫描结果里出现过的路径」（screenshotAllow），
+     * 并且用扩展名黑名单兜住可执行文件。不是截图目录里的东西，一律拒绝。
+     */
+    const OPENABLE_EXT_BLOCK = new Set(['.exe', '.bat', '.cmd', '.ps1', '.scr', '.com', '.msi', '.vbs', '.js']);
+
+    function allowedScreenshot(filePath) {
       const target = String(filePath || '');
-      if (!target) return { ok: false };
+      if (!target) return null;
+      if (!screenshotAllow.has(path.normalize(target.toLowerCase()))) return null;
+      const resolved = path.resolve(target);
+      if (OPENABLE_EXT_BLOCK.has(path.extname(resolved).toLowerCase())) return null;
+      return resolved;
+    }
+
+    ipcMain.handle('screenshots:open', async (_event, filePath) => {
+      const target = allowedScreenshot(filePath);
+      if (!target) return { ok: false, reason: '这个文件不在截图扫描结果里' };
       try {
-        await shell.openPath(target);
+        const error = await shell.openPath(target);
+        if (error) return { ok: false, reason: error };
         return { ok: true };
       } catch (error) {
         return { ok: false, reason: String(error.message || '') };
@@ -107,10 +130,14 @@ function installScreenshotsIpc(ctx) {
     });
 
     ipcMain.handle('screenshots:reveal', async (_event, filePath) => {
-      const target = String(filePath || '');
-      if (!target) return { ok: false };
-      shell.showItemInFolder(target);
-      return { ok: true };
+      const target = allowedScreenshot(filePath);
+      if (!target) return { ok: false, reason: '这个文件不在截图扫描结果里' };
+      try {
+        shell.showItemInFolder(target);
+        return { ok: true };
+      } catch (error) {
+        return { ok: false, reason: String(error.message || '') };
+      }
     });
 }
 

@@ -49,7 +49,11 @@ function headersFor(url, cookie) {
 }
 
 async function getJson(url, cookie) {
-  const response = await fetch(url, { headers: headersFor(url, cookie) });
+  const response = await fetch(url, {
+    headers: headersFor(url, cookie),
+    /* 帖子配图要从多个候选地址逐个探测，任何一个挂住都会拖死整轮 */
+    signal: AbortSignal.timeout(15000),
+  });
   const text = await response.text();
   try {
     return JSON.parse(text);

@@ -25,10 +25,14 @@ const azurChannel = require('./azur-channel');
 const LAUNCHER_ROOTS = [
   'H:\\AzurPromilia',
   'H:\\AzurPromilia bilibili',
+  'H:\\AzurPromilia global',
   'C:\\Program Files\\AzurPromilia',
   'C:\\Program Files (x86)\\AzurPromilia',
+  'C:\\Program Files\\AzurPromilia global',
   'D:\\AzurPromilia',
+  'D:\\AzurPromilia global',
   'E:\\AzurPromilia',
+  'E:\\AzurPromilia global',
 ];
 
 /**
@@ -98,7 +102,12 @@ function channelToCode(channel) {
   const key = String(channel || '').toLowerCase();
   if (key === 'official') return 'C000';
   if (key === 'bilibili') return 'C001';
-  /* 国际服 / 繁中走 C500，但那是另一套客户端目录，暂不在这里处理 */
+  /*
+   * 国际服（繁中 C500）。2026-12-02 接入：官方安装包里的 res/app_config.dat
+   * 解密后 channelCode=C500，与国服不是同一套启动器（asar 内接口域不同），
+   * 所以切换时和 B服 一样走「写入对应渠道的 app_config.dat」。
+   */
+  if (key === 'global' || key === '国际服') return 'C500';
   return '';
 }
 

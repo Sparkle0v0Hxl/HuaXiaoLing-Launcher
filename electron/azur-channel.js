@@ -34,6 +34,16 @@ const path = require('node:path');
 const KNOWN_CHANNELS = {
   C000: { channel: 'official', label: '官服', size: 192 },
   C001: { channel: 'bilibili', label: 'B服', size: 368 },
+  /*
+   * 国际服（繁中，C500）。2026-12-02 实测：从官方安装包
+   * AzurPromilia_setup_1.0.2.2_TC.exe 里取出的 res/app_config.dat 是 192 字节，
+   * 与官服同尺寸但内容不同（解密后 channelCode=C500、appId=434、gameId=43）。
+   *
+   * ⚠ 国际服**不能与国服共用一套启动器目录**：asar 里内嵌的接口域不同
+   *   （国际服 api-grp-rgn1.jimi-global.com / 国服 api-grp.manjuu.com），
+   *   连 launcher.exe 版本都不一样。所以国际服必须自己那一份启动器。
+   */
+  C500: { channel: 'global', label: '国际服', size: 192 },
 };
 
 /**
@@ -98,6 +108,14 @@ const INSTALLER_URLS = {
    * 官方更新后这个 URL 会失效，届时要让用户「手动指定已下载的安装包」走本地提取。
    */
   C001: '', // 留空：B站 的地址带哈希，无法稳定构造，改由用户提供本地安装包
+  /*
+   * 国际服（繁中）：从官网公开下载接口拿到 ——
+   *   https://api-grp-rgn1.jimi-global.com/activity/web/download/info?gameId=43
+   *   的 nativeLauncherDownloadUrl
+   * 2026-12-02 实测 190,939,688 字节 / 1.0.2.2。这是带时间戳与哈希的路径，
+   * 官方发版后同样会失效，届时要重新取一次（同一接口）。
+   */
+  C500: 'https://syncstation-rgn1.jimi-global.com/azurpromilia/launcher/sc500/20261124223135_zmmnzyammugwncha/AzurPromilia_setup_1.0.2.2_TC.exe',
 };
 
 /**
@@ -181,6 +199,7 @@ async function acquireChannelConfig({ userData, channelCode, launcherRoots, inst
  * ── 文件来源 ──────────────────────────────────────────────────
  *   resources/azur-channel/C000.dat  192 字节  官服  channelCode=C000
  *   resources/azur-channel/C001.dat  368 字节  B服   channelCode=C001
+ *   resources/azur-channel/C500.dat  192 字节  国际服 channelCode=C500（2026-12-02 新增）
  *
  * 两个文件都是从**官方启动器安装包的 res/app_config.dat 原样复制**的，
  * 未修改任何一个字节、未做任何破解：
@@ -188,6 +207,8 @@ async function acquireChannelConfig({ userData, channelCode, launcherRoots, inst
  *          AzurPromilia_manjuu_installer_1.0.2.2_35_SC000_*.exe
  *   B服 包 https://www.biligame.com/detail/?id=111392 的下载按钮
  *          （文件名 lsxylyPCb_bilibili_*.exe）
+ * 国际服包 https://api-grp-rgn1.jimi-global.com/activity/web/download/info?gameId=43
+ *          的 nativeLauncherDownloadUrl（AzurPromilia_setup_1.0.2.2_TC.exe）
  * 任何用户下载这两个安装包、用 7z 打开都能取到同样的字节。
  *
  * ── 内容与用途 ────────────────────────────────────────────────

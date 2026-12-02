@@ -67,6 +67,7 @@ function installLiveIpc(ctx) {
       if (existing.some((c) => c.name === 'buvid3')) return;
       const spi = await fetch('https://api.bilibili.com/x/frontend/finger/spi', {
         headers: { 'User-Agent': BILI_UA, Referer: 'https://www.bilibili.com/' },
+        signal: AbortSignal.timeout(10000),
       })
         .then((r) => r.json())
         .catch(() => null);
@@ -153,6 +154,7 @@ function installLiveIpc(ctx) {
             Referer: referer,
             ...(cookie ? { Cookie: cookie } : {}),
           },
+          signal: AbortSignal.timeout(15000),
         });
         const body = await res.text();
         detail += `；Node 备用路线 HTTP ${res.status}`;
@@ -528,7 +530,16 @@ function installLiveIpc(ctx) {
                   state.captured += 1;
                   state.lastMessageAt = Date.now();  // 真正的「最后一条弹幕」时间（token 复用看它）
                   biliMarkReallyConnected(state);    // 首条弹幕 = 真连上，发 open
-                  if (state.captured <= BILI_DANMU_LOG_LIMIT) writeLaunchLog(`danmu ${roomId}: ${user}: ${message}`);
+                  /*
+                   * 弹幕正文与 B 站用户名不再写进 launch.log。
+                   *
+                   * 这是用户隐私（谁在哪个直播间说了什么），而 launch.log 会被
+                   * 「导出诊断」打包发给别人。这里只记「第几条弹幕到达」这种计数信息，
+                   * 排障需要的「连接是否活着」完全够用，内容由渲染层自己持有。
+                   */
+                  if (state.captured <= BILI_DANMU_LOG_LIMIT) {
+                    writeLaunchLog(`danmu ${roomId}: 收到第 ${state.captured} 条（内容不入日志）`);
+                  }
                   safeSend(sender, 'live:danmu-event', { roomId, type: 'danmu', message, user, captured: state.captured });
                 }
               }

@@ -29,23 +29,22 @@ const {
   readImportGroups,
   importsPath,
 } = require('../gacha-import');
+const gachaTime = require('../gacha-time');
 
-/** gachaTs 从接口拿到的可能是毫秒 epoch 字符串，统一转成 'YYYY-MM-DD HH:mm:ss'（北京时间）。 */
+/**
+ * gachaTs 从接口拿到的可能是毫秒 epoch 字符串，也可能是带 Z 的 ISO 串。
+ *
+ * 以前这里自己实现了一份，而且有两个问题：
+ *   1. `/[T\-]/.test(raw)` 是**字符组**（T 或 `-`），任何 `2024-01-01...` 都命中，
+ *      于是「毫秒 + 8 小时」那段正确换算只对纯数字生效，带时间的 ISO 串走的是
+ *      「砍掉 Z」分支 —— 把 UTC 当北京时间，早 8 小时。
+ *   2. 和 gacha-import.js 各写一份，口径迟早分叉。
+ *
+ * 现在统一交给 gacha-time：带 Z / 带 offset 的按真实时刻解析再转东八区，
+ * 朴素时间视为北京时间原样保留，纯数字按 epoch 处理。
+ */
 function normalizeGachaTime(value) {
-  const raw = String(value == null ? '' : value).trim();
-  if (!raw) return '';
-  // 已经是 'YYYY-MM-DD HH:mm:ss' / ISO 字符串：保持原样（只把 T 换成空格、去掉 Z）
-  if (/[T\-]/.test(raw)) return raw.replace('T', ' ').replace(/Z$/, '');
-  // 纯数字：毫秒 epoch；13 位按毫秒，10 位按秒
-  if (/^\d+$/.test(raw)) {
-    const n = Number(raw);
-    const ms = raw.length >= 13 ? n : n * 1000;
-    const d = new Date(ms + 8 * 3600 * 1000); // 转成北京时间
-    if (!Number.isNaN(d.getTime())) {
-      return d.toISOString().replace('T', ' ').slice(0, 19);
-    }
-  }
-  return raw;
+  return gachaTime.normalizeGachaTime(value);
 }
 
 async function getJson(url, options = {}) {

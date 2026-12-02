@@ -167,8 +167,13 @@ async function downloadOne(url, song, level, key) {
   const partFile = path.join(dir, `${key}.part`);
   const metaPath = sidecarOf(dir, key);
 
+  /*
+   * 超时必须加：音频 CDN 有时接受连接却一直不发数据（或被中间设备吊住），
+   * 没有 signal 的 fetch 会永久挂起 —— 表现为「点歌一直显示加载中」。
+   */
   const resp = await fetch(url, {
     headers: { 'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' },
+    signal: AbortSignal.timeout(30000),
   });
   if (!resp.ok || !resp.body) throw new Error(`HTTP ${resp.status}`);
   const contentType = String(resp.headers.get('content-type') || '');
@@ -182,18 +187,46 @@ async function downloadOne(url, song, level, key) {
   const { Readable } = require('stream');
   let bytes = 0;
   let head = Buffer.alloc(0);
-  await new Promise((resolve, reject) => {
-    const node = Readable.fromWeb(resp.body);
-    const ws = fs.createWriteStream(partFile);
-    node.on('data', (chunk) => {
-      bytes += chunk.length;
-      if (head.length < 32) head = Buffer.concat([head, chunk.subarray(0, 32 - head.length)]);
+  /*
+   * 失败分支必须把两端都销毁再删 .part。
+   *
+   * 以前 reject 之后既不 node.destroy() 也不 ws.destroy()，句柄一直挂着：
+   * 缓存目录里堆满 *.part，「清理缓存」又只按 sidecar 清，永远清不掉。
+   */
+  try {
+    await new Promise((resolve, reject) => {
+      const node = Readable.fromWeb(resp.body);
+      const ws = fs.createWriteStream(partFile);
+      const cleanup = (error) => {
+        try {
+          node.destroy();
+        } catch {
+          /* ignore */
+        }
+        try {
+          ws.destroy();
+        } catch {
+          /* ignore */
+        }
+        reject(error);
+      };
+      node.on('data', (chunk) => {
+        bytes += chunk.length;
+        if (head.length < 32) head = Buffer.concat([head, chunk.subarray(0, 32 - head.length)]);
+      });
+      node.on('error', cleanup);
+      ws.on('error', cleanup);
+      ws.on('finish', resolve);
+      node.pipe(ws);
     });
-    node.on('error', reject);
-    ws.on('error', reject);
-    ws.on('finish', resolve);
-    node.pipe(ws);
-  });
+  } catch (error) {
+    try {
+      fs.unlinkSync(partFile);
+    } catch {
+      /* 本来就没生成也没关系 */
+    }
+    throw error;
+  }
   if (!bytes) {
     try {
       fs.unlinkSync(partFile);

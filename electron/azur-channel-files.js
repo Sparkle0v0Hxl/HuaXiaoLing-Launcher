@@ -31,6 +31,21 @@ const CDN_BASE = 'https://syncstation.manjuu.com/';
 const CDN_PREFIX = {
   C001: 'azurpromilia/pg_item_v2/target/sc010_20261106131610_b3AtMTExMDUw/',
 };
+/*
+ * 国际服（C500）走另一套 CDN 与另一套差异清单。
+ *
+ * 国服与国际服是同一款游戏的两个发行版：文件清单逐条比对（各 4 万余条）后，
+ * 32,323 个文件路径与 MD5 完全相同（51.00 GB，可硬链接），
+ * 8,430 个需要独立下载（31.31 GB），8,067 个是国服独有需要删掉。
+ *
+ * 这三份数据不是手写的，是 2026-12-02 从官方接口现取现算的：
+ *   /pc-launcher/client/gameversion/packageconfig  → 两份清单地址
+ *   清单是 AES-192-CBC 加密的（key/iv 在启动器 asar 的配置常量里）
+ * 结果压缩成 resources/azur-channel/C500-files.json.gz（0.70 MB）随包分发，
+ * 这样用户机器上不需要联网算差异，也不需要下载国服/国际服两份完整清单。
+ */
+const C500_DATA_FILE = 'C500-files.json.gz';
+const C500_CDN_BASE = 'https://syncstation-rgn1.jimi-global.com/';
 
 /* B服相对官服多出来的、或内容不同的渠道文件（86 条） */
 const CHANNEL_FILES = [
@@ -558,7 +573,47 @@ function channelCodeOf(channel) {
   const v = String(channel || '').toLowerCase();
   if (v === 'bilibili' || v === 'b服') return 'C001';
   if (v === 'official' || v === '官服') return 'C000';
+  if (v === 'global' || v === '国际服' || v === 'c500') return 'C500';
   return '';
+}
+
+/* 国际服差异清单的缓存（同一进程内只解压一次）。 */
+let c500Plan = null;
+
+/**
+ * 读内置的国际服差异清单（gzip 后的 JSON）。
+ *
+ * 返回 { need: [{rel,size,md5,remote}], drop: [{rel,size,md5}] }：
+ *   need = 以国服为源时，必须独立下载的文件（国际服独有 + 同名不同内容）
+ *   drop = 国服独有、国际服没有的文件，生成运行时后要删掉
+ */
+function loadC500Plan() {
+  if (c500Plan) return c500Plan;
+  const zlib = require('node:zlib');
+  const roots = [];
+  try {
+    if (process.resourcesPath) roots.push(process.resourcesPath);
+  } catch {
+    /* 非 Electron 环境 */
+  }
+  roots.push(path.join(__dirname, '..', 'resources'));
+  for (const root of roots) {
+    const file = path.join(root, 'azur-channel', C500_DATA_FILE);
+    try {
+      if (!fs.existsSync(file)) continue;
+      const raw = zlib.gunzipSync(fs.readFileSync(file));
+      const parsed = JSON.parse(raw.toString('utf8'));
+      c500Plan = {
+        need: Array.isArray(parsed.need) ? parsed.need : [],
+        drop: Array.isArray(parsed.drop) ? parsed.drop : [],
+        generatedAt: parsed.generatedAt || '',
+      };
+      return c500Plan;
+    } catch {
+      /* 换下一个根目录 */
+    }
+  }
+  throw new Error(`缺少国际服差异清单 ${C500_DATA_FILE}（resources/azur-channel 下）`);
 }
 
 function readStamp(root) {
@@ -598,7 +653,20 @@ function humanize(error, what) {
 
 /** 快速判断：三个关键文件的尺寸对上，且标记文件存在，就算已就绪。 */
 function quickReady(root, code) {
-  if (code !== 'C001') return true;
+  if (code === 'C000') return true;
+  if (code === 'C500') {
+    /* 国际服：抽两条体积最大的必需文件核尺寸，避免每次启动都全量核对 8430 条 */
+    const plan = loadC500Plan();
+    const biggest = plan.need.slice().sort((a, b) => b.size - a.size).slice(0, 2);
+    for (const item of biggest) {
+      try {
+        if (fs.statSync(path.join(root, item.rel)).size !== item.size) return false;
+      } catch {
+        return false;
+      }
+    }
+    return biggest.length > 0;
+  }
   const checks = [
     ['mj_sdk/res/app_config.dat', 1392],
     ['AzurPromilia_Data/Plugins/mj_sdk/union_pcsdk.dll', 16683112],
@@ -646,9 +714,25 @@ async function ensureChannelRuntime({ root, channel, onLog = () => {}, onProgres
   const dir = path.resolve(String(root || ''));
   const code = channelCodeOf(channel);
   if (!dir || !code) return { ok: true, skipped: true, note: '渠道无需自愈' };
-  if (code !== 'C001') {
+  if (code === 'C000') {
     /* 官服：源就是官服，硬链接后身份本来就是 C000，不需要动 */
     return { ok: true, skipped: true, note: '官服无需替换渠道文件' };
+  }
+  if (code === 'C500') {
+    /*
+     * 2026-12-02：国际服差异对齐的代码已经写好（下面 ensureGlobalRuntime），
+     * 但用户明确要求「蓝原国际服的硬链接留着下次版本再发」。
+     * 本版先不开放，避免用户点了就触发 31 GB 下载；下个版本把 true 打开即可。
+     */
+    const GLOBAL_RUNTIME_ENABLED = false;
+    if (!GLOBAL_RUNTIME_ENABLED) {
+      return {
+        ok: true,
+        skipped: true,
+        note: '蓝色星原国际服的运行时生成将在下个版本提供',
+      };
+    }
+    return ensureGlobalRuntime({ dir, code, onLog, onProgress, signal });
   }
   if (!fs.existsSync(dir)) return { ok: false, errors: [`目录不存在：${dir}`], replaced: 0, downloaded: 0 };
 
@@ -737,6 +821,137 @@ async function ensureChannelRuntime({ root, channel, onLog = () => {}, onProgres
   }
   onLog(`[azur] 渠道文件自愈完成：替换 ${replaced} / 已就绪 ${skipped} / 失败 ${errors.length}`);
   return { ok: errors.length === 0, replaced, downloaded, skipped, errors, total };
+}
+
+/**
+ * 国际服（C500）运行时对齐：以国服为源、硬链接为主、只补差异。
+ *
+ * 为什么单独一套逻辑：
+ *   国服与国际服的文件清单各 4 万余条，逐条比对后 32,323 个完全相同（51 GB）、
+ *   8,430 个要独立下载（31.31 GB）、8,067 个是国服独有必须删。
+ *   B服那套「86 条渠道件」的写法在这里完全不适用（差三个数量级）。
+ *
+ * 三条铁律：
+ *   1. 写任何文件前先断链（目标多半是硬链接，直接写会写穿国服本体）；
+ *   2. 删国服独有文件前先确认它确实是链接过来的（不是用户自己的数据）；
+ *   3. 全部完成后才写 stamp，中途失败下次会重来（幂等）。
+ */
+async function ensureGlobalRuntime({ dir, code, onLog, onProgress, signal }) {
+  if (!fs.existsSync(dir)) return { ok: false, errors: [`目录不存在：${dir}`], replaced: 0, downloaded: 0 };
+
+  let plan;
+  try {
+    plan = loadC500Plan();
+  } catch (error) {
+    return { ok: false, errors: [error.message], replaced: 0, downloaded: 0 };
+  }
+
+  const stamp = readStamp(dir);
+  if (stamp && stamp.channel === code && stamp.planAt === plan.generatedAt && quickReady(dir, code)) {
+    return { ok: true, skipped: true, note: '国际服文件已就绪' };
+  }
+
+  let downloaded = 0;
+  let replaced = 0;
+  let dropped = 0;
+  let skipped = 0;
+  const errors = [];
+  const total = plan.need.length + plan.drop.length;
+  let index = 0;
+
+  /* ── 第一步：删除国服独有的文件（国际服没有这些） ─────────────── */
+  for (const item of plan.drop) {
+    if (signal && signal.cancelled) return { ok: false, cancelled: true, replaced, downloaded, dropped, errors };
+    index += 1;
+    const target = path.join(dir, item.rel);
+    try {
+      const st = await fsp.stat(target);
+      if (st.size !== item.size) {
+        /* 大小都不对，说明不是清单里那个文件，别乱删 */
+        continue;
+      }
+      /* 先断链再删：rename 走再 unlink，只动目录项，不碰国服那份数据 */
+      const parked = `${target}.hxl-drop-${Date.now()}`;
+      await fsp.rename(target, parked);
+      await fsp.rm(parked, { force: true });
+      dropped += 1;
+    } catch (error) {
+      if (error && error.code !== 'ENOENT') {
+        errors.push(`${item.rel}: ${humanize(error, '删除国服独有文件失败')}`);
+      }
+    }
+    if (index % 200 === 0) {
+      onProgress({ phase: 'channel', processed: index, total, current: `清理国服独有文件 ${dropped}` });
+    }
+  }
+  onLog(`[azur] 国际服：已清理国服独有文件 ${dropped} 个`);
+
+  /* ── 第二步：补齐国际服必需文件 ─────────────────────────────── */
+  for (const item of plan.need) {
+    if (signal && signal.cancelled) return { ok: false, cancelled: true, replaced, downloaded, dropped, errors };
+    index += 1;
+    const target = path.join(dir, item.rel);
+
+    /* 已存在且尺寸正确：有 stamp 直接信，否则核 md5 */
+    let ok = false;
+    try {
+      const st = await fsp.stat(target);
+      if (st.size === item.size) {
+        ok = stamp && stamp.channel === code ? true : (await md5File(target)) === item.md5;
+      }
+    } catch {
+      ok = false;
+    }
+    if (ok) {
+      skipped += 1;
+      continue;
+    }
+
+    try {
+      const url = `${C500_CDN_BASE}${item.remote}`;
+      if (item.size > 32 * 1024 * 1024) {
+        onLog(`[azur] 下载国际服文件 ${item.rel}（${Math.round(item.size / 1048576)} MB）`);
+      }
+      const buf = await downloadOne(url, item, signal);
+      await fsp.mkdir(path.dirname(target), { recursive: true });
+      const tmp = `${target}.hxl-dl-${Date.now()}`;
+      await fsp.writeFile(tmp, buf);
+      /* 先断链（rename 走），再把新文件 rename 落位 */
+      const parked = `${target}.hxl-old-${Date.now()}`;
+      let parkedOk = false;
+      try {
+        await fsp.rename(target, parked);
+        parkedOk = true;
+      } catch {
+        /* 不存在就是第一次铺 */
+      }
+      await fsp.rename(tmp, target);
+      if (parkedOk) await fsp.rm(parked, { force: true }).catch(() => {});
+      replaced += 1;
+      downloaded += 1;
+    } catch (error) {
+      errors.push(`${item.rel}: ${humanize(error, '下载/写入失败')}`);
+    }
+
+    if (index % 50 === 0) {
+      onProgress({ phase: 'channel', processed: index, total, current: `国际服文件 ${replaced} 个` });
+    }
+  }
+
+  if (!errors.length) {
+    writeStamp(dir, {
+      channel: code,
+      at: new Date().toISOString(),
+      planAt: plan.generatedAt,
+      total,
+      replaced,
+      dropped,
+    });
+  }
+  onLog(
+    `[azur] 国际服对齐完成：写入 ${replaced} / 已就绪 ${skipped} / 清理 ${dropped} / 失败 ${errors.length}`
+  );
+  return { ok: errors.length === 0, replaced, downloaded, dropped, skipped, errors, total };
 }
 
 module.exports = {

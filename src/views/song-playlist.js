@@ -1744,6 +1744,16 @@ async function insertChartSongToQueue(song, options = {}, seen = null) {
  * 两种模式共用同一个 keyword/platform，结果分开存在 list / playlistList 里，
  * 切 tab 不用重搜。
  */
+/*
+ * 搜索的请求序号。
+ *
+ * 这个界面允许「快速连按回车」和「换平台立刻重搜」（换平台就是再发一次），
+ * 而搜索是纯 async 无序号：谁后返回谁覆盖。于是慢的那次回来会把新关键词的
+ * 结果顶掉 —— 列表是「告白气球」，搜索框里却是「晴」；或者切到 QQ 音乐
+ * 却显示网易云的曲目。同文件的 playlistFillToken 已经是正确范式，这里照抄。
+ */
+let songSearchToken = 0;
+
 async function runSongSearch() {
   const keyword = String(state.songSearch.keyword || '').trim();
   const mode = state.songSearch.mode === 'playlist' ? 'playlist' : 'song';
@@ -1753,6 +1763,7 @@ async function runSongSearch() {
   }
   const platform = state.songSearch.platform || 'all';
   const apiBase = localStorage.getItem('vela:netease-api') || 'http://127.0.0.1:3100';
+  const token = ++songSearchToken;
   state.songSearch = {
     ...state.songSearch,
     keyword,
@@ -1776,6 +1787,8 @@ async function runSongSearch() {
     const plat = platform === 'all' ? 'netease' : platform;
     try {
       const result = await api.musicSearchPlaylists({ platform: plat, keyword, page: 1 });
+      /* 已经被更新的搜索取代：丢弃这次结果，别覆盖新状态 */
+      if (token !== songSearchToken) return;
       state.songSearch = {
         ...state.songSearch,
         loading: false,
@@ -1784,6 +1797,7 @@ async function runSongSearch() {
         playlistError: result?.ok ? '' : (result?.reason || '搜索歌单失败'),
       };
     } catch (error) {
+      if (token !== songSearchToken) return;
       state.songSearch = {
         ...state.songSearch,
         loading: false,
@@ -1799,7 +1813,10 @@ async function runSongSearch() {
   try {
     // 网易云那一路要求本地 API 服务在跑，先尝试拉起；失败也没关系，另外两家照样能搜
     await api.netease.startService(apiBase).catch(() => {});
+    /* startService 本身也是 await：回来时可能已经被新的一次搜索取代 */
+    if (token !== songSearchToken) return;
     const result = await api.musicSearch({ platform, keyword, apiBase, limit: 30 });
+    if (token !== songSearchToken) return;
     state.songSearch = {
       ...state.songSearch,
       loading: false,
@@ -1808,6 +1825,7 @@ async function runSongSearch() {
       errors: result?.errors || [],
     };
   } catch (error) {
+    if (token !== songSearchToken) return;
     state.songSearch = {
       ...state.songSearch,
       loading: false,

@@ -87,7 +87,11 @@ async function readVersion(userData) {
 }
 
 async function download(url) {
-  const response = await fetch(url, { redirect: 'follow' });
+  const response = await fetch(url, {
+    redirect: 'follow',
+    /* 抓取组件有 1MB+，给足时间，但不能无限等 */
+    signal: AbortSignal.timeout(120000),
+  });
   if (!response.ok) throw new Error(`下载抓取组件失败（HTTP ${response.status}）`);
   const buffer = Buffer.from(await response.arrayBuffer());
   if (buffer.length < 1024 * 1024) throw new Error('下载内容异常（文件过小）');

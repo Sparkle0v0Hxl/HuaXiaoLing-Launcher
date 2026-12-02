@@ -166,6 +166,7 @@ async function fetchRoles(providerId, cookieStr) {
   try {
     const response = await fetch(provider.roleApi, {
       headers: { Cookie: cookieStr, 'User-Agent': UA },
+      signal: AbortSignal.timeout(15000),
     });
     const json = await response.json();
     return Array.isArray(json?.data?.list) ? json.data.list : [];

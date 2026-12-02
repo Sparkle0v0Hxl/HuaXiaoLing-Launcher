@@ -57,6 +57,9 @@ const GAME_DEFS = [
       2: '角色活动跃迁',
       11: '角色活动跃迁',
       12: '光锥活动跃迁',
+      /* 21 / 22 在 poolBanners 里已单开 collab，这里少了名字会显示成「卡池 21」 */
+      21: '联动跃迁',
+      22: '联动光锥跃迁',
     },
     standard: [1],
     weaponBanners: [12],
@@ -98,6 +101,7 @@ const GAME_DEFS = [
       4: '邦布频段',
       5: '邦布频段',
       102: '音擎回响',
+      103: '音擎回响',
     },
     standard: [1],
     weaponBanners: [3],
@@ -114,12 +118,23 @@ const GAME_DEFS = [
      * 保底本来就是按频段各自累计的，所以频段 -> 卡池 才是权威口径；
      * itemKind 只在频段未知（记录缺 GachaType）时才当兜底。
      */
-    poolBanners: { 1: 'standard', 2: 'character', 3: 'weapon', 4: 'bangboo', 5: 'bangboo', 102: 'weapon' },
+    poolBanners: {
+      1: 'standard',
+      2: 'character',
+      3: 'weapon',
+      4: 'bangboo',
+      5: 'bangboo',
+      102: 'weapon',
+      103: 'weapon',
+    },
     /*
      * 音擎回响（102）是限时送十连的活动频段：整池只有 B/A 级音擎，按设计就没有 S 级。
      * 它不参与保底，必须从垫数里排除 —— 否则「0 个 S 级」的池子会让已垫恒等于它的抽数。
+     *
+     * 103 与 102 同族（同步侧的 types 列表里两个都会抓），同样按「无 S 级活动频段」处理。
+     * 之前只在同步 types 里加了 103、却没同步进这两张表，是同一个「表没跟上」的问题。
      */
-    nonPityBanners: [102],
+    nonPityBanners: [102, 103],
   },
 {
     key: 'endfield',
@@ -160,7 +175,15 @@ const GAME_DEFS = [
       3: '弧盘研募',
     },
     standard: [2],
-    weaponBanners: [],
+    /*
+     * 弧盘研募（3）是异环唯一的武器池。
+     *
+     * 以前这里是空数组，指望 itemKind() 的 `gachaType >= 100` 兜底 —— 但那个
+     * 100 偏移是**终末地**的池号约定（武器池 101/102/103），异环的武器池是 3 号，
+     * `3 >= 100` 永远为 false，两处兜底同时失效：武器抽数全被算进角色池垫数，
+     * 抽到五星武器还会把角色池清零。这里按池号显式声明，不再依赖那个偏移。
+     */
+    weaponBanners: [3],
   },
   /*
    * 明日方舟。
@@ -425,9 +448,15 @@ function bannerName(def, type) {
 // 各游戏对武器的叫法不同，必须全部列上：
 //   原神 武器 / 星铁 光锥 / 绝区零 音擎 / 终末地·异环 weapon(w-引擎)
 function itemKind(def, row) {
-  // 只有终末地 / 异环把武器记录放在 101+ 的 gachaType 里；
-  // 原神的 100/200/301/302 是「卡池类型」，不能当成武器。
-  const usesWeaponTypeRange = def.key === 'endfield' || def.key === 'neverness';
+  /*
+   * 100+ 的池号偏移**只对终末地成立**（它的武器池是 101/102/103）。
+   * 异环的武器池是 3 号，`3 >= 100` 永远为 false —— 以前这里把两款游戏并成一个
+   * 条件，导致异环的武器抽数全被算进角色池垫数。异环已改为在 weaponBanners
+   * 里显式声明 [3]，这里不再让它借道这个偏移。
+   *
+   * 原神/星铁/绝区零的 100/200/301/302 是「卡池类型」，同样不能当成武器。
+   */
+  const usesWeaponTypeRange = def.key === 'endfield';
   const gachaType = Number(row.GachaType);
   const itemType = String(row.ItemType || '').toLowerCase();
   if (/邦布|bangboo/.test(itemType)) return 'bangboo';
@@ -436,7 +465,7 @@ function itemKind(def, row) {
    * 所以没暴露出问题；但角色池（11）里抽角色时掉的低星光锥同样会被当成「角色」，
    * 反过来把垫数算错。这和绝区零「陪跑音擎被算进武器池」是同一类错误，一并补齐。
    */
-  if (itemType === 'weapon' || /音擎|光锥|w-?engine|light ?cone/.test(itemType)) return 'weapon';
+  if (itemType === 'weapon' || /音擎|光锥|w-?engine|light ?cone|弧盘/.test(itemType)) return 'weapon';
   return usesWeaponTypeRange && gachaType >= 100 ? 'weapon' : 'character';
 }
 
@@ -596,9 +625,11 @@ function readInfoMap(db, def) {
 }
 
 function summarize(def, rows, infoMap, withBreakdown = true) {
-  // 只有终末地 / 异环把武器记录放在 101+ 的 gachaType 里；
-  // 原神的 100/200/301/302 是「卡池类型」，不能当成武器。
-  const usesWeaponTypeRange = def.key === 'endfield' || def.key === 'neverness';
+  /*
+   * 这里原本还有一个 usesWeaponTypeRange 局部变量，但函数体内一次都没用到 ——
+   * 是从 itemKind() 复制过来的残骸。武器判定统一走 categoryOf() -> itemKind()，
+   * 删除以免以后有人照着它再写一版池号偏移。
+   */
   const byUid = new Map();
   for (const row of rows) {
     const uid = String(row.Uid);
@@ -736,9 +767,19 @@ function summarize(def, rows, infoMap, withBreakdown = true) {
       }
     }
 
-    // 记录里没有低于四星的抽卡时（很多 UIGF 导出只存四星以上），
-    // 垫数会把四星也算进去，只能当参考值。
-    const pityExact = list.some((row) => Number(row.RankType) < def.fourRank);
+    /*
+     * 记录里没有低于四星的抽卡时（很多 UIGF 导出只存四星以上），
+     * 垫数会把四星也算进去，只能当参考值。
+     *
+     * 必须排除 RankType = 0：缺 rank_type 字段的记录会被归一成 0（见
+     * gacha-import.js 的 `Number(item.rank_type || item.rarity) || 0`），
+     * 而 `0 < fourRank` 恒为真 —— 那样「有字段缺失」会被误判成「有低星明细」，
+     * 界面把偏大的垫数标成「精确」。
+     */
+    const pityExact = list.some((row) => {
+      const rank = Number(row.RankType);
+      return rank > 0 && rank < def.fourRank;
+    });
 
     const pityValues = fiveDetails.map((item) => item.pity);
     const averagePity = pityValues.length
@@ -815,6 +856,24 @@ async function loadGachaHistory(dbPath, metaCachePath, force = false, importsPat
   const kuroIconsAt = kuroIcons ? Number(kuroIcons.updatedAt || 0) : 0;
 
   /*
+   * 官方图鉴（角色/武器的名称与官方立绘）也要参与缓存判定。
+   *
+   * 缓存里一直写着 metaAt，但命中判定从没读过它 —— 于是注释承诺的
+   * 「图鉴更新过（新角色上线）就得重算」只对两份 icon 文件生效，
+   * 官方 meta 变了（新角色、改名）缓存照样复用，用户看到的是没头像的旧数据。
+   *
+   * 这里只读磁盘上那份缓存文件的 updatedAt（不触发任何网络请求），
+   * 所以不会造成「先拉 meta 才能判缓存」的循环依赖。
+   */
+  let officialMetaAt = 0;
+  try {
+    const raw = await fs.promises.readFile(metaCachePath, 'utf8');
+    officialMetaAt = Number(JSON.parse(raw).updatedAt || 0);
+  } catch {
+    /* 没有 meta 缓存就按 0 处理，下面的判定自然不命中 */
+  }
+
+  /*
    * 冷启动直接复用上次缓存，不重新获取（2026-11-29 用户要求）。
    * 缓存按「数据文件 / 导入文件 / 图鉴是否变化」判定，而不是固定时间：
    * 抽卡库没变（mtime 没动）、导入没变、官方图鉴没更新，就沿用上次的结果；
@@ -830,6 +889,8 @@ async function loadGachaHistory(dbPath, metaCachePath, force = false, importsPat
     // 图鉴更新过（新角色上线）就得重算，否则新抽到的角色没有头像
     cache.iconsAt === genshinIconsAt &&
     cache.kuroIconsAt === kuroIconsAt &&
+    // 官方 meta 同样参与判定（字段一直写着，以前从没读过）
+    Number(cache.metaAt || 0) === officialMetaAt &&
     cache.data
   ) {
     return cache.data;
@@ -962,6 +1023,20 @@ async function loadGachaHistory(dbPath, metaCachePath, force = false, importsPat
       path: dbExists ? dbPath : importsPath,
       source: dbExists ? 'starward' : 'uigf',
       loadedAt: new Date().toISOString(),
+      /*
+       * 内容指纹：前端轮询时用它判断「数据变没变」。
+       *
+       * 以前前端每 15 秒对整包数据做两次 JSON.stringify 再比字符串 ——
+       * 多游戏多账号时那是几十万个字符的同步序列化，停在抽卡页不动都会卡一下。
+       * 这里在主进程顺手算一个便宜的指纹（各游戏的抽数与五星数拼起来），
+       * loadedAt 每次都变、不能用来比较，这个可以。
+       */
+      dataRev: games
+        .map((g) => {
+          const totals = (g.users || []).map((u) => `${u.uid}:${u.total}:${u.five}`).join(',');
+          return `${g.key}[${totals}]`;
+        })
+        .join('|'),
       metaUpdatedAt: new Date(meta.updatedAt).toISOString(),
       gachaMetaUpdatedAt: gachaMeta.updatedAt
         ? new Date(gachaMeta.updatedAt).toISOString()

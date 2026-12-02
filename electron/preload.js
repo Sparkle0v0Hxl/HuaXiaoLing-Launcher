@@ -399,6 +399,13 @@ contextBridge.exposeInMainWorld('launcher', {
   },
   openUpdateLog: () => ipcRenderer.invoke('app:open-update-log'),
   readUpdateLog: () => ipcRenderer.invoke('app:read-update-log'),
+  /*
+   * 报错日志（设置页「社区」分组）。
+   * 三个方法都不接受路径：日志在哪儿由主进程算，渲染层只按文件名指哪份。
+   */
+  logList: () => ipcRenderer.invoke('app:log-list'),
+  readErrorLog: (name) => ipcRenderer.invoke('app:read-error-log', name),
+  openErrorLog: (name) => ipcRenderer.invoke('app:open-error-log', name),
   createDesktopShortcut: () => ipcRenderer.invoke('app:create-desktop-shortcut'),
   setUiScale: (value) => ipcRenderer.invoke('app:ui-scale', value),
   exportStartVideo: (gameId) => ipcRenderer.invoke('start:export-video', gameId),

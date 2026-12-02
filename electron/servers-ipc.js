@@ -785,6 +785,50 @@ function installServersIpc(ctx) {
         server.root = targetRoot;
         server.sophonVersion = result.tag;
         /*
+         * 绝区零国际服：补 ZenlessZoneZero_Data\Persistent 层（2026-12-02）。
+         *
+         * 绝区零的资源分两层：StreamingAssets（安装包自带、只读）和 Persistent
+         * （游戏按当前渠道清单自己落位的运行时层）。上面 prepareSophon 只按官方清单
+         * 铺了第一层，Persistent 是空的 —— 游戏启动后会按国际服清单把 20 多 G
+         * 重新下一遍到 Persistent。这就是「切服后进游戏还要下 20G」的根因。
+         *
+         * 用实测基线清单把这一层铺好：2,159 个文件里 1,888 个能从官服同名同大小复用
+         * （22.49 GB），剩 271 个（1.27 GB）留给游戏自己补，不再阻塞。
+         */
+        try {
+          const zzzPersist = require('./zzz-global-persistent');
+          if (zzzPersist.neededFor({ gameKey: game.builtinKey, channel: server.channel })) {
+            send('sophon:progress', {
+              jobId,
+              phase: 'persistent',
+              processed: 0,
+              total: 0,
+              current: '正在补齐绝区零国际服资源层（避免进游戏重复下载）…',
+            });
+            const persist = await zzzPersist.applyGlobalPersistent({
+              targetRoot,
+              baseRoot: base.root,
+              linkSources: externalLinkSources(game, server, targetRoot),
+              onLog: (msg) => writeLaunchLog(msg),
+              onProgress: (progress) => sendProgress('sophon:progress', jobId, progress),
+              signal,
+            });
+            if (persist.ok) {
+              writeLaunchLog(
+                `[zzz] Persistent 层补齐：复用 ${persist.copied} 个 / 已就绪 ${persist.present || 0} 个` +
+                  ` / 留给游戏自补 ${persist.missing} 个`
+              );
+            } else {
+              writeLaunchLog(
+                `[zzz] Persistent 层补齐未完全成功：${(persist.errors || []).slice(0, 3).join('；')}`
+              );
+            }
+          }
+        } catch (error) {
+          /* 补齐失败不能把已经生成好的运行时判死：游戏自己也能补，只是要多下点 */
+          writeLaunchLog(`[zzz] Persistent 层补齐异常：${error.message}`);
+        }
+        /*
          * 生成成功后必须把判据类的标记一并写干净，否则下一次 discoverBuiltinServers
          * 会用「上一次留下的坏标记」把刚生成好的这一行重新判成异常：
          *   - runtimeLinked：终末地 needsRuntime、以及米哈游渠道运行时的自证标记，

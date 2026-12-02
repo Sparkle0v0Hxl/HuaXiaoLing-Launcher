@@ -44,6 +44,7 @@ const os = require('node:os');
 const path = require('node:path');
 
 const miyoushe = require('./miyoushe-login');
+const jsonFile = require('./json-file');
 
 /**
  * 两套服务器的差异全部收在这两张表里。
@@ -804,25 +805,46 @@ function stokenFile(userData) {
   return path.join(userData || '.', 'stoken-accounts.json');
 }
 
+/**
+ * 读 SToken 存档。
+ *
+ * 以前是 `catch { return { accounts: [], activeId: '' } }` —— 断电留下坏 JSON 时
+ * 读成空，紧接着一次保存就把空列表写回去，用户所有绑定的账号永久消失。
+ *
+ * 现在区分两种情况：
+ *   · 文件不存在（首次使用）  → 返回空列表，正常
+ *   · 内容损坏 / IO 失败     → 抛错（坏文件由 json-file 另存为 .corrupt-*）
+ * 调用方 stoken-sync.js 用 readStokenStoreSafe() 拿降级结果。
+ */
 function readStokenStore(userData) {
+  const json = jsonFile.readJson(stokenFile(userData), { accounts: [], activeId: '' });
+  return {
+    accounts: Array.isArray(json.accounts) ? json.accounts : [],
+    activeId: String(json.activeId || ''),
+  };
+}
+
+/** 带降级的读：损坏时返回空列表 + error + readOnly，供上层提示而不是静默当空。 */
+function readStokenStoreSafe(userData) {
   try {
-    const json = JSON.parse(fs.readFileSync(stokenFile(userData), 'utf8'));
+    return { ...readStokenStore(userData), error: '', readOnly: false };
+  } catch (error) {
+    console.warn('[stoken] 账号存档读取失败：', error && error.message);
     return {
-      accounts: Array.isArray(json.accounts) ? json.accounts : [],
-      activeId: String(json.activeId || ''),
+      accounts: [],
+      activeId: '',
+      error: (error && error.message) || '账号存档损坏',
+      readOnly: true,
     };
-  } catch {
-    return { accounts: [], activeId: '' };
   }
 }
 
-/** 写文件用「临时名 + 改名」，中途断电也不会留下半截 JSON。 */
+/**
+ * 写 SToken 存档：唯一临时名 + fsync + rename。
+ * 里面装着 ltoken / stoken，所以权限收到 0600。
+ */
 function writeStokenStore(userData, store) {
-  const file = stokenFile(userData);
-  const temp = `${file}.tmp`;
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(temp, JSON.stringify(store, null, 2), 'utf8');
-  fs.renameSync(temp, file);
+  jsonFile.writeJson(stokenFile(userData), store, { mode: 0o600 });
   return store;
 }
 
@@ -841,6 +863,7 @@ module.exports = {
   verifyStoken,
   stokenFile,
   readStokenStore,
+  readStokenStoreSafe,
   writeStokenStore,
   UA,
 };

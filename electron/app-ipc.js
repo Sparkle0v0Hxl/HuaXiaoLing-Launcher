@@ -132,6 +132,137 @@ function installAppIpc(ctx) {
       };
     });
 
+    /* ---------------- 报错日志（设置页「社区」分组，2026-12-01 补齐后端） ---------------- */
+
+    /*
+     * 用户报问题时经常被要求「把日志发回来」，但日志散在几个地方：
+     * userData 下的 launch.log / crash.log，以及覆盖安装用的 data\tmp 里的自愈日志。
+     *
+     * 这里和「更新日志」是两回事（那是 update-log.txt / self-heal.log），
+     * 所以单独给一条链路。默认定位 launch.log —— 每次启动都会写、必有内容；
+     * 空的 crash.log 不参与默认选中。
+     *
+     * 用 shell.showItemInFolder() 而不是 openPath()：后者会用记事本打开单个文件，
+     * 前者在资源管理器里定位并选中，同目录的 crash.log 一眼可见、方便直接拖进 issue。
+     */
+    const errorLogDirs = () => {
+      const dirs = [app.getPath('userData')];
+      for (const dir of updateLogDirs()) {
+        if (dir && !dirs.includes(dir)) dirs.push(dir);
+      }
+      return dirs;
+    };
+
+    /* 只认这三个名字，不接受任意路径 —— 渲染层指哪份就指哪份，路径由主进程算 */
+    const ERROR_LOG_NAMES = ['launch.log', 'crash.log', 'self-heal.log'];
+
+    const errorLogFiles = () => {
+      const out = [];
+      for (const dir of errorLogDirs()) {
+        for (const name of ERROR_LOG_NAMES) {
+          const full = path.join(dir, name);
+          try {
+            const stat = fs.statSync(full);
+            if (!stat.isFile()) continue;
+            out.push({ name, path: full, dir, size: stat.size, mtime: stat.mtimeMs });
+          } catch {
+            /* 不存在就跳过 */
+          }
+        }
+      }
+      return out;
+    };
+
+    ipcMain.handle('app:log-list', async () => {
+      const files = errorLogFiles();
+      /* 默认首选 launch.log（每次启动都写），其次任何有内容的日志 */
+      const preferred =
+        files.find((item) => item.name === 'launch.log') ||
+        files.filter((item) => item.size > 0).sort((a, b) => b.mtime - a.mtime)[0] ||
+        files[0] ||
+        null;
+      return { dir: errorLogDirs()[0], files, preferred: preferred ? preferred.name : '' };
+    });
+
+    ipcMain.handle('app:open-error-log', async (_event, name) => {
+      const wanted = ERROR_LOG_NAMES.includes(String(name || '')) ? String(name) : '';
+      const files = errorLogFiles();
+      let target = wanted ? files.find((item) => item.name === wanted) : null;
+      /* 没指定或指定的那份不存在：回落到 launch.log，再回落到任何一份 */
+      if (!target) target = files.find((item) => item.name === 'launch.log') || files[0] || null;
+
+      if (target) {
+        shell.showItemInFolder(target.path);
+        return { ok: true, path: target.path, name: target.name, revealed: true };
+      }
+
+      /* 一份日志都没有（极罕见：全新安装且从未启动过）—— 打开目录，别让按钮没反应 */
+      const dir = errorLogDirs()[0];
+      try {
+        await fsp.mkdir(dir, { recursive: true });
+        const error = await shell.openPath(dir);
+        return { ok: !error, path: dir, name: '', revealed: false, error: error || '' };
+      } catch (error) {
+        return { ok: false, path: dir, name: '', revealed: false, error: (error && error.message) || String(error) };
+      }
+    });
+
+    ipcMain.handle('app:read-error-log', async (_event, name) => {
+      const wanted = ERROR_LOG_NAMES.includes(String(name || '')) ? String(name) : '';
+      const files = errorLogFiles();
+      let target = wanted ? files.find((item) => item.name === wanted) : null;
+      if (!target) target = files.find((item) => item.name === 'launch.log') || files.find((item) => item.size > 0) || null;
+      if (!target) {
+        return { ok: false, error: '还没有生成日志文件，先运行一次启动器', text: '' };
+      }
+
+      /* 每份日志只读尾部 20000 字：日志可能几十 MB，整份读进来会卡住渲染层 */
+      const LIMIT = 20000;
+      let body = '';
+      try {
+        const stat = await fsp.stat(target.path);
+        const size = Number(stat.size) || 0;
+        if (size <= LIMIT * 4) {
+          body = await fsp.readFile(target.path, 'utf8');
+        } else {
+          /* 大文件只读最后一小段，按字节切，避免把一个多字节字符劈开 */
+          const fd = await fsp.open(target.path, 'r');
+          try {
+            const start = Math.max(0, size - LIMIT * 4);
+            const buffer = Buffer.alloc(size - start);
+            await fd.read(buffer, 0, buffer.length, start);
+            body = buffer.toString('utf8');
+          } finally {
+            await fd.close();
+          }
+        }
+      } catch (error) {
+        return { ok: false, error: (error && error.message) || String(error), text: '' };
+      }
+
+      body = body.replace(/^\uFEFF/, '');
+      const trimmed = body.length > LIMIT ? `…（已截断，只保留最后 ${LIMIT} 字）\n${body.slice(-LIMIT)}` : body;
+
+      /*
+       * 头部带上版本与系统：用户把日志贴进 issue 时，维护者第一眼要这几项，
+       * 否则还得追问一轮。这些都不含 cookie / token。
+       */
+      let header = '';
+      try {
+        const info = snapshot().app;
+        header =
+          `# 花筱灵启动器 ${info.version || '未知版本'}\n` +
+          `# Electron ${info.electron || process.versions.electron || '未知'}\n` +
+          `# 系统 ${process.platform} ${process.arch} ${require('node:os').release()}\n` +
+          `# 数据目录 ${target.dir}\n` +
+          `# 日志文件 ${target.name}\n\n`;
+      } catch {
+        header = `# 日志文件 ${target.name}\n\n`;
+      }
+
+      return { ok: true, name: target.name, path: target.path, dir: target.dir, text: header + trimmed };
+    });
+
     ipcMain.handle('app:create-desktop-shortcut', async () => {
       if (process.platform !== 'win32') {
         throw new Error('当前系统不支持创建 Windows 桌面快捷方式');

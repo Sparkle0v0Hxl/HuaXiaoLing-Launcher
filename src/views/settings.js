@@ -438,6 +438,11 @@ function officialBgGridHtml() {
 let storageUsage = null;
 let storageLoading = false;
 let storageError = '';
+/*
+ * 「这个构建没有文件统计接口」是能力缺失，不是故障：单独一个标记，
+ * 不能混进 storageError（混进去会让自动重试永久早退）。
+ */
+let storageUnsupported = false;
 
 /*
  * 当前进程是不是管理员：界面上要看得见。
@@ -527,16 +532,36 @@ function ensureMusicCacheStats(force = false) {
   setTimeout(run, 0);
 }
 
-/** 统计结果回来之前不重复发请求；失败一次就不再自动重试，交给用户点「重新统计」。 */
+/**
+ * 统计结果回来之前不重复发请求；失败一次就不再自动重试，交给用户点「重新统计」。
+ *
+ * 注意「没有 storageUsage」和「上次失败」要分开判断：
+ * 以前守卫把 storageError 也算进去，而下面那条「当前版本不支持」的分支
+ * 既不置 storageLoading 也不 render，于是错误一旦写入就永久早退 ——
+ * 用户点「重新统计」也没反应，页面连一次重绘都拿不到。
+ */
 function ensureStorageUsage() {
-  if (storageUsage || storageLoading || storageError) return;
+  if (storageUsage || storageLoading) return;
+  /* 真的失败过（有错误文本）就不再自动重试，但用户点按钮仍能强制刷新 */
+  if (storageError) return;
   refreshStorageUsage();
-}function refreshStorageUsage(force = false) {
+}
+
+function refreshStorageUsage(force = false) {
   if (storageLoading && !force) return;
   if (!api.storage || typeof api.storage.usage !== 'function') {
-    storageError = '当前版本不支持文件统计';
+    /*
+     * 「版本不支持」是一种能力缺失，不是运行时故障：写成错误态会让
+     * ensureStorageUsage 永久早退，卡片卡死在提示上。
+     * 这里置一个独立标记，并且照样走一次重绘，让界面能显示说明。
+     */
+    storageUnsupported = true;
+    storageLoading = false;
+    storageError = '';
+    render({ preserveScroll: true });
     return;
   }
+  storageUnsupported = false;
   storageLoading = true;
   storageError = '';
   const run = async () => {
@@ -571,6 +596,14 @@ function storageCardHtml(group) {
 }
 
 function storagePanelHtml() {
+  if (storageUnsupported) {
+    /* 能力缺失：说明清楚 + 保留重试按钮（用户可能换了版本，想再试一次） */
+    return `<div class="storage-state">
+      <strong>当前版本不支持文件统计</strong>
+      <span>这个构建没有暴露存储统计接口。升级到较新版本后可以在这里按分类查看占用。</span>
+      <button class="btn btn-ghost" data-action="refresh-storage">${icon('refresh')}重新检测</button>
+    </div>`;
+  }
   if (storageError) {
     return `<div class="storage-state">
       <strong>统计失败</strong>
@@ -705,7 +738,13 @@ function settingsView() {
                   ? packs
                       .map(
                         (pack) =>
-                          `<button class="theme-chip theme-chip-pack ${activePack === pack.id ? 'is-active' : ''}" data-action="set-theme-pack" data-value="${pack.id}" title="${pack.description || pack.name}">${pack.name}<em>${pack.builtin ? '内置' : pack.count + ' 张'}</em></button>`
+                          /*
+                           * pack.id / name / description 都来自 art-pack/<id>/theme.json，
+                           * 是用户可放进去的文件（也能从主题包站点下载）。以前这里三处裸拼，
+                           * 而同一份数据在下面「正在编辑：xxx」那里是 esc() 过的 ——
+                           * 一条路径转了、一条没转，属疏漏。统一转义。
+                           */
+                          `<button class="theme-chip theme-chip-pack ${activePack === pack.id ? 'is-active' : ''}" data-action="set-theme-pack" data-value="${esc(pack.id)}" title="${esc(pack.description || pack.name)}">${esc(pack.name)}<em>${pack.builtin ? '内置' : Number(pack.count) + ' 张'}</em></button>`
                       )
                       .join('')
                   : '<span class="theme-packs-hint">正在读取 art-pack 目录…</span>'}

@@ -1611,6 +1611,31 @@ const GAME_WIKI_SITES = {
       '《异环》是一款超自然都市开放世界游戏。BWIKI 异环站收录角色图鉴、载具改装与配队攻略，由 B 站 wiki 体系维护，是目前中文社区内容最完整的异环资料站。',
     official: false,
   },
+  /*
+   * 库洛在库街区内做了官方 WIKI（wiki.kurobbs.com），跟米家的观测枢是同一套思路：
+   * 官方维护、随版本更新，共鸣者 / 武器 / 声骸 / 合鸣效果都有。鸣潮就用它。
+   */
+  wutheringwaves: {
+    name: '库街区 WIKI',
+    url: 'https://wiki.kurobbs.com/mc/home',
+    desc: '鸣潮官方 WIKI：共鸣者、武器、声骸与合鸣效果',
+    intro:
+      '《鸣潮》是一款开放世界动作游戏。库街区 WIKI 是库洛官方维护的资料站，共鸣者、武器、声骸与合鸣效果的图鉴和配装推荐都收在这里，版本更新后同步较快。',
+    official: true,
+  },
+  /*
+   * 蛮啾没做官方图鉴站。星原档案室（promilia.wiki）是社区站里数据最规整的一个，
+   * 角色、技能、属性、语音都有结构化条目；B 站 BWIKI 排版零散，放在备选里。
+   */
+  azurpromilia: {
+    name: '星原档案室',
+    url: 'https://promilia.wiki/',
+    desc: '蓝色星原资料库：角色、技能、属性与语音',
+    intro:
+      '《蓝色星原：旅谣》是蛮啾网络的开放世界 RPG。星原档案室是社区维护的资料库，角色的技能、属性、立绘与语音都有结构化条目，是目前中文资料里整理得最清楚的一个站。',
+    official: false,
+    alts: [{ name: 'BWIKI 蓝色星原', url: 'https://wiki.biligame.com/ap/%E9%A6%96%E9%A1%B5' }],
+  },
 };
 
 /** 游戏 key 是 builtinKey，但用户自建的游戏没有，只能退回按名字猜。 */
@@ -1625,6 +1650,8 @@ function wikiSiteOf(game) {
   if (/终末地/.test(name)) return GAME_WIKI_SITES.endfield;
   if (/明日方舟/.test(name)) return GAME_WIKI_SITES.arknights;
   if (/异环/.test(name)) return GAME_WIKI_SITES.neverness;
+  if (/鸣潮|Wuthering\s*Waves/i.test(name)) return GAME_WIKI_SITES.wutheringwaves;
+  if (/蓝色星原|蓝色星轨|Azur\s*Promilia/i.test(name)) return GAME_WIKI_SITES.azurpromilia;
   return null;
 }
 
@@ -1640,6 +1667,21 @@ function wikiSiteOf(game) {
 function gameWikiGroup(game) {
   const site = wikiSiteOf(game);
   if (!site) return '';
+  /*
+   * 有些游戏没有一家明显最全的站（例如蓝色星原），就把备选站一起列出来，
+   * 都做成同样的「在浏览器打开」按钮，用户自己挑一个合适的。
+   */
+  const alts = Array.isArray(site.alts) ? site.alts.filter((one) => one && one.url) : [];
+  const altRows = alts
+    .map(
+      (one) => `<div class="tg-wiki-row is-alt">
+      <span class="tg-wiki-site">${esc(one.name || one.url)}</span>
+      <button class="btn btn-ghost" data-action="tools-wiki" data-url="${esc(one.url)}">
+        ${icon('external', 'xs')}在浏览器打开
+      </button>
+    </div>`
+    )
+    .join('');
   return `<details class="tg-wiki">
     <summary>
       ${icon('database', 'xs')}
@@ -1654,6 +1696,7 @@ function gameWikiGroup(game) {
         ${icon('external', 'xs')}在浏览器打开
       </button>
     </div>
+    ${altRows}
   </details>`;
 }
 

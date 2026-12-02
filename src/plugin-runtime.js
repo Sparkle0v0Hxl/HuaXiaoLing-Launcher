@@ -296,6 +296,23 @@
     Object.defineProperty(self, 'caches', { value: undefined, configurable: true, writable: true });
   } catch (e) {}
 
+  /*
+   * postMessage 收进闭包，不再挂在 self 上。
+   *
+   * 以前 self.postMessage 一直可用，插件可以绕过 hxl.* 直接发
+   * { __hxl:'call', method:'xxx' }。虽然主进程侧 handleCall 仍按
+   * METHOD_PERMISSION 做权限仲裁、越权方法会被拒，但这让「插件只能通过 hxl 调用」
+   * 这条约定形同虚设，也给后续维护权限表留了暗门。
+   *
+   * 必须定义在 call() 之前（const 有暂时性死区）。
+   *
+   * 关于动态 import()：它是语法而不是可覆盖的全局，Worker 内无法可靠封禁。
+   * 这里不再声称「已关掉 import()」（旧注释这么写过，但代码里从来没有对应语句）；
+   * 真正的边界是 METHOD_PERMISSION 白名单 + Worker 没有文件与网络能力。
+   */
+  const rawPostMessage = self.postMessage.bind(self);
+  try { self.postMessage = undefined; } catch (e) {}
+
   function call(method, args, timeout) {
     seq += 1;
     const id = seq;
@@ -304,7 +321,7 @@
         if (pending.has(id)) { pending.delete(id); reject(new Error('调用 ' + method + ' 超时')); }
       }, timeout || 15000);
       pending.set(id, { resolve: resolve, reject: reject, timer: timer });
-      self.postMessage({ __hxl: 'call', id: id, method: method, args: args });
+      rawPostMessage({ __hxl: 'call', id: id, method: method, args: args });
     });
   }
 

@@ -175,10 +175,25 @@ async function startNeteaseService(apiBase) {
       },
     });
     neteaseServiceProcess.unref();
+    const started = neteaseServiceProcess;
     for (let attempt = 0; attempt < 20; attempt += 1) {
       await new Promise((resolve) => setTimeout(resolve, 500));
       if (await probeNeteaseApi(base, 1000)) return { started: true, apiBase: base, running: true };
     }
+    /*
+     * 探活失败必须把刚才拉起来的子进程收掉。
+     *
+     * 以前这里直接 throw，进程留着继续占端口：下次点「启动」时探活可能命中这个
+     * 半初始化的残留进程，用户看到的是「已启动但用不了」，而且退出时
+     * killNeteaseService() 只认 neteaseServiceProcess 变量，容易漏杀。
+     * 清干净再报错，语义最清楚。
+     */
+    try {
+      if (started && !started.killed) started.kill();
+    } catch {
+      /* 已经退了就算了 */
+    }
+    if (neteaseServiceProcess === started) neteaseServiceProcess = null;
     throw new Error(
       `本地服务已启动，但还没有响应（端口 ${port}）。如果这个端口被其它程序占用，请换一个端口再试`
     );

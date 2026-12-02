@@ -497,7 +497,8 @@ function startDockDownloadActions(game) {
   if (game.installed) {
     // 有官方更新时主按钮让位给「更新游戏」，更新完自动变回「开始游戏」。
     // 状态来自 server.predownload（后台自动检测落盘），update = 本地落后正式版。
-    const updating = state.gameUpdate && state.gameUpdate.gameId === game.id;
+    /* 按游戏取更新状态：多款游戏可以同时更新，只看自己这条 */
+    const updating = typeof gameUpdateOf === 'function' ? gameUpdateOf(game.id) : null;
     if (updating) {
       /*
        * 更新中：主按钮只留一句禁用状态的「更新中…」。

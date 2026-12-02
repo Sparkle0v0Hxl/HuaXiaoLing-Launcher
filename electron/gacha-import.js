@@ -3,6 +3,7 @@
 const fs = require('node:fs');
 const fsp = require('node:fs/promises');
 const path = require('node:path');
+const { normalizeGachaTime } = require('./gacha-time');
 
 /*
  * 能导入的游戏。
@@ -88,10 +89,15 @@ function detectGame(document, fileName = '') {
   return '';
 }
 
+/*
+ * 时间戳归一。
+ *
+ * 以前是 `text.replace('T',' ').replace(/Z$/,'')` —— 砍掉 Z 就等于把 UTC 当北京时间，
+ * 整体早 8 小时。排序和「已垫取哪一池」都靠这个字符串比较，偏移会让记录插错位置。
+ * 统一交给 gacha-time：带 Z / 带 offset 的按真实时刻转东八区，朴素时间原样保留。
+ */
 function normalizeTime(value) {
-  const text = String(value || '').trim();
-  if (!text) return '';
-  return text.replace('T', ' ').replace(/Z$/, '');
+  return normalizeGachaTime(value);
 }
 
 function mapGachaType(game, item) {
@@ -111,10 +117,19 @@ function mapGachaType(game, item) {
     if (pool.includes('standard')) return 2;
     return 1;
   }
-  /* 明日方舟的导出文件不一定带 gacha_type，按池子名归到 1-3 即可。 */
+  /*
+   * 明日方舟的导出文件不一定带 gacha_type，按池子名归到 1-3 即可。
+   *
+   * 口径必须和 arknights-gacha.js 的 poolType() 一致：
+   *   1 = 常驻 / 2 = 限定（**含联动**）/ 3 = 中坚
+   * 以前这里把 link 归成了 3（中坚），而在线同步把 LINKAGE 归成 2（限定）——
+   * 同一条联动寻访记录，导入来的进中坚、同步来的进限定，两边垫数都不对。
+   * 官方口径是「联动池属于限定体系、保底与常规限定不互通」，后端统一按 2 处理。
+   */
   if (game === 'arknights') {
     if (pool.includes('limited') || pool.includes('limit')) return 2;
-    if (pool.includes('link')) return 3;
+    if (pool.includes('link')) return 2;
+    if (pool.includes('classic') || pool.includes('fesclassic')) return 3;
     return 1;
   }
   return 0;

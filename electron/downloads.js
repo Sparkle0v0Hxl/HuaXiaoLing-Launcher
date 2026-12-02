@@ -180,6 +180,12 @@ class DownloadManager {
 
         res.on('error', (error) => {
           if (item.status === 'paused' || item.status === 'cancelled') return;
+          /* 响应流出错要显式销毁写入流，否则句柄挂着、.part 也收不了尾 */
+          try {
+            stream.destroy();
+          } catch {
+            /* ignore */
+          }
           this.fail(item, `下载中断：${error.message}`);
         });
 
@@ -238,6 +244,20 @@ class DownloadManager {
     if (item.status === 'cancelled') return;
     const part = `${item.filePath}.part`;
     try {
+      /*
+       * 改名之前必须核对长度。
+       *
+       * 断流时 'finish' 仍可能触发（写流把已收到的写完了），以前直接 rename，
+       * 结果是一个半截文件被标成「已完成」——游戏启动报文件损坏，用户根本查不出来
+       * 是下载其实是残缺的。multi-download.js 一直有这个校验，这里漏了。
+       */
+      const partStat = await fsp.stat(part);
+      const expected = Number(item.total) || 0;
+      if (expected && partStat.size !== expected) {
+        throw new Error(`文件不完整（收到 ${partStat.size} / 应为 ${expected} 字节）`);
+      }
+      if (!partStat.size) throw new Error('下载到的文件是空的');
+
       await fsp.mkdir(require('node:path').dirname(item.filePath), { recursive: true });
       await fsp.rename(part, item.filePath);
       const stat = await fsp.stat(item.filePath);
@@ -251,6 +271,11 @@ class DownloadManager {
       this.emit(true);
       this.onToast({ type: 'success', message: `下载完成：${item.fileName}` });
     } catch (error) {
+      /*
+       * 校验没过就把半截 .part 删掉：留着的话下次同名下载会把它当断点续传起点，
+       * 带着 Range 却可能收到 200（整份重发），拼出来的文件更坏。
+       */
+      await fsp.rm(part, { force: true }).catch(() => {});
       this.fail(item, `保存文件失败：${error.message}`);
     }
   }
@@ -260,6 +285,19 @@ class DownloadManager {
     item.status = 'error';
     item.speed = 0;
     item.error = message;
+    /*
+     * 失败就把半截 .part 清掉。
+     *
+     * 以前 error 分支只改状态、不销毁流、也不 unlink —— 缓存目录里堆着写了一半的
+     * 文件，占用越来越大，而且下次下载会拿它当续传起点。这里统一收尾，
+     * 用 force 保证「本来就没有」也不算错。
+     */
+    try {
+      const part = `${item.filePath}.part`;
+      if (fs.existsSync(part)) fs.unlinkSync(part);
+    } catch {
+      /* 删不掉也不能让状态机卡住 */
+    }
     this.persist();
     this.emit(true);
     this.onToast({ type: 'error', message });

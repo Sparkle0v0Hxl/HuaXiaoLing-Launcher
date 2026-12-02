@@ -16,7 +16,14 @@ const GAMES = {
   },
   starrail: {
     name: '崩坏：星穹铁道',
-    types: [1, 2, 11, 12],
+    /*
+     * 21 / 22 是联动跃迁（Fate[UBW]）与联动光锥跃迁。
+     * gacha.js 的 poolBanners 已把它们单开成 collab 栏、banners 也有中文名，
+     * 但同步这里以前没收录 → 联动池的抽数与垫数永远是空的，只能手工导入。
+     * 接口对这两个 type 的下发规则与 1/2/11/12 相同（同一个 getGachaLog），
+     * 未抽过该池的账号会返回空列表，不会报错。
+     */
+    types: [1, 2, 11, 12, 21, 22],
     cache: ['StarRail_Data/webCaches'],
     prefixes: [
       ['https://webstatic.mihoyo.com/hkrpg/event/e20211215gacha', 'https://public-operation-hkrpg.mihoyo.com/common/hkrpg_gacha_record/api/getGachaLog'],

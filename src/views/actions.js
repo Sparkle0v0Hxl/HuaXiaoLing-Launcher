@@ -667,15 +667,27 @@ case 'music-accounts':
       state.charts.loading = true;
       state.charts.error = '';
       render({ preserveScroll: true });
+      /*
+       * 请求序号：榜单页允许「点热歌榜不等返回就点新歌榜」，
+       * 而这里是无序号 await，谁后回来谁覆盖 detail。于是标题是新歌榜、
+       * 曲目却是热歌榜的，接着点「加入队列」会加到错误的一批歌里。
+       */
+      const chartToken = (state.charts.seq = (Number(state.charts.seq) || 0) + 1);
       try {
         const detail = await api.musicChartSongs({ chart, apiBase, limit: 20 });
+        /* 已经被更新的点击取代：丢弃，别覆盖用户正在看的那张榜 */
+        if (chartToken !== state.charts.seq) break;
         state.charts.detail = { id: chartId, ...detail };
       } catch (error) {
+        if (chartToken !== state.charts.seq) break;
         // 不要把整片列表清空，只在弹窗里提示这一条读不到
         state.charts.error = humanError(error);
       } finally {
-        state.charts.loading = false;
-        if (state.route === 'song') render({ preserveScroll: true });
+        /* loading 也只由最新那次负责复位，否则旧请求会把新请求的转圈提前关掉 */
+        if (chartToken === state.charts.seq) {
+          state.charts.loading = false;
+          if (state.route === 'song') render({ preserveScroll: true });
+        }
       }
       break;
     }
@@ -1492,14 +1504,21 @@ case 'music-accounts':
       // 进度显示靠全局 onPredownloadProgress 订阅直接改按钮文字，不整页重绘。
       const game = state.games.find((item) => item.id === id);
       if (!game) break;
-      if (state.gameUpdate) {
-        toast('已经有更新在进行中了', 'info');
+      /*
+       * 只挡「这一款游戏自己」正在更新的情况，不再全局互斥。
+       * 以前是 `if (state.gameUpdate)` 一个槽，终末地更新时方舟就点不动，
+       * 提示「已经有更新在进行中了」—— 两款游戏其实互不相干。
+       */
+      if (typeof gameUpdateOf === 'function' && gameUpdateOf(game.id)) {
+        toast(`${game.name} 正在更新，等它跑完再点`, 'info');
         break;
       }
       const server = (game.servers || []).find((item) => item.active) || (game.servers || [])[0];
       if (!server) break;
       const jobId = `dock-update-${game.id}-${Date.now()}`;
-      state.gameUpdate = { gameId: game.id, jobId, label: '正在准备更新…' };
+      if (typeof setGameUpdate === 'function') {
+        setGameUpdate(game.id, { jobId, label: '正在准备更新…', percent: 0, minimized: false });
+      }
       /*
        * 统一面板也跟着起：从这一刻起，启动页「开始游戏」上方就有一块进度。
        * 没这一句的话，下载真正开始前那段（校验清单、算差异）用户看到的还是空面板。
@@ -1543,7 +1562,7 @@ case 'music-accounts':
             danger: false,
           });
           if (go) {
-            state.gameUpdate = null;
+            if (typeof clearGameUpdate === 'function') clearGameUpdate(game.id);
             render({ preserveScroll: true });
             await api.relaunchAdmin({ updateGameId: game.id, updateServerId: server.id });
             return;
@@ -1570,7 +1589,7 @@ case 'music-accounts':
       } catch (error) {
         toast(`更新失败：${humanError(error)}`, 'error');
       } finally {
-        state.gameUpdate = null;
+        if (typeof clearGameUpdate === 'function') clearGameUpdate(game.id);
         // 面板跟着收：更新结束（成功/失败/取消）后启动页不该再挂着一条进度。
         if (typeof setTaskState === 'function') setTaskState(null);
         render({ preserveScroll: true });
@@ -2039,6 +2058,39 @@ case 'music-accounts':
         const tier = element.dataset.tier;
         card.querySelectorAll('.gacha-pool-tab').forEach((tab) => tab.classList.toggle('active', tab === element));
         card.querySelectorAll('.gacha-pool-rows').forEach((list) => list.classList.toggle('is-on', list.dataset.tier === tier));
+        /*
+         * 「展开全部」只在 5★ 那一栏有意义（4★ 是按次数聚合的短列表，永远不溢出）。
+         * 切到 4★ 时把按钮藏起来，切回 5★ 再按是否溢出决定显示 —— 与上面的显隐同一帧完成，
+         * 否则用户会看到按钮悬在一个没有溢出的列表旁边。
+         */
+        const moreBtn = card.querySelector('.gacha-pool-more');
+        if (moreBtn) moreBtn.hidden = tier !== '5' || !moreBtn.dataset.overflow;
+      }
+      break;
+    }
+    case 'gacha-pool-more': {
+      /*
+       * 超长五星列表的展开 / 收起（2026-11-29 那批只落进了样式，逻辑一直缺着，
+       * 按钮点了没反应）。和上面的 5★/4★ 切换一样是纯本地显隐：
+       * 只改这一个卡片里那个滚动框的 class，不碰 state、不重渲染，
+       * 这样展开后滚动位置也不会因为整页重绘而跳掉。
+       *
+       * 样式约定（见 styles.css）：带 is-clipped = 收成 8 行、框内滚动、底部淡出；
+       * 去掉 is-clipped = max-height:none 整段铺开。
+       */
+      const card = element.closest('.gacha-pool-card');
+      const scroller = card && card.querySelector('.gacha-prow-scroll');
+      if (!scroller) break;
+      const open = !scroller.classList.contains('is-clipped');
+      /* 当前是展开态 → 这次点就是收起 */
+      const nextOpen = !open;
+      scroller.classList.toggle('is-clipped', !nextOpen);
+      element.classList.toggle('is-open', nextOpen);
+      element.setAttribute('aria-expanded', nextOpen ? 'true' : 'false');
+      const label = element.querySelector('.gacha-pool-more-label');
+      if (label) {
+        /* 「展开全部 42 条」→ 展开后变「收起」；再点回去恢复原文案（含条数） */
+        label.textContent = nextOpen ? '收起' : (element.dataset.expandLabel || '展开全部');
       }
       break;
     }
@@ -2260,14 +2312,18 @@ case 'music-accounts':
     case 'focus-sophon': {
       /*
        * 保留下来的老动作（任务坞时代的入口）：带 data-id 时按任务找；
-       * 不带 id 时先看「更新游戏」那条（状态在 state.gameUpdate.minimized），
+       * 不带 id 时先看「更新游戏」那几条里有没有被收起来的
+       * （状态在 state.gameUpdates[gameId].minimized），
        * 再看硬链接 / 下载那条（DOM 收在 hiddenTaskModal 里）。
        */
       const jobId = element.dataset.id || (activeSophonJob ? activeSophonJob.id : '');
       if (!jobId) {
-        if (state.gameUpdate && state.gameUpdate.minimized) {
-          state.gameUpdate.minimized = false;
-          if (typeof openGameUpdateModal === 'function') openGameUpdateModal(state.gameUpdate.gameId);
+        /* 按游戏找「收起来了」的更新；多款并行时优先找最近开始的那条 */
+        const updates = state.gameUpdates || {};
+        const minimizedId = Object.keys(updates).find((key) => updates[key] && updates[key].minimized);
+        if (minimizedId) {
+          setGameUpdate(minimizedId, { minimized: false });
+          if (typeof openGameUpdateModal === 'function') openGameUpdateModal(minimizedId);
           break;
         }
         if (restoreTaskModal()) break;
@@ -2834,6 +2890,55 @@ case 'music-accounts':
             </div>
           </div>
         </div>`);
+      break;
+    }
+    /*
+     * 报错日志（设置页「社区」分组）。
+     *
+     * 和上面「更新日志」不是一回事：更新日志来自自更新流程，
+     * 这里读的是 launch.log / crash.log —— 用户报「闪退 / 卡死 / 没反应」时要的那份现场。
+     * 主进程用 showItemInFolder 定位并选中文件，同目录的 crash.log 一眼可见。
+     */
+    case 'open-error-log': {
+      try {
+        const result = await api.openErrorLog(element.dataset.logName || '');
+        if (!result || result.ok === false) {
+          toast(`打开日志位置失败：${(result && result.error) || '未知原因'}`, 'error');
+        } else if (!result.name) {
+          toast('还没有生成日志文件，已打开数据目录', 'info');
+        }
+      } catch (error) {
+        toast(`打开日志位置失败：${humanError(error)}`, 'error');
+      }
+      break;
+    }
+    case 'copy-error-log': {
+      let payload = null;
+      try {
+        payload = await api.readErrorLog(element.dataset.logName || '');
+      } catch (error) {
+        toast(`读取日志失败：${humanError(error)}`, 'error');
+        break;
+      }
+      if (!payload || payload.ok === false) {
+        toast((payload && payload.error) || '读取日志失败', 'error');
+        break;
+      }
+      try {
+        await navigator.clipboard.writeText(payload.text || '');
+        toast(`已把 ${payload.name || '日志'} 复制到剪贴板`, 'success');
+      } catch {
+        /*
+         * 剪贴板在某些环境下会被拒（远程桌面、组策略、窗口未聚焦）。
+         * 这时不能让用户没着落：退回「打开日志位置」，让他手动复制。
+         */
+        toast('写入剪贴板被系统拒绝，已打开日志位置，可手动复制', 'info');
+        try {
+          await api.openErrorLog(payload.name || '');
+        } catch {
+          /* 打开也失败就到此为止，上面的 toast 已经交代过 */
+        }
+      }
       break;
     }
     case 'check-update': {

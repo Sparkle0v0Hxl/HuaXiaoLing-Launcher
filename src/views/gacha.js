@@ -131,7 +131,12 @@ function gachaTileHtml(item, { cap = 90 } = {}) {
   const kindLabel = gachaKindLabel(item.itemType);
   const name = item.name || gachaKindFallback(item.itemType);
   const date = esc(String(item.time).slice(0, 10));
-  const sub = `${name}${kindLabel ? ` · ${kindLabel}` : ''} · ${esc(item.banner)} · ${date}${pity ? ` · ${pity} 抽` : ''}`;
+  /*
+   * name 来自抽卡记录（导入的 JSON 或游戏接口），是外部可控内容。
+   * 同一份 name 在下面的 poolCard 里是 esc(name) 的，这里漏了 ——
+   * 进 title="..." 时一个双引号就能截断属性。
+   */
+  const sub = `${esc(name)}${kindLabel ? ` · ${kindLabel}` : ''} · ${esc(item.banner)} · ${date}${pity ? ` · ${pity} 抽` : ''}`;
   const inner = item.icon
     ? `<img data-gacha-avatar src="${esc(item.icon)}" alt="" loading="lazy" referrerpolicy="no-referrer">`
     : `<span class="gacha-tile-blank ${isWeapon ? 'is-weapon' : ''}">${isWeapon ? '武' : item.itemType === 'bangboo' ? '邦' : '角'}</span>`;
@@ -299,7 +304,7 @@ function gachaPoolCard(pool, label, poolData, game, standardNames) {
     : rows5.join('') || `<p class="gacha-empty-line">这个池子还没有出过${esc(high)}</p>`;
   // 展开按钮摆在 5★/4★ 切换条右边，只在 5★ 那一栏有；切到 4★ 时由 actions 隐藏
   const moreBtn = rows5Overflow
-    ? `<button class="gacha-pool-more" data-action="gacha-pool-more" data-expand-label="${esc(expandLabel)}" aria-expanded="false">
+    ? `<button class="gacha-pool-more" data-action="gacha-pool-more" data-expand-label="${esc(expandLabel)}" data-overflow="1" aria-expanded="false">
          <span class="gacha-pool-more-label">${esc(expandLabel)}</span>${icon('chevron-down', 'xs')}
        </button>`
     : '';
@@ -3044,7 +3049,19 @@ function startGachaRefresh() {
     if (state.route !== 'gacha' || state.gachaLoading || !state.gacha) return;
     try {
       const next = await api.gacha.load();
-      if (JSON.stringify(next) !== JSON.stringify(state.gacha)) {
+      /*
+       * 比 dataRev（主进程算好的内容指纹），不再整包 JSON.stringify。
+       *
+       * 以前是 `JSON.stringify(next) !== JSON.stringify(state.gacha)` ——
+       * 多游戏多账号时那是几十万字符的同步序列化，每 15 秒一次，
+       * 停在抽卡页不动都会卡一下。指纹变了才重绘。
+       * 老版本后端没有这个字段时退回原来的比较，行为不变。
+       */
+      const changed =
+        next && next.dataRev && state.gacha && state.gacha.dataRev
+          ? next.dataRev !== state.gacha.dataRev
+          : JSON.stringify(next) !== JSON.stringify(state.gacha);
+      if (changed) {
         state.gacha = next;
         render({ preserveScroll: true });
       }

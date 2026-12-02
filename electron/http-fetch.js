@@ -283,7 +283,14 @@ async function httpFetch(url, options = {}) {
   }
   // 纯 Node 环境（自测脚本）：用原生 fetch，行为最完整
   try {
-    const response = await fetch(url, rest);
+    /*
+     * 调用方没给 signal 时补一个默认超时。
+     *
+     * 这是所有网络请求的最后一道兜底：以前这里把 rest 原样透传，调用方忘了写
+     * signal 就等于完全没有超时，一旦目标域名被吊住，Promise 永远不 settle。
+     */
+    const options = rest && rest.signal ? rest : { ...(rest || {}), signal: AbortSignal.timeout(30000) };
+    const response = await fetch(url, options);
     reportRequest(url, method, startedAt, 'fetch', response.status, null);
     return response;
   } catch (error) {

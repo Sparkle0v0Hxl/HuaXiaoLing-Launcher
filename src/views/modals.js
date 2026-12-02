@@ -805,7 +805,8 @@ function defaultDownloadDir(game, channel = '') {
 function openGameUpdateModal(gameId) {
   const game = state.games.find((item) => item.id === gameId);
   if (!game) return null;
-  const running = state.gameUpdate || null;
+  /* 这次弹窗只关心「这一款游戏」的更新状态（多款游戏可能同时在更新） */
+  const running = typeof gameUpdateOf === 'function' ? gameUpdateOf(gameId) : null;
   const jobId = running ? running.jobId : '';
 
   const html = `
@@ -857,8 +858,8 @@ function openGameUpdateModal(gameId) {
   openModal(html, {
     onClose: () => {
       // 关窗不等于停止：任务在后台继续，用胶囊点回来
-      if (state.gameUpdate && !stopped) {
-        state.gameUpdate.minimized = true;
+      if (typeof gameUpdateOf === 'function' ? gameUpdateOf(gameId) : null) {
+        if (!stopped) setGameUpdate(gameId, { minimized: true });
         renderTaskDock();
       }
     },
@@ -874,8 +875,8 @@ function openGameUpdateModal(gameId) {
   const minimizeEl = document.querySelector('#gu-minimize');
 
   const minimize = () => {
-    if (!state.gameUpdate) return;
-    state.gameUpdate.minimized = true;
+    if (typeof gameUpdateOf === 'function' ? !gameUpdateOf(gameId) : true) return;
+    setGameUpdate(gameId, { minimized: true });
     renderTaskDock();
     closeModal();
   };
@@ -885,7 +886,7 @@ function openGameUpdateModal(gameId) {
     closeX.addEventListener(
       'click',
       (event) => {
-        if (!state.gameUpdate) return;
+        if (typeof gameUpdateOf === 'function' && !gameUpdateOf(gameId)) return;
         event.preventDefault();
         event.stopPropagation();
         minimize();
@@ -924,9 +925,8 @@ function openGameUpdateModal(gameId) {
     if (currentEl) currentEl.textContent = event.current || '';
     rowState = paintProgressRows('gu-rows', event, rowState);
     // 弹窗开着时同步给胶囊，最小化后立刻就是最新进度
-    if (state.gameUpdate) {
-      state.gameUpdate.percent = percent;
-      state.gameUpdate.label = phaseText;
+    if (typeof gameUpdateOf === 'function' && gameUpdateOf(gameId)) {
+      setGameUpdate(gameId, { percent, label: phaseText });
       renderTaskDock();
     }
   };
@@ -3484,10 +3484,21 @@ function openWeGameConvertModal(gameId) {
   let probe = null;
   let running = false;
   let unsubProgress = null;
+  /*
+   * link:done 的解绑器也必须留着。
+   *
+   * 这里以前是 `api.onLinkDone((payload) => {...})`，返回值直接丢掉 ——
+   * 每打开一次这个弹窗就往 IPC 上多挂一个回调，旧闭包还持有已经销毁的 DOM
+   * （phase/bar/linked/current/startButton 全是失效节点）。「重新检查」是
+   * 关掉再打开，点几次就叠几个，越用越卡。同文件的 openLinkModal 与
+   * openGameUpdateModal 都规规矩矩解绑了，只有这里漏了。
+   */
+  let unsubLinkDone = null;
   let currentJobId = null;
   openModal(html, {
     onClose: () => {
       if (unsubProgress) unsubProgress();
+      if (unsubLinkDone) unsubLinkDone();
       if (running && currentJobId) api.servers.cancelLink(currentJobId).catch(() => {});
     },
   });
@@ -3604,7 +3615,7 @@ function openWeGameConvertModal(gameId) {
     }
   });
 
-  api.onLinkDone((payload) => {
+  unsubLinkDone = api.onLinkDone((payload) => {
     if (!payload || payload.gameId !== gameId || !running) return;
     running = false;
     cancelButton.style.display = 'none';

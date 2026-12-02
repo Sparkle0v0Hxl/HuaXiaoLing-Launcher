@@ -899,12 +899,31 @@ function installGamesIpc(ctx) {
             });
             if (!switched.ok) throw new Error(switched.error);
           }
-          if (channel === 'bilibili') {
-            if (!activeServer) throw new Error('请先配置有效的蓝色星原 B 服游戏路径');
+          /*
+           * B服 / 国际服：源客户端是国服，硬链接铺过来后渠道身份仍是国服，
+           * 必须把渠道差异文件独立出来（B服 86 条；国际服 8,430 条要下载 + 8,067 条要删）。
+           * 官服不用做 —— 源就是官服。
+           */
+          if (channel === 'bilibili' || channel === 'global') {
+            if (!activeServer) {
+              throw new Error(
+                channel === 'global'
+                  ? '请先配置有效的蓝色星原国际服游戏路径（或用「生成一份」以官服为源生成）'
+                  : '请先配置有效的蓝色星原 B 服游戏路径'
+              );
+            }
             const healed = await require('./azur-channel-files').ensureChannelRuntime({
-              root: path.dirname(activeServer.path), channel, onLog: (msg) => writeLaunchLog(msg),
+              root: path.dirname(activeServer.path),
+              channel,
+              onLog: (msg) => writeLaunchLog(msg),
+              onProgress: (msg) => writeLaunchLog(`[azur] ${typeof msg === 'string' ? msg : JSON.stringify(msg)}`),
             });
-            if (!healed.ok) throw new Error((healed.errors || []).join('，') || 'B 服渠道文件准备失败');
+            if (!healed.ok) {
+              throw new Error(
+                (healed.errors || []).slice(0, 3).join('，') ||
+                  `蓝色星原${channel === 'global' ? '国际服' : 'B 服'}渠道文件准备失败`
+              );
+            }
           }
           azurResult = await azurLauncher.launchViaAzurLauncher({
             customLauncher: found.exe, channelCode: code,

@@ -95,6 +95,24 @@ function readStore(userData) {
   };
 }
 
+/*
+ * 带降级的读：存档损坏时不抛给 IPC，而是返回空列表 + error + readOnly。
+ * 上层据此禁止写回，避免「读成空 → 写回空 → 原账号永久消失」。
+ */
+function readStoreSafe(userData) {
+  try {
+    return { ...readStore(userData), error: '', readOnly: false };
+  } catch (error) {
+    console.warn('[stoken-sync] 账号存档读取失败：', error && error.message);
+    return {
+      accounts: [],
+      activeId: '',
+      error: (error && error.message) || '账号存档损坏',
+      readOnly: true,
+    };
+  }
+}
+
 function saveStore(userData, store) {
   stoken.writeStokenStore(userData, store);
   return store;

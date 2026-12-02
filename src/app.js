@@ -174,8 +174,17 @@ const state = {
     percent: 0,
   },
   nteCapture: { running: false, phase: '', message: '' },
-  // 启动页「更新游戏」按钮的进行中状态：{ gameId, jobId, label }
-  gameUpdate: null,
+  /*
+   * 启动页「更新游戏」按钮的进行中状态。
+   *
+   * 以前是 `gameUpdate: null` 一个槽 —— 终末地正在更新时去点方舟的「更新游戏」，
+   * 会被 `if (state.gameUpdate)` 直接挡掉并提示「已经有更新在进行中了」，
+   * 明明是两款互不相干的游戏。这和以前 `switchingKey` 那个全局锁是同一类缺陷。
+   *
+   * 现在按 gameId 分开记：{ [gameId]: { gameId, jobId, label, percent, minimized } }。
+   * 用对象而不是 Map，是为了能被 structuredClone / JSON 直接处理（state 会被整体拷贝）。
+   */
+  gameUpdates: {},
   /*
    * 启动页那块统一进度面板的唯一数据源。
    *
@@ -817,6 +826,43 @@ function taskStateForGame(gameId) {
   if (!task) return null;
   if (gameId && task.gameId && task.gameId !== gameId) return null;
   return task;
+}
+
+/* ------------------------------------------------------------------ */
+/* 「更新游戏」的按游戏状态                                             */
+/*                                                                     */
+/* 以前是 state.gameUpdate 一个全局槽，A 游戏更新中 B 游戏就点不动。     */
+/* 下面四个访问器把「按 gameId 取/写/清」收敛到一处，避免以后又散开。    */
+/* ------------------------------------------------------------------ */
+
+/** 取某款游戏的更新状态；不传 gameId 时返回「任意一个正在进行中的」。 */
+function gameUpdateOf(gameId) {
+  const all = state.gameUpdates || {};
+  if (gameId) return all[gameId] || null;
+  const keys = Object.keys(all);
+  return keys.length ? all[keys[0]] : null;
+}
+
+/** 是否有任意一款游戏在更新（用于「更新游戏」按钮的整体忙碌态）。 */
+function hasAnyGameUpdate() {
+  return Object.keys(state.gameUpdates || {}).length > 0;
+}
+
+/** 写入/更新某款游戏的更新状态（合并语义，和原来的 current.label = 一致）。 */
+function setGameUpdate(gameId, patch) {
+  if (!gameId) return null;
+  if (!state.gameUpdates) state.gameUpdates = {};
+  const previous = state.gameUpdates[gameId] || {};
+  const next = { ...previous, ...patch, gameId };
+  state.gameUpdates[gameId] = next;
+  return next;
+}
+
+/** 清掉某款游戏的更新状态；不传 gameId 时清空全部。 */
+function clearGameUpdate(gameId) {
+  if (!state.gameUpdates) return;
+  if (gameId) delete state.gameUpdates[gameId];
+  else state.gameUpdates = {};
 }
 
 /** 进度事件 → 面板字段。四项来源字段不一样，只在这里做一次归一。 */
@@ -2043,9 +2089,13 @@ async function boot() {
      * 失败无所谓：点进画质页会走正常的读取路径。
      */
     primeGraphicsFrontend().catch(() => {});
-    api.onToast((payload) => {
-      if (payload && payload.message) toast(payload.message, payload.type || 'info');
-    });
+    /*
+     * 这里原本还有一次裸的 api.onToast(...)。
+     * 上面 subscribeSafely('onToast', ...) 已经订阅过同一个频道，而 preload 的
+     * subscribe() 每次调用都真的执行 ipcRenderer.on —— 于是每条主进程推送的提示
+     * 都被弹了两遍（自动导入抽卡、增量更新回退整包、目录权限提示等 28 处）。
+     * 已删除这一份，只保留上面那一处。
+     */
     /*
      * 提权重启之后接着开游戏：主进程在页面加载完后用 game:autolaunch 通知，
      * 这里走同一条 launch-game 动作，提示与错误处理都复用，不另开一份逻辑。
@@ -2085,14 +2135,30 @@ async function boot() {
       api.onPredownloadProgress((event) => {
         if (!event) return;
         if (event.jobId) {
-          const gameId = event.gameId || (state.gameUpdate ? state.gameUpdate.gameId : '') || currentDockGameId();
+          /*
+           * gameId 的推断顺序：事件自带 → 按 jobId 在所有「更新中」里反查 →
+           * 当前任务坞指向的游戏。以前这里读的是单一槽 state.gameUpdate.gameId，
+           * 多款游戏并行时会张冠李戴。
+           */
+          let gameId = event.gameId || '';
+          if (!gameId) {
+            const all = state.gameUpdates || {};
+            for (const key of Object.keys(all)) {
+              if (all[key] && all[key].jobId === event.jobId) {
+                gameId = key;
+                break;
+              }
+            }
+          }
+          if (!gameId) gameId = currentDockGameId();
           setTaskState(taskFromEvent('update', event, { gameId }));
+          /* 只把进度写回同一 jobId 的那一条，别的游戏的更新不受影响 */
+          const current = gameUpdateOf(gameId);
+          if (current && current.jobId === event.jobId) {
+            const next = dockUpdateText(event);
+            setGameUpdate(gameId, { label: next.label, percent: next.percent });
+          }
         }
-        const current = state.gameUpdate;
-        if (!current || event.jobId !== current.jobId) return;
-        const next = dockUpdateText(event);
-        current.label = next.label;
-        current.percent = next.percent;
       });
     }
     /*
@@ -2139,7 +2205,15 @@ async function boot() {
         if (!payload) return;
         const gameId = payload.gameId || currentDockGameId();
         if (payload.phase === 'done') {
-          setTaskState(null);
+          /*
+           * 必须校验归属：硬链接与「更新游戏」是两条独立频道，可能同时在跑。
+           * 以前这里无条件 setTaskState(null)，先收尾的那条会把另一条还在跑的
+           * 面板清掉，用户以为任务被取消了（sophon 那条一直有校验，这里漏了）。
+           */
+          const current = state.task;
+          if (!current || !payload.jobId || current.jobId === payload.jobId || current.gameId === gameId) {
+            setTaskState(null);
+          }
           return;
         }
         setTaskState(
@@ -2166,7 +2240,17 @@ async function boot() {
          * 就不显示」，这里补齐，三条进度频道的行为就一致了。
          */
         if (progress.phase === 'done') {
-          setTaskState(null);
+          /*
+           * 和上面 link 那条同样要校验归属：这条频道可能没有 jobId，
+           * 只有 serverName / gameId。三条频道都在跑时，谁先 done 都不该把
+           * 别人的面板收掉。
+           */
+          const current = state.task;
+          const doneGameId =
+            progress.gameId || gameIdForServerName(progress.serverName) || currentDockGameId();
+          const sameJob = current && progress.jobId && current.jobId === progress.jobId;
+          const sameGame = current && doneGameId && current.gameId === doneGameId;
+          if (!current || sameJob || sameGame) setTaskState(null);
           return;
         }
         // 这条频道没有 gameId，只有 serverName（终末地/方舟的服务器名各不相同），按名字反查

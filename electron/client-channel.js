@@ -256,9 +256,22 @@ function pathChannelHint(exePath) {
   return '';
 }
 
-/** 同步版：ini → 路径 → 默认官服。保持 2.9.0 之前的调用契约。 */
+/**
+ * 同步版：ini → 路径 → **空字符串**。
+ *
+ * 老版本（2.9.0 之前）这里是 `|| 'official'`，认不出来就当官服。
+ * 那正是本文件开头注释里记录的那个报障（「星铁/绝区零的国际服被检测成官服」）：
+ * config.ini 读不出、路径和 exe 名也没线索时，调用方拿到 'official'，
+ * 于是把国际服的路径写进了官服那一行，后续更新按 *_cn 清单去覆盖国际服客户端。
+ *
+ * 现在改为返回 ''（承认读不出来），与同文件 resolveChannelFromRoot 的契约一致。
+ * 调用方如果确实需要一个默认值，应当在自己那一层显式写出来，而不是让判定函数替他猜。
+ *
+ * 注：本轮扫描确认项目内已没有实际调用方（只剩本文件导出），
+ * 保留它只为不破坏可能存在的旧调用约定。
+ */
 function channelFromInstallPath(exePath) {
-  return configChannelFromPath(exePath) || pathChannelHint(exePath) || 'official';
+  return configChannelFromPath(exePath) || pathChannelHint(exePath) || '';
 }
 
 /**

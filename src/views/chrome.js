@@ -1500,6 +1500,20 @@ function setViewScroll(top) {
  */
 const sidebarAccount = { provider: "", accountId: "", nickname: "", avatarUrl: "", loading: false };
 
+/*
+ * 在途刷新的 Promise。
+ *
+ * 以前并发控制只有一个 `sidebarAccount.loading` 布尔锁：
+ * 用户在账号中心几栏之间快速切换时，第二次调用被 `if (loading) return` 直接吞掉，
+ * 而且返回的是**上一次的结果** —— 调用方没法区分「没变化」和「被拒绝了」，
+ * 于是点了鹰角登录，侧栏还显示米游社账号，要等前面几家串行查完才变。
+ *
+ * 现在被吞掉的那次会拿到同一个在途 Promise，等真结果回来再走自己的逻辑；
+ * prefer 不同则说明用户换了目标栏，直接开新的、并让旧的结果作废。
+ */
+let sidebarAccountInFlight = null;
+let sidebarAccountSeq = 0;
+
 function sidebarAccountLoad() {
   try {
     const raw = localStorage.getItem("vela:sidebar-account");
@@ -1578,7 +1592,32 @@ async function sidebarPerfectAccount() {
 
 async function refreshSidebarAccount(force, prefer) {
   if (!api) return sidebarAccount;
-  if (sidebarAccount.loading) return sidebarAccount;
+  /*
+   * 并发策略（2026-12-01）：
+   *   · 已经有同目标的在途请求 → 直接复用它，调用方能等到真结果，不再拿到旧值；
+   *   · prefer 变了（用户切到另一栏）→ 开新的，并让旧那次的结果作废（序号比对）。
+   * 以前只有一个布尔锁，第二次调用被吞掉且返回上一次的结果。
+   */
+  const flightKey = String(prefer || '');
+  if (sidebarAccountInFlight && sidebarAccountInFlight.key === flightKey) {
+    return sidebarAccountInFlight.promise;
+  }
+  const seq = ++sidebarAccountSeq;
+  const promise = (async () => {
+    try {
+      return await refreshSidebarAccountInner(force, prefer, seq);
+    } finally {
+      if (sidebarAccountInFlight && sidebarAccountInFlight.seq === seq) sidebarAccountInFlight = null;
+    }
+  })();
+  sidebarAccountInFlight = { key: flightKey, seq, promise };
+  return promise;
+}
+
+/** 真正的取数逻辑。seq 用于判断「这次结果是否已被更新的请求取代」。 */
+async function refreshSidebarAccountInner(force, prefer, seq) {
+  /** 半路被更新的请求取代时，直接交出当前值，不覆盖别人的结果。 */
+  const superseded = () => seq !== sidebarAccountSeq;
   sidebarAccount.loading = true;
   try {
     let hit = null;
@@ -1621,6 +1660,8 @@ async function refreshSidebarAccount(force, prefer) {
       if (perfect) hit = perfect;
     }
     if (!hit) {
+      /* 已被更新的请求取代：别用这份（可能过时的）结果去覆盖它 */
+      if (superseded()) return sidebarAccount;
       const had = Boolean(sidebarAccount.provider || sidebarAccount.nickname);
       sidebarAccount.provider = "";
       sidebarAccount.accountId = "";
@@ -1633,6 +1674,8 @@ async function refreshSidebarAccount(force, prefer) {
     const accountId = String(hit.account.id || "");
     const changed =
       sidebarAccount.provider !== hit.provider || sidebarAccount.accountId !== accountId;
+    /* 三个写状态分支共用的前置检查：被取代就不再落盘/重绘 */
+    if (superseded()) return sidebarAccount;
     if (hit.provider === "perfectworld") {
       /*
        * 完美没有头像接口，昵称也只有「完美通行证」这一个固定值，
@@ -1672,6 +1715,8 @@ async function refreshSidebarAccount(force, prefer) {
         if (profile.avatarUrl) avatarUrl = String(profile.avatarUrl);
       }
     }
+    /* profile() 又是一次 await：回来时可能已经被更新的请求取代 */
+    if (superseded()) return sidebarAccount;
     sidebarAccount.provider = hit.provider;
     sidebarAccount.accountId = accountId;
     sidebarAccount.nickname = nickname;
@@ -1681,7 +1726,8 @@ async function refreshSidebarAccount(force, prefer) {
     updateChrome();
     return sidebarAccount;
   } finally {
-    sidebarAccount.loading = false;
+    /* loading 只由最新那次复位，旧请求提前关掉会让新请求的转圈消失 */
+    if (seq === sidebarAccountSeq) sidebarAccount.loading = false;
   }
 }
 

@@ -285,6 +285,8 @@ async function fetchRolesDetailed(cookieStr, providerId = 'miyoushe') {
           'x-rpc-client_type': '5',
           'x-rpc-device_id': deviceId(),
         },
+        /* 角色列表要逐个 game_biz 串行请求，任何一个卡住整轮都完不成 */
+        signal: AbortSignal.timeout(15000),
       });
       const json = await readJson(response);
       const retcode = typeof json?.retcode === 'number' ? json.retcode : -1;
@@ -547,6 +549,7 @@ async function ensureDeviceFp(cookieStr) {
         Referer: 'https://www.miyoushe.com/',
       },
       body: JSON.stringify(body),
+      signal: AbortSignal.timeout(10000),
     });
     const json = await readJson(response);
     // 实际返回：{retcode:0, message:'OK', data:{device_fp, code:200, msg:'ok'}}
@@ -606,7 +609,13 @@ async function fetchRecord(path, cookieStr, providerId = 'miyoushe', options = {
   if (method === 'POST') {
     headers['Content-Type'] = 'application/json';
   }
-  const response = await fetch(url, method === 'POST' ? { method: 'POST', headers, body: bodyText } : { headers });
+  /* 无超时的 fetch 在国内网络下会永久挂住，调用方的 await 就一直不返回 */
+  const response = await fetch(
+    url,
+    method === 'POST'
+      ? { method: 'POST', headers, body: bodyText, signal: AbortSignal.timeout(20000) }
+      : { headers, signal: AbortSignal.timeout(20000) }
+  );
   const json = await readJson(response);
   if (json.retcode !== 0) {
     const error = new Error(json.message || `战绩接口返回 ${json.retcode}`);

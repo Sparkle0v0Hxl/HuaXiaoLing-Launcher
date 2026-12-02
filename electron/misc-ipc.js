@@ -594,9 +594,19 @@ function installMiscIpc(ctx) {
           github: 'GitHub 直连优先',
           custom: '只用手填地址',
         }[cfg.updateSourceMode || 'auto'] || `未知（${cfg.updateSourceMode}）`;
+        /*
+         * 代理规则里的 URL 可能带 user:pass@（公司代理、付费代理常见）。
+         * 诊断包是要用户发给别人的，凭据不能跟着走 —— 解析成功就把 userinfo 抹成 ***，
+         * 解析不了（手写规则、非标准格式）就整条只留一句提示，宁可不给也别泄露。
+         */
+        const maskProxyRules = (rules) => {
+          const text = String(rules || '');
+          if (!text) return '';
+          return text.replace(/\/\/([^/@\s]+)@/g, '//***@');
+        };
         const settingsSummary = {
           主题: `${cfg.theme || '跟随系统'} / 强调色 ${cfg.accent || '默认'}`,
-          代理: cfg.proxyRules ? String(cfg.proxyRules) : '未设置（直连）',
+          代理: cfg.proxyRules ? maskProxyRules(cfg.proxyRules) : '未设置（直连）',
           更新源模式: updateSourceModeText,
           更新源: cfg.updateManifest ? String(cfg.updateManifest) : '内置官方源',
           自动检查更新: cfg.autoCheckUpdate === false ? '关闭' : '开启',

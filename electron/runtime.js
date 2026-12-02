@@ -284,6 +284,19 @@ const HARDLINK_ALLOW_PAIRS = [
     prefix: 'endfield_data/persistent',
     exts: ['.chk'],
   },
+  /*
+   * ⚠ 蓝原 StreamingAssets\.res 下的 .r 资源包**不需要**在这里登记。
+   *
+   * 2026-12-02 国际服接入时本想加一条 `azurpromilia_data/streamingassets/.res` + `.r`，
+   * 实测发现是多余的：`.r` 不在 MUTABLE_EXTS 里、也不命中任何
+   * MUTABLE_NAME_FRAGMENTS / MUTABLE_DIR_SEGMENTS，默认判据本来就允许硬链接
+   * （mustCopyNotLink('.../.res/default_package/x.r') === false）。
+   * 加了反而会把 `StreamingAssets/other/*.r` 之类本不该特殊对待的路径一起放行，
+   * 所以撤掉，只留这段说明，避免以后有人重复加一遍。
+   *
+   * 顺带记录蓝原这块为什么可以放心链接：文件名由内容派生（两服清单里
+   * 「同一文件名对应多个 MD5」的冲突均为 0），官方下载器落位全程 rename 不原地覆写。
+   */
 ];
 const HARDLINK_ALLOW_BLOCK_SUFFIXES = [
   '.kuro-tmp',

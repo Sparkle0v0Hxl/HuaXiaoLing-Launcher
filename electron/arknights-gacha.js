@@ -28,6 +28,7 @@ const arknightsPools = require('./arknights-pools');
 const hypergryphSkland = require('./hypergryph-skland');
 const fs = require('fs');
 const path = require('path');
+const jsonFile = require('./json-file');
 
 const ACCOUNT_API = 'https://as.hypergryph.com';
 const BINDING_API = 'https://binding-api-account-prod.hypergryph.com';
@@ -52,25 +53,47 @@ function storePath(userData) {
   return path.join(userData, 'hypergryph-accounts.json');
 }
 
+/*
+ * 账号列表的读写。
+ *
+ * 这里以前是 `try { JSON.parse(...) } catch { return { accounts: [], activeId: '' } }`，
+ * 把「文件不存在」和「文件损坏」混为一谈 —— 断电留下坏 JSON 时读成空，
+ * 下一次保存就把空列表写回去，用户的账号列表永久消失。
+ *
+ * 现在：文件不存在才返回空；内容损坏则**抛错**（坏文件由 json-file 另存为 .corrupt-*），
+ * 由下面 readStoreSafe() 转成「只读 + 报错」的形态给上层，绝不静默当成空列表再写回。
+ */
 function readStore(userData) {
+  const data = jsonFile.readJson(storePath(userData), { accounts: [], activeId: '' });
+  const accounts = Array.isArray(data.accounts)
+    ? data.accounts.filter((item) => item && item.token && item.uid)
+    : [];
+  const activeId = typeof data.activeId === 'string' ? data.activeId : '';
+  return { accounts, activeId: accounts.some((item) => item.id === activeId) ? activeId : (accounts[0]?.id || '') };
+}
+
+/**
+ * 带降级的读：存档坏了不抛给 IPC，而是返回空列表 + error，
+ * 让界面能提示「存档损坏」而不是装作「你没绑过账号」。
+ * 注意 readOnly 标记 —— 调用方据此禁止写回，保护已备份的坏文件。
+ */
+function readStoreSafe(userData) {
   try {
-    const data = JSON.parse(fs.readFileSync(storePath(userData), 'utf8'));
-    const accounts = Array.isArray(data.accounts)
-      ? data.accounts.filter((item) => item && item.token && item.uid)
-      : [];
-    const activeId = typeof data.activeId === 'string' ? data.activeId : '';
-    return { accounts, activeId: accounts.some((item) => item.id === activeId) ? activeId : (accounts[0]?.id || '') };
-  } catch {
-    return { accounts: [], activeId: '' };
+    return { ...readStore(userData), error: '', readOnly: false };
+  } catch (error) {
+    console.warn('[arknights] 账号存档读取失败：', error && error.message);
+    return {
+      accounts: [],
+      activeId: '',
+      error: (error && error.message) || '账号存档损坏',
+      readOnly: true,
+    };
   }
 }
 
 function writeStore(userData, store) {
-  const file = storePath(userData);
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = file + '.tmp-' + process.pid;
-  fs.writeFileSync(tmp, JSON.stringify(store, null, 2), 'utf8');
-  fs.renameSync(tmp, file);
+  /* 唯一临时名 + fsync + rename，断电不会留下半截 JSON */
+  jsonFile.writeJson(storePath(userData), store, { mode: 0o600 });
 }
 
 function sleep(ms) {
@@ -115,8 +138,16 @@ function publicAccount(account) {
 }
 
 function listAccounts(userData) {
-  const store = readStore(userData);
-  return { ok: true, game: GAME, activeId: store.activeId, accounts: store.accounts.map(publicAccount) };
+  const store = readStoreSafe(userData);
+  return {
+    ok: true,
+    game: GAME,
+    activeId: store.activeId,
+    accounts: store.accounts.map(publicAccount),
+    /* 存档损坏时前端要能提示，否则用户只看到「一个账号都没有」 */
+    error: store.error || '',
+    readOnly: store.readOnly,
+  };
 }
 
 /*
@@ -667,7 +698,14 @@ function toRecords(items, categoryId, uid, poolTable = null) {
 function bindAccount(userData, input = {}) {
   return (async () => {
     const session = await authenticate(input.token);
-    const store = readStore(userData);
+    /*
+     * 用 readStoreSafe：账号存档若已损坏，这里必须停下来报错，
+     * 不能读成空列表再写回 —— 那会把用户其它账号一起抹掉。
+     */
+    const store = readStoreSafe(userData);
+    if (store.readOnly) {
+      return { ok: false, error: `账号存档损坏，已备份原文件。${store.error}` };
+    }
     const id = String(session.uid);
     const existing = store.accounts.find((item) => item.id === id) || null;
     const record = {
@@ -690,7 +728,10 @@ function bindAccount(userData, input = {}) {
 }
 
 function removeAccount(userData, id) {
-  const store = readStore(userData);
+  const store = readStoreSafe(userData);
+  if (store.readOnly) {
+    return { ok: false, error: `账号存档损坏，已备份原文件。${store.error}` };
+  }
   const accounts = store.accounts.filter((item) => item.id !== String(id || ''));
   writeStore(userData, {
     accounts,
@@ -700,7 +741,10 @@ function removeAccount(userData, id) {
 }
 
 function setActiveAccount(userData, id) {
-  const store = readStore(userData);
+  const store = readStoreSafe(userData);
+  if (store.readOnly) {
+    return { ok: false, error: `账号存档损坏，已备份原文件。${store.error}` };
+  }
   if (!store.accounts.some((item) => item.id === String(id || ''))) {
     return { ok: false, error: '没有这个账号' };
   }
@@ -713,7 +757,10 @@ function setActiveAccount(userData, id) {
  * 增量模式遇到已经存过的记录就停，全量模式会把四个类别都翻到底。
  */
 async function syncAccount(userData, options = {}) {
-  const store = readStore(userData);
+  const store = readStoreSafe(userData);
+  if (store.readOnly) {
+    return { ok: false, error: `账号存档损坏，已备份原文件，请重新绑定。${store.error}` };
+  }
   if (!store.accounts.length) {
     return { ok: false, needToken: true, error: '还没绑鹰角账号。点「账号 token」把那一串粘进来就能长期同步。' };
   }
@@ -845,6 +892,7 @@ module.exports = {
   GAME_NAME,
   storePath,
   readStore,
+  readStoreSafe,
   listAccounts,
   bindAccount,
   removeAccount,
