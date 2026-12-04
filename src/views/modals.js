@@ -689,6 +689,19 @@ const DOWNLOAD_GAME_ENGINES = {
   arknights: 'endfield',
   // 鸣潮：三渠道全走库洛官方 index.json 清单引擎（与主进程 kuro-packs.js 同源）
   wutheringwaves: 'kuro',
+  /*
+   * 星布谷地（hyg，2026-12-02）。必须在这里登记，否则点「下载游戏」会直接走
+   * 下面的「暂不支持自动下载」弹窗，提示「官方没有开放的版本清单接口」——
+   * 而那句解释对它是错的：后端早就支持了。
+   *
+   * 依据（全部实跑过，不是推测）：
+   *   · 主进程 main.js 的 DOWNLOADABLE_KEYS 里 `hyg: 'sophon'`；
+   *   · servers-ipc 的下载闸门 gameChannels.can(hyg, official|global, 'download') 放行；
+   *   · sophon.fetchBranch → fetchBuild → ensureManifest 实测拿到
+   *     tag 1.0.0 / build_id MGbZdCUERe2N / 2244 文件 / 13163 分块 / 13.204 GiB。
+   * 漏的只是前端这张表 —— 这正是本项目反复出现的那类「同一份名单散在多处」的坑。
+   */
+  hyg: 'sophon',
 };
 
 /** 暂不支持自动下载的游戏 → 官网入口（弹窗里如实说明后跳转）。 */
@@ -1577,18 +1590,21 @@ function openGameDownloadModal(gameId) {
       };
       if (event.tag && sumTag) sumTag.textContent = event.tag;
       const activeStage = percent >= 100 && stage === 2 ? 3 : stage;
-      paintStages(activeStage, { percent: event.phase === 'done' ? 100 : percent, phase: event.phase });
-      document.querySelector('#dl-phase').textContent = `第 ${activeStage + 1}/${SOPHON_STAGES.length} 步 · ${
-        phases[event.phase] || '处理中…'
-      }`;
-      document.querySelector('#dl-count').textContent = total ? `${processed} / ${total}` : '';
-      const dlWrap = document.querySelector('#dl-progress .progress-bar');
-      dlWrap?.classList.toggle('indeterminate', !total && event.phase !== 'done');
-      document.querySelector('#dl-bar').style.width = `${event.phase === 'done' ? 100 : percent}%`;
-      const stats = sophonProgressStats(event);
-      document.querySelector('#dl-stats').textContent = stats;
-      document.querySelector('#dl-current').textContent = event.current || '';
-      dlRowState = paintProgressRows('dl-rows', event, dlRowState);
+      // 弹窗关闭或被替换后只更新后台任务，不碰新窗口的同名控件。
+      if (progress?.isConnected) {
+        paintStages(activeStage, { percent: event.phase === 'done' ? 100 : percent, phase: event.phase });
+        document.querySelector('#dl-phase').textContent = `第 ${activeStage + 1}/${SOPHON_STAGES.length} 步 · ${
+          phases[event.phase] || '处理中…'
+        }`;
+        document.querySelector('#dl-count').textContent = total ? `${processed} / ${total}` : '';
+        const dlWrap = document.querySelector('#dl-progress .progress-bar');
+        dlWrap?.classList.toggle('indeterminate', !total && event.phase !== 'done');
+        document.querySelector('#dl-bar').style.width = `${event.phase === 'done' ? 100 : percent}%`;
+        const stats = sophonProgressStats(event);
+        document.querySelector('#dl-stats').textContent = stats;
+        document.querySelector('#dl-current').textContent = event.current || '';
+        dlRowState = paintProgressRows('dl-rows', event, dlRowState);
+      }
       updateDock(
         phases[event.phase] || '处理中…',
         event.phase === 'done' ? 100 : percent,
@@ -2576,21 +2592,24 @@ function openSophonModal(gameId, serverId, mode = 'prepare', options = {}) {
       // 文件都写完了但还没收到 done，说明在收尾校验，阶段条前进一格
       const activeStage = percent >= 100 && stage === 2 ? 3 : stage;
       // 主进度条只表示「当前这一步走到哪」，切换步骤时自然从 0 起，不和上一步的 100% 混在一起
-      paintStages(activeStage, { percent: event.phase === 'done' ? 100 : percent });
-      document.querySelector('#sophon-phase').textContent = `第 ${activeStage + 1}/${
-        SOPHON_STAGES.length
-      } 步 · ${phases[event.phase] || '处理中…'}`;
-      document.querySelector('#sophon-count').textContent = total ? `${processed} / ${total}` : '';
-      const barWrap = document.querySelector('#sophon-bar-wrap');
-      const stepPercent = event.phase === 'done' ? 100 : percent;
-      // 没有计数的一步（比如 just 拿到版本号）用滚动条表示「在跑」，别让它干停在 0%
-      barWrap?.classList.toggle('indeterminate', !total && event.phase !== 'done');
-      document.querySelector('#sophon-bar').style.width = `${stepPercent}%`;
-      const stats = sophonProgressStats(event);
-      document.querySelector('#sophon-stats').textContent = stats;
-      document.querySelector('#sophon-current').textContent = event.current || '';
-      // 三行子任务：下载 / 安装 / 校验各自的完成量与速度
-      progressRowState = paintProgressRows('sophon-rows', event, progressRowState);
+      // 弹窗关闭或被替换后只更新后台任务，不碰新窗口的同名控件。
+      if (progress?.isConnected) {
+        paintStages(activeStage, { percent: event.phase === 'done' ? 100 : percent });
+        document.querySelector('#sophon-phase').textContent = `第 ${activeStage + 1}/${
+          SOPHON_STAGES.length
+        } 步 · ${phases[event.phase] || '处理中…'}`;
+        document.querySelector('#sophon-count').textContent = total ? `${processed} / ${total}` : '';
+        const barWrap = document.querySelector('#sophon-bar-wrap');
+        const stepPercent = event.phase === 'done' ? 100 : percent;
+        // 没有计数的一步（比如 just 拿到版本号）用滚动条表示「在跑」，别让它干停在 0%
+        barWrap?.classList.toggle('indeterminate', !total && event.phase !== 'done');
+        document.querySelector('#sophon-bar').style.width = `${stepPercent}%`;
+        const stats = sophonProgressStats(event);
+        document.querySelector('#sophon-stats').textContent = stats;
+        document.querySelector('#sophon-current').textContent = event.current || '';
+        // 三行子任务：下载 / 安装 / 校验各自的完成量与速度
+        progressRowState = paintProgressRows('sophon-rows', event, progressRowState);
+      }
       updateDock(
         phases[event.phase] || '处理中…',
         event.phase === 'done' ? 100 : percent,

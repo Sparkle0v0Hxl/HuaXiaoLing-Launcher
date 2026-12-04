@@ -65,6 +65,11 @@ const CATEGORY_BY_GAME = {
      此前 CATEGORY_BY_GAME 无 bh3，officialBackgrounds 返回空、bh3 一直
      回落到 pan + 钉住封面。 */
   bh3: ['bh3_cn', 'bh3_global'],
+  /* 2026-12-02：星布谷地（hyg）。官方 getAllGameBasicInfo 里 hyg_cn 条目
+     实测有 1 组背景（2560x1440 横版图），所以启动页可以走官方素材；
+     加进来之前官方背景接口对它是空的，只能一直用内置 SVG 封面。
+     注意：这条只管「背景图 / 官方视频素材」，与硬链接无关。 */
+  hyg: ['hyg_cn', 'hyg_global'],
 };
 
 /**

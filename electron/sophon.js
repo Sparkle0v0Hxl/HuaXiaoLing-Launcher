@@ -61,6 +61,30 @@ const CHANNELS = {
     official: { launcher: 'jGHBHlcOq1', game: 'osvnlOc0S8', server: 'cn' },
     global: { launcher: 'VYTpXlbWo8', game: '5TIVvvcwtM', server: 'global' },
   },
+  /*
+   * 星布谷地 / Petit Planet（2026-12-02 接入）。
+   *
+   * 和崩坏3 完全同构：官方 HoYoPlay 体系里有它，B服不在。
+   * 实测（2026-12-02，逐一核过）：
+   *   · cn  getAllGameBasicInfo(launcher_id=jGHBHlcOq1) → biz=hyg_cn, game.id=ERYDdvf0w8
+   *   · os  getAllGameBasicInfo(launcher_id=VYTpXlbWo8) → biz=hyg_global, game.id=viiywh5G2H
+   *   · 三个 B服 launcher（umfgRO5gh5 原神 / 6P5gHMNyK3 星铁 / xV0f4r1GT0 绝区零）
+   *     各自只返回自己那款，查不到 hyg —— B服走 B站自有启动器，不在 HoYoPlay 体系里，
+   *     和崩坏3 的结论一致，所以不建 bilibili 行。
+   *
+   * 下载链路实跑过一遍（复用本文件的 fetchBranch / fetchBuild / ensureManifest）：
+   *   tag=1.0.0，build_id=MGbZdCUERe2N，CDN 域名 autopatchcn.hygxbgd.com（hygxbgd = 星布谷地）
+   *   game  清单 2244 文件 / 13163 分块 / 13.204 GiB
+   *   zh-cn 清单   14 文件 /   739 分块 /  0.795 GiB
+   * 与官方 getBuild 返回的 stats.file_count=2244 / chunk_count=13163 逐项吻合，
+   * 说明这套清单能被现有 sophon 解码器完整消费，不需要为它改解码逻辑。
+   *
+   * enable_ldiff 为 false（getGameConfigs 实测），所以它和绝区零一样不该跑 hdiff 预处理。
+   */
+  hyg: {
+    official: { launcher: 'jGHBHlcOq1', game: 'ERYDdvf0w8', server: 'cn' },
+    global: { launcher: 'VYTpXlbWo8', game: 'viiywh5G2H', server: 'global' },
+  },
 };
 
 const EXE_NAMES = {
@@ -68,6 +92,8 @@ const EXE_NAMES = {
   starrail: ['StarRail.exe'],
   zzz: ['ZenlessZoneZero.exe'],
   bh3: ['BH3.exe'],
+  // 星布谷地的主程序名取自官方 getGameConfigs 的 exe_file_name 字段（不是猜的）
+  hyg: ['PetitPlanet.exe'],
 };
 
 const UA =
@@ -1193,6 +1219,14 @@ function channelConfig(gameKey, channel, tag, sdkVersion = '') {
     zzz: channel === 'global' ? 'nap_global' : 'nap_cn',
     // 崩坏3：国际服是 bh3_global（2026-11-17 实测 + Starward 源码一致）
     bh3: channel === 'global' ? 'bh3_global' : 'bh3_cn',
+    /*
+     * 星布谷地（2026-12-02 接入）：game_biz 直接取自官方 getGameBranches 返回的
+     * game.biz 字段 —— 国服 hyg_cn、国际服 hyg_global，不是按命名规则推的。
+     *
+     * 这条漏了会写出一份 `game_biz=undefined` 的 config.ini：客户端读不到 biz，
+     * 更新时也建不出本地分块索引，表现和「更新像在下整个游戏」一样。
+     */
+    hyg: channel === 'global' ? 'hyg_global' : 'hyg_cn',
   }[gameKey];
 
   let cps = 'hyp_mihoyo';

@@ -14,14 +14,24 @@ const { createCancelSignal } = require('./cancel-signal');
 // 渠道能力表：哪些游戏在哪些渠道支持 link/repair/update/predownload 全在这里定义，
 // 不要在下面各 handler 里再写死渠道数组。
 const gameChannels = require('./game-channels');
+const gameRegistry = require('./game-registry');
 
 /*
  * 渠道体检（2026-11-16 报障）：只有这几款米哈游游戏的客户端目录里带 config.ini
  * （或者 exe 名本身能区分 YuanShen.exe / GenshinImpact.exe），判出来的渠道才可信。
  * 终末地 play/steam、方舟 global-en/global-jp/taiwan 这些渠道 key 与 ini 判定不同名，
  * 一律不参与体检，免得把正常的配置误报成「指错了目录」。
+ *
+ * 2026-12-02：星布谷地（hyg）加进来。它和崩坏3 完全同构 ——
+ * 硬链接生成的运行时里 config.ini 带 `game_biz=hyg_cn / hyg_global`
+ * （见 sophon.js:1229 的 biz 表），classifyIni 的 /_cn\b/ 与 /_global\b/ 能直接命中。
+ * 漏加会让它在切服 / 启动时完全不做渠道错配检查：用户把国际服 exe 放进官服那行，
+ * 不会收到任何提示，账号串到另一个服也没人拦。
+ *
+ * 注意 hyg 只有 official / global 两个渠道（无 B服），CHANNEL_PROBE_KEYS 里的
+ * bilibili 对它不会命中，不影响。
  */
-const MIHOYO_CHANNEL_KEYS = ['genshin', 'starrail', 'zzz', 'bh3'];
+const MIHOYO_CHANNEL_KEYS = gameRegistry.gamesWith('channelProbe');
 const CHANNEL_PROBE_KEYS = ['official', 'bilibili', 'global'];
 
 /**
@@ -192,6 +202,12 @@ function installServersIpc(ctx) {
         server.incomplete = false;
         server.unavailable = false;
         if (server.packPath === server.path) server.packPath = '';
+        /*
+         * 用户重新指定了路径 → 撤销「主动清除」标记，恢复自动检测。
+         * 这个标记只用来挡「自动填回」，不该让一行永久退出识别体系：
+         * 用户重新选过就该和正常配置的行一样被扫描/自愈照顾。
+         */
+        server.pathClearedByUser = false;
       }
       const serverRoot = String(input?.root || '').trim();
       if (serverRoot) {
@@ -228,7 +244,38 @@ function installServersIpc(ctx) {
       if (getRunning().has(game.id)) throw new Error('游戏正在运行，先结束进程再修改服务器');
       const server = game.servers.find((item) => item.id === input?.serverId);
       if (!server) throw new Error('没有找到这个服务器');
+      /*
+       * 2026-12-02 修：清除后必须同步清掉 game.target / workDir。
+       *
+       * resetServerState 只清 server 自己的字段（path / root / packPath…），
+       * 但 game.target 是「这个游戏点开始游戏时启动哪个 exe」的独立副本，
+       * 由 servers:update（见上面 222 行）和切服逻辑各自维护。
+       *
+       * 漏清它的后果：界面上路径已经空了，game.target 却还指着旧 exe，
+       * 于是 publicGame / 启动页仍把这行当成「可用」，用户点「清除路径」
+       * 看不到任何变化 —— 这正是用户报的「无法清除路径」。
+       *
+       * 清空后让其它仍可用的行接手（优选当前 active 之外的官服），
+       * 一支都没有就置空，交给前端显示「还没有可用客户端」。
+       */
+      const clearedPath = String(server.path || '');
       resetServerState(server);
+
+      if (game.activeServerId === server.id || (game.target && game.target === clearedPath)) {
+        const fallback = (game.servers || []).find(
+          (item) => item !== server && item.path && targetExists(item.path)
+        );
+        if (fallback) {
+          game.activeServerId = fallback.id;
+          game.target = fallback.path;
+          game.workDir = fallback.root || path.dirname(fallback.path);
+        } else {
+          /* 没有别的可用行：目标一并置空，别再指向一个已经被清掉的路径 */
+          game.target = '';
+          game.workDir = '';
+        }
+      }
+
       ensureServers(game);
       await getStore().saveNow();
       pushState(true);
@@ -242,7 +289,22 @@ function installServersIpc(ctx) {
       const target = game.servers.find((item) => item.id === input?.serverId);
       if (target?.builtinServer || game.builtin) {
         if (!target) throw new Error('没有找到这个服务器');
+        /* 同 clear-path：内置行只清状态不清卡片，game.target 也要一并处理 */
+        const removedPath = String(target.path || '');
         resetServerState(target);
+        if (game.activeServerId === target.id || (game.target && game.target === removedPath)) {
+          const fallback = (game.servers || []).find(
+            (item) => item !== target && item.path && targetExists(item.path)
+          );
+          if (fallback) {
+            game.activeServerId = fallback.id;
+            game.target = fallback.path;
+            game.workDir = fallback.root || path.dirname(fallback.path);
+          } else {
+            game.target = '';
+            game.workDir = '';
+          }
+        }
         await getStore().saveNow();
         pushState(true);
         return publicGame(game);
@@ -251,6 +313,15 @@ function installServersIpc(ctx) {
       game.servers = game.servers.filter((server) => server.id !== input?.serverId);
       if (!game.servers.some((server) => server.id === game.activeServerId)) {
         game.activeServerId = game.servers[0]?.id || null;
+        /* 被移除的正是当前活跃行：target 跟着换到接任的那一行，别留悬空路径 */
+        const next = game.servers[0];
+        if (next && next.path && targetExists(next.path)) {
+          game.target = next.path;
+          game.workDir = next.root || path.dirname(next.path);
+        } else {
+          game.target = '';
+          game.workDir = '';
+        }
       }
       ensureServers(game);
       await getStore().saveNow();
@@ -470,7 +541,10 @@ function installServersIpc(ctx) {
        */
       if (game.builtinKey === 'azurpromilia') {
         const azurSwitch = require('./azur-switch');
-        const launcher = azurSwitch.resolveLauncher(getStore().data.settings || {});
+        const launcher = azurSwitch.resolveLauncher(
+          getStore().data.settings || {},
+          String(server.channel || 'official')
+        );
         if (!launcher.ok) throw new Error(launcher.error);
         const outcome = await azurSwitch.applyChannelToLauncher({
           userData: app.getPath('userData'),
@@ -678,7 +752,9 @@ function installServersIpc(ctx) {
        * 对 official / bilibili / global 三个渠道全开 —— 硬链接只是本地文件操作，
        * 不依赖官方远端清单，所以不必像 download/update 那样限死在官服。
        */
-      if (!['genshin', 'starrail', 'zzz', 'bh3'].includes(game.builtinKey)) {
+      /* 2026-12-02：星布谷地（hyg）同样走这套 Sophon 差异客户端链路 ——
+       * 它官服 / 国际服都有官方清单，渠道闸由下面 gameChannels 的 link + download 把关。 */
+      if (!gameRegistry.supports('sophonRuntime', game.builtinKey)) {
         throw new Error('这个游戏没有接入 Sophon 清单');
       }
       if (getRunning().has(game.id)) throw new Error('游戏正在运行，先结束进程再准备服务器');
@@ -867,7 +943,7 @@ function installServersIpc(ctx) {
 
     ipcMain.handle('servers:update-sophon', async (_event, input) => {
       const game = getStore().data.games.find((item) => item.id === input?.gameId);
-      if (!game || !['genshin', 'starrail', 'zzz', 'bh3'].includes(game.builtinKey)) {
+      if (!game || !gameRegistry.supports('sophonRuntime', game.builtinKey)) {
         throw new Error('这个游戏没有接入 Sophon 更新');
       }
       if (getRunning().has(game.id)) throw new Error('游戏正在运行，先结束进程再更新');

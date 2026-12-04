@@ -10,6 +10,7 @@ const fs = require('node:fs');
 const { loadSecret, saveSecret } = require('./secret-store');
 
 const gameFeatures = require('./game-features');
+const gameRegistry = require('./game-registry');
 const clientChannel = require('./client-channel');
 const { createCancelSignal } = require('./cancel-signal');
 
@@ -100,8 +101,12 @@ function kuroClientRootOf(dirOrExe) {
  * （或者 exe 名本身能区分 YuanShen.exe / GenshinImpact.exe），判出来的渠道才可信。
  * 终末地 play/steam、方舟 global-en/global-jp/taiwan 这些渠道 key 与 ini 判定不同名，
  * 一律不参与体检，免得把正常的配置误报成「指错了目录」。
+ *
+ * 2026-12-02：星布谷地（hyg）与崩坏3 同构，config.ini 带 hyg_cn / hyg_global
+ * （sophon.js:1229 的 biz 表），加入体检。原因同 servers-ipc.js 里那份注释：
+ * 漏掉它，启动时不会拦「这一行标的渠道和目录里的客户端不一致」，账号会串服。
  */
-const MIHOYO_CHANNEL_KEYS = ['genshin', 'starrail', 'zzz', 'bh3'];
+const MIHOYO_CHANNEL_KEYS = gameRegistry.gamesWith('channelProbe');
 const CHANNEL_PROBE_KEYS = ['official', 'bilibili', 'global'];
 
 /**
@@ -491,7 +496,7 @@ function installGamesIpc(ctx) {
         }
         return { ...result, repaired: true };
       }
-      if (['genshin', 'starrail', 'zzz', 'bh3'].includes(key)) {
+      if (gameRegistry.supports('sophonRuntime', key)) {
         /*
          * 修复要重新拉官方清单校验分块，所以它跟「更新」一样受渠道限制，不能只看游戏。
          * 用户 2026-11-16 定的规则：原神 / 星铁 / 绝区零三渠道都能修（官方 HoYoPlay
@@ -499,6 +504,12 @@ function installGamesIpc(ctx) {
          * 国际服都有清单（国际服本体 game_id=5TIVvvcwtM，参考本机 Starward 源码），
          * B服查不到清单，所以 B服才会被下面这道闸拦下。
          * 硬链接（link）虽然三渠道全开，但那是本地文件操作，跟这里的远端校验不是一回事。
+         *
+         * 2026-12-02：星布谷地（hyg）加入同一分支。它的官服 / 国际服都有官方清单
+         *（实测 2244 文件 / 13.204 GiB，getGameBranches 有 main 分支），
+         * 走的就是下面这套 prepareSophon({ verifyAll: true })，
+         * 渠道闸同样由 gameChannels.can(key, channel, 'repair') 把关 ——
+         * game-channels.js 里 hyg 的 repair 只放了 official / global。
          */
         if (!gameChannels.can(key, server.channel, 'repair')) {
           const channelName = clientChannel.channelLabel(server.channel);
@@ -843,8 +854,14 @@ function installGamesIpc(ctx) {
           !isEndfieldLegacyWorkRoot(path.dirname(server.path))
       );
       const selectedServer = (game.servers || []).find(server => server.id === game.activeServerId);
+      /*
+       * B服启动路径校验。名单和 MIHOYO_CHANNEL_KEYS 保持一致（含 hyg）。
+       * 星布谷地当前没有 B服（game-channels.js 的 link 只放行 official / global），
+       * 所以这一支对它是死路；但只要将来官方开 B服、渠道表加一行，
+       * 这里就必须能接住，否则会静默跳过「B服路径不可用」的拦截。
+       */
       const mihoyoB = selectedServer?.channel === 'bilibili' &&
-        ['genshin', 'starrail', 'zzz', 'bh3'].includes(game.builtinKey);
+        MIHOYO_CHANNEL_KEYS.includes(game.builtinKey);
       if (mihoyoB && !activeServer) {
         writeLaunchLog(`launch ${id}: B服启动路径不可用 ${selectedServer.path || '(空)'}`);
         return { ok: false, error: '当前选中 B 服，但它的启动程序不存在。请在服务器管理中重新选择 B 服目录里的游戏程序。' };
@@ -865,101 +882,149 @@ function installGamesIpc(ctx) {
         target = WEGAME_LAUNCH_URI;
       }
       /*
-       * 蓝色星原：必须由官方 launcher.exe 拉起（2026-11-26 接入）。
+       * 蓝色星原：直启 + 官方启动器托管两种方式（2026-12-04 用户定案）。
        *
-       * 实测：直接 spawn AzurPromilia.exe 会触发 ACE「安全组件发生异常」，
-       * 且运行中读游戏进程确认父进程就是 launcher.exe、ACE 拒绝外部 OpenProcess。
-       * 所以这里不直接启动游戏，交给 azurLauncher 走官方托管：
-       *   提权起 launcher.exe → CDP 触发 r2m.gameEntry → 检测到游戏 → 关掉启动器。
+       * 直启：spawn 游戏本体并补 -start=azurpromilia_launcher，跳过启动器界面；
+       *   代价是不继承登录态（官方是用环境变量交接账号的，参数不带）。
+       * 托管：提权起 launcher.exe → CDP 触发 r2m.gameEntry → 检到游戏后关启动器，
+       *   登录态由官方自己交接。注意 2026-11-26 实测：直接 spawn 游戏曾触发 ACE
+       *   「安全组件发生异常」，所以直启保留但仍需实测，托管是保底路径。
        */
       if (game.builtinKey === 'azurpromilia' && !getRunning().has(id)) {
         /*
-         * 这里必须走 getLaunching()，不能裸写 `launching`。
+         * 蓝色星原有两种启动方式（2026-12-04 用户定案）：
          *
-         * 本函数是 installGamesIpc(ctx) 的作用域，`launching` 只在
-         * tryOfficialLaunch() 内部由 `const launching = getLaunching()` 声明过，
-         * 这里拿不到 —— 裸用会抛 ReferenceError，被 Electron 包成
-         * 「Error invoking remote method 'games:launch'」，表现为蓝原点开始游戏毫无反应。
-         * （2026-11-26 实测复现）
+         *   直启（默认）：spawn 游戏本体，补 -start=azurpromilia_launcher。
+         *     这是服务端 launchParams 的原值，能跳过官方启动器界面直接进游戏。
+         *     但它**不继承登录态** —— 官方启动器是在 spawn 前把 manjuu_user_info /
+         *     manjuu_channel_info 写进环境变量才交接账号的，命令行参数不带这些。
+         *     所以直启需要用户自己在游戏内登录一次。
+         *
+         *   托管（via='launcher'）：提权起 launcher.exe → CDP 触发 r2m.gameEntry
+         *     → 检测到游戏 → 关掉启动器。登录态由官方启动器自己交接，这是唯一
+         *     不需要碰用户凭据的带登录态路径。
          */
-        const launching = getLaunching();
-        launching.set(id, Date.now());
-        let azurResult;
-        try {
+        const azurVia = options && typeof options === 'object' ? String(options.via || '') : '';
+        if (azurVia === 'launcher') {
+          const launching = getLaunching();
+          launching.set(id, Date.now());
+          let azurResult;
+          try {
+            const channel = selectedServer?.channel || 'official';
+            const azurSwitch = require('./azur-switch');
+            const code = azurSwitch.channelToCode(channel);
+            if (!code) throw new Error('当前渠道不支持官方启动器托管');
+            const found = azurSwitch.resolveLauncher(getStore().data.settings || {}, channel);
+            if (!found.ok) throw new Error(found.error);
+            if (found.channelCode !== code) {
+              const switched = await azurSwitch.applyChannelToLauncher({
+                userData: app.getPath('userData'), channel, launcherDir: found.dir,
+                onLog: (msg) => writeLaunchLog(msg),
+              });
+              if (!switched.ok) throw new Error(switched.error);
+            }
+            /*
+             * B服 / 国际服：源客户端是国服，硬链接铺过来后渠道身份仍是国服，
+             * 必须把渠道差异文件独立出来（B服 86 条；国际服 8,430 条要下载 + 8,067 条要删）。
+             * 官服不用做 —— 源就是官服。
+             */
+            if (channel === 'bilibili' || channel === 'global') {
+              if (!activeServer) {
+                throw new Error(
+                  channel === 'global'
+                    ? '请先配置有效的蓝色星原国际服游戏路径（或用「生成一份」以官服为源生成）'
+                    : '请先配置有效的蓝色星原 B 服游戏路径'
+                );
+              }
+              const healed = await require('./azur-channel-files').ensureChannelRuntime({
+                root: path.dirname(activeServer.path),
+                channel,
+                onLog: (msg) => writeLaunchLog(msg),
+                onProgress: (msg) => writeLaunchLog(`[azur] ${typeof msg === 'string' ? msg : JSON.stringify(msg)}`),
+              });
+              if (!healed.ok) {
+                throw new Error(
+                  (healed.errors || []).slice(0, 3).join('，') ||
+                    `蓝色星原${channel === 'global' ? '国际服' : 'B 服'}渠道文件准备失败`
+                );
+              }
+            }
+            azurResult = await azurLauncher.launchViaAzurLauncher({
+              customLauncher: found.exe, channelCode: code,
+              runtimeRoot: path.dirname(target),
+              elevated: typeof currentElevation === 'function' && Boolean(currentElevation()),
+              onProgress: (msg) => writeLaunchLog(msg), onLog: (msg) => writeLaunchLog(msg),
+            });
+          } catch (error) {
+            azurResult = { ok: false, error: '蓝色星原启动失败：' + error.message };
+          }
+
+          if (azurResult && azurResult.ok) {
+            try {
+              await markLaunched(game);
+              trackGameProcess(id, path.basename(target), Date.now()).catch(() => {});
+            } catch {
+              /* 记账失败不影响已经起来的游戏 */
+            }
+            writeLaunchLog(`launch ${id}: 蓝色星原启动成功 pid=${azurResult.pid || 0}`);
+            /*
+             * 返回扁平结构（ok/error 直接在顶层），与终末地/鸣潮等其它分支一致。
+             * 蓝色星原曾返回 `{ handled: true, result: {...} }` 的嵌套结构，
+             * 而 preload 的 launch 直接透传、前端读的是 `result.ok / result.error`，
+             * 于是 ok/error 全为 undefined，前端只能显示 toast 默认的「操作失败，请重试」
+             * （2026-11-28 报障）。
+             */
+            return { ok: true, pid: azurResult.pid, official: true, managed: true };
+          }
+
+          launching.delete(id);
+          const azurMsg = (azurResult && azurResult.error) || '蓝色星原启动失败';
+          writeLaunchLog(`launch ${id}: 蓝色星原启动失败：${azurMsg}`);
+          /* 已经替用户把官方启动器打开了，就到此为止，不要退回旧链路再起一次 */
+          if (azurResult && (azurResult.reason === 'need-elevation' || azurResult.reason === 'manual-required')) {
+            return { ok: false, manualOpened: true, reason: azurResult.reason, error: azurMsg };
+          }
+          return { ok: false, error: azurMsg };
+        }
+
+        /*
+         * 直启也要把渠道运行时文件补对：游戏进程读的是自己目录下的
+         * mj_sdk/res/app_config.dat（以及 B服 / 国际服那一整套渠道 SDK），
+         * 不是启动器目录里那份。不补会带着错误渠道身份进游戏。
+         */
+        {
           const channel = selectedServer?.channel || 'official';
           const azurSwitch = require('./azur-switch');
           const code = azurSwitch.channelToCode(channel);
-          if (!code) throw new Error('当前渠道不支持官方启动器托管');
-          const found = azurSwitch.resolveLauncher(getStore().data.settings || {});
-          if (!found.ok) throw new Error(found.error);
-          if (found.channelCode !== code) {
-            const switched = await azurSwitch.applyChannelToLauncher({
-              userData: app.getPath('userData'), channel, launcherDir: found.dir,
-              onLog: (msg) => writeLaunchLog(msg),
-            });
-            if (!switched.ok) throw new Error(switched.error);
-          }
-          /*
-           * B服 / 国际服：源客户端是国服，硬链接铺过来后渠道身份仍是国服，
-           * 必须把渠道差异文件独立出来（B服 86 条；国际服 8,430 条要下载 + 8,067 条要删）。
-           * 官服不用做 —— 源就是官服。
-           */
-          if (channel === 'bilibili' || channel === 'global') {
+          if (!code) return { ok: false, error: '当前渠道不支持蓝色星原直启' };
+          if (channel !== 'official') {
             if (!activeServer) {
-              throw new Error(
-                channel === 'global'
-                  ? '请先配置有效的蓝色星原国际服游戏路径（或用「生成一份」以官服为源生成）'
-                  : '请先配置有效的蓝色星原 B 服游戏路径'
-              );
+              return {
+                ok: false,
+                error:
+                  channel === 'global'
+                    ? '请先配置有效的蓝色星原国际服游戏路径（或用「生成一份」以官服为源生成）'
+                    : '请先配置有效的蓝色星原 B 服游戏路径',
+              };
             }
             const healed = await require('./azur-channel-files').ensureChannelRuntime({
               root: path.dirname(activeServer.path),
               channel,
               onLog: (msg) => writeLaunchLog(msg),
-              onProgress: (msg) => writeLaunchLog(`[azur] ${typeof msg === 'string' ? msg : JSON.stringify(msg)}`),
             });
             if (!healed.ok) {
-              throw new Error(
-                (healed.errors || []).slice(0, 3).join('，') ||
-                  `蓝色星原${channel === 'global' ? '国际服' : 'B 服'}渠道文件准备失败`
-              );
+              return {
+                ok: false,
+                error:
+                  (healed.errors || []).slice(0, 3).join('，') ||
+                  '蓝色星原渠道文件准备失败',
+              };
             }
           }
-          azurResult = await azurLauncher.launchViaAzurLauncher({
-            customLauncher: found.exe, channelCode: code,
-            elevated: typeof currentElevation === 'function' && Boolean(currentElevation()),
-            onProgress: (msg) => writeLaunchLog(msg), onLog: (msg) => writeLaunchLog(msg),
-          });
-        } catch (error) {
-          azurResult = { ok: false, error: '蓝色星原启动失败：' + error.message };
+          writeLaunchLog(
+            'launch ' + id + ': 蓝色星原直启 channel=' + channel + '（不继承官方登录态，需在游戏内登录）'
+          );
         }
-
-        if (azurResult && azurResult.ok) {
-          try {
-            await markLaunched(game);
-            trackGameProcess(id, path.basename(target), Date.now()).catch(() => {});
-          } catch {
-            /* 记账失败不影响已经起来的游戏 */
-          }
-          writeLaunchLog(`launch ${id}: 蓝色星原启动成功 pid=${azurResult.pid || 0}`);
-          /*
-           * 返回扁平结构（ok/error 直接在顶层），与终末地/鸣潮等其它分支一致。
-           * 蓝色星原曾返回 `{ handled: true, result: {...} }` 的嵌套结构，
-           * 而 preload 的 launch 直接透传、前端读的是 `result.ok / result.error`，
-           * 于是 ok/error 全为 undefined，前端只能显示 toast 默认的「操作失败，请重试」
-           * （2026-11-28 报障）。
-           */
-          return { ok: true, pid: azurResult.pid, official: true, managed: true };
-        }
-
-        launching.delete(id);
-        const azurMsg = (azurResult && azurResult.error) || '蓝色星原启动失败';
-        writeLaunchLog(`launch ${id}: 蓝色星原启动失败：${azurMsg}`);
-        /* 已经替用户把官方启动器打开了，就到此为止，不要退回旧链路再起一次 */
-        if (azurResult && (azurResult.reason === 'need-elevation' || azurResult.reason === 'manual-required')) {
-          return { ok: false, manualOpened: true, reason: azurResult.reason, error: azurMsg };
-        }
-        return { ok: false, error: azurMsg };
       }
       if (game.builtinKey === 'endfield' && !getRunning().has(id)) {
         // 所有渠道统一先走自动生成：该渠道的独立运行时已建好且签名未变就只复用（很快），
@@ -1174,6 +1239,19 @@ function installGamesIpc(ctx) {
           !args.some((item) => /^\/?launcher$/i.test(item))
         ) {
           args = [...nteDirectArgs, ...args];
+        }
+
+        /*
+         * 蓝色星原直启参数：-start=azurpromilia_launcher 是官方启动器从
+         * launchParams 拿到的原值，传给游戏本体可跳过启动器界面。
+         * 只补这一个；用户自定义参数里已经写了就不重复。
+         */
+        if (
+          game.builtinKey === 'azurpromilia' &&
+          path.basename(target).toLowerCase() === 'azurpromilia.exe' &&
+          !args.some((item) => /^-start=/i.test(item))
+        ) {
+          args = ['-start=azurpromilia_launcher', ...args];
         }
 
         /*

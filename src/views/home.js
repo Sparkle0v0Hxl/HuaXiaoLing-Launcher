@@ -556,10 +556,22 @@ function startDockDownloadActions(game) {
           <span class="start-dock-update-label">${label}</span>
         </button>`;
     }
-    return `<button class="start-dock-play" data-action="start-selected" data-id="${esc(game.id)}">
+    const startButtons = game.builtinKey === 'azurpromilia'
+      ? `<button class="start-dock-play" data-action="start-selected" data-id="${esc(game.id)}">
+        ${icon('play')}
+        <span>开始游戏</span>
+      </button>
+      <button class="start-dock-secondary start-dock-hosted" data-action="start-hosted" data-id="${esc(game.id)}"
+        title="由官方启动器拉起，账号登录态由官方交接；需要本机装有蓝色星原官方启动器">
+        ${icon('refresh', 'sm')}
+        <span>启动器托管启动</span>
+        <small>保持登录态</small>
+      </button>`
+      : `<button class="start-dock-play" data-action="start-selected" data-id="${esc(game.id)}">
         ${icon('play')}
         <span>开始游戏</span>
       </button>`;
+    return startButtons;
   }
   if (!game.builtin) {
     return `<button class="start-dock-play" data-action="edit-game" data-id="${esc(game.id)}">

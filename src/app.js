@@ -1201,12 +1201,24 @@ function avatarContent(settings) {
   return esc(initial(name));
 }
 
+/*
+ * userData 下的相对路径 → 可加载的 URL。
+ *
+ * 页面源可能有两种（见 electron/main.js 的 createWindow）：
+ *   · hxl-app://（ES Module 版，默认）
+ *   · file://（HXL_LEGACY_SCRIPTS=1 回退经典脚本）
+ * 页面在 hxl-app:// 下时，file:// 资源会被 Chromium 拒绝
+ * （Not allowed to load local resource），所以要改走 hxl-data:// 协议。
+ * 这里按当前页面源自动选择，两个版本共用同一份代码。
+ */
 function toFileUrl(relative) {
   if (!relative) return null;
-  if (/^(data:|https?:|file:)/i.test(relative)) return relative;
+  if (/^(data:|https?:|file:|hxl-data:)/i.test(relative)) return relative;
   const base = String(state.app.userData || '').replace(/\\/g, '/');
   if (!base) return null;
-  return `file:///${encodeURI(`${base}/${relative}`)}`;
+  const encoded = encodeURI(`${base}/${relative}`);
+  if (location.protocol === 'hxl-app:') return `hxl-data://local/${encoded.replace(/^\/+/, '')}`;
+  return `file:///${encoded}`;
 }
 
 function humanError(error) {

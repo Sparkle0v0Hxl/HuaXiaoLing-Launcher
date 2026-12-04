@@ -48,6 +48,8 @@ const CH_ENDFIELD = ['official', 'bilibili', 'global', 'play', 'steam'];
 const CH_ARKNIGHTS = ['official', 'bilibili', 'global-en', 'global-jp', 'global-kr', 'taiwan'];
 const CH_WUWA = ['official', 'bilibili', 'global', 'wegame'];
 const CH_NTE = ['official', 'bilibili', 'global'];
+/** 星布谷地只有官服 / 国际服（B服 三个 launcher 实测都查不到它，同崩坏3）。 */
+const CH_HYG = ['official', 'global'];
 
 /**
  * 每款游戏的能力矩阵。
@@ -217,6 +219,35 @@ const GAME_CHANNEL_CAPS = {
     update: [],
     predownload: [],
   },
+  hyg: {
+    label: '星布谷地',
+    /*
+     * 星布谷地（Petit Planet，2026-12-02 接入）。
+     *
+     * 能力边界和崩坏3 同构 —— 因为渠道谱系完全一样：
+     *   · 官服 hyg_cn   game_id=ERYDdvf0w8  launcher=jGHBHlcOq1  server=cn
+     *   · 国际服 hyg_global game_id=viiywh5G2H launcher=VYTpXlbWo8 server=global
+     *   · B服没有：三个 B服 launcher（umfgRO5gh5 / 6P5gHMNyK3 / xV0f4r1GT0）
+     *     各自只返回自己那款游戏，查不到 hyg。所以不建 bilibili 行，
+     *     也不往 link 里放 —— 没有 B服 客户端可铺，放进去就是个点了必然报错的入口。
+     *
+     * download / repair / update 官方 + 国际服都放行，依据是实跑过整条链路：
+     *   getGameBranches → getBuild → ensureManifest → decodeManifest
+     *   官服 game 清单 2244 文件 / 13163 分块 / 13.204 GiB，
+     *   zh-cn 语音 14 文件 / 739 分块 / 0.795 GiB，
+     *   与官方 getBuild 的 stats 逐项吻合，现有 sophon 解码器直接可用。
+     *
+     * predownload 留空：getGameBranches 返回的 pre_download 是 null、
+     * enable_base_pkg_predownload 是 false —— 官方当前就没开预下载分支。
+     * 这和崩坏3 能放开 predownload 不一样（崩坏3 有 pre_download 数据），
+     * 所以不能照着崩坏3 抄一行 ['official','global'] 上来。
+     */
+    link: ['official', 'global'],
+    download: CH_HYG,
+    repair: CH_HYG,
+    update: CH_HYG,
+    predownload: [],
+  },
 };
 
 /** 自建游戏（没有 builtinKey 或不认识的）：当成单渠道，所有能力按「有客户端就能用」。 */
@@ -277,6 +308,7 @@ module.exports = {
   CH_KURO,
   CH_WUWA,
   CH_NTE,
+  CH_HYG,
   capsOf,
   can,
   channelsFor,

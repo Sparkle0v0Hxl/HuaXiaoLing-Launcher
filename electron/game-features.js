@@ -272,6 +272,26 @@ const GAMES = [
     },
   },
   {
+    /*
+     * 星布谷地（2026-12-02 接入）。
+     *
+     * 米哈游发行，走 HoYoPlay 体系，所以 launcher 是 'hyp'
+     * （安装 / 更新 / 修复 / 硬链接都复用 sophon 引擎）。
+     *
+     * login 暂不挂战绩相关能力：官方目前没有对外的 starrail 式便笺 /
+     * 战绩端点可用（米游社那边 hyg_cn 的 app_id=13 只用于 SToken 换 authkey，
+     * 抽卡记录接口还没有对应的公开 operation host，见交接文档）。
+     * 这里只写能确认的部分，不猜接口 —— 猜出来的是点了必报错的假入口。
+     */
+    key: 'hyg',
+    name: '星布谷地',
+    subtitle: 'Petit Planet',
+    vendor: 'mihoyo',
+    launcher: 'hyp',
+    accent: '#ffcf76',
+    login: null,
+  },
+  {
     key: 'endfield',
     name: '明日方舟：终末地',
     subtitle: 'Arknights: Endfield',
@@ -496,6 +516,27 @@ const TRAITS = {
     graphics: { kind: 'registry', key: 'HKCU\\Software\\miHoYo\\崩坏3' },
     'install-manager': { kind: 'hyp' },
     notice: { kind: 'notice', api: 'bh3' },
+  },
+  hyg: {
+    /*
+     * 星布谷地的能力表（2026-12-02 接入）。
+     *
+     * 只写已经能确证的四项：
+     *   play-time / screenshot —— 纯本地统计，与游戏内部结构无关
+     *   install-manager: hyp —— 官方 HoYoPlay 清单（实测 2244 文件 / 13.204 GiB，
+     *     现有 sophon 引擎直接可消费），所以它和米家四游一样归在 hyp 这一类
+     *   notice —— 走 hyp-connect 的 getGameContent，hyg_cn 在 cocos 公告体系里
+     *     （和崩坏3 同一条链路）
+     *
+     * 不写的：
+     *   gacha —— 没有可用的公开抽卡记录 operation host（见 GAMES 里的说明）
+     *   daily-note / 各种战绩 —— 官方没有对外端点
+     *   graphics —— 还没有实测过它的注册表结构，不凭猜测挂一个 HKCU 键上去
+     */
+    'play-time': { kind: 'local' },
+    screenshot: { kind: 'local' },
+    'install-manager': { kind: 'hyp' },
+    notice: { kind: 'notice', api: 'hyg' },
   },
   endfield: {
     /*

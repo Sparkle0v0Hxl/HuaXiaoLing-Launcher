@@ -72,3 +72,39 @@
 ### 同步回读结果
 - 运行副本 app.asar 内 `electron/zzz-global-persistent.js` 9,749 B、`electron/servers-ipc.js` 79,288 B、`electron/azur-channel-files.js` 32,205 B、`electron/azur-launcher.js` 23,047 B、`electron/azur-switch.js` 6,366 B、`electron/games-ipc.js` 75,892 B、`electron/runtime.js` 58,691 B、`src/views/tools.js` 170,662 B、`src/data/news.json` 272,046 B 全部与源码逐字节一致。
 - asar 内 package.json version = 2.14.3（精简形态 284 B，属正常）。
+
+## 2.14.3 打包产物（2026-12-02 15:38 完成）
+- 便携包 `H:\HXL-pack\dist\HuaXiaoLing-2.14.3-Portable.zip`：214,370,305 B，sha256 `6b6acb0f45f55d36043ee98475c1cc8e20e8d87fb0f0625523feec5bd970c32e`。
+- 自绘 Inno 安装包 `H:\HXL-pack\dist\HuaXiaoLing-2.14.3-Setup.exe`：170.26 MB（白名单收集 4,202 个文件）。
+- `H:\HXL-pack\dist\win-unpacked\resources\zzz-global\persistent-baseline.json` 457,938 B 已随包；`app.asar` 内 package.json version=2.14.3。
+- 清单已签名 keyId `dff6dc4c71f12733`，写入三处：`H:\HXL-pack\latest.json`、`H:\花筱灵启动器-源码\latest.json`、`H:\花筱灵启动器\latest.json`。
+- 按 HXL_NO_DELTA=1 只发完整包，清单不带 deltas。
+- 发布链进度：⓪ sync-version-docs ✓、① gh-push ✓、①-b gitee-src-sync ✓、② gh-release 上传中（Portable 204.4 MB / Setup 170.3 MB / latest.json）。
+- 待复核：打包后回读 asar 时用 `electron\\\\xxx` 双反斜杠查文件报了「缺失」，但 package.json 能正常读出 2.14.3 —— 疑为路径转义写法问题，需用 `path.join` 重新核一次新模块是否真在 asar 里。
+
+## 2.14.3 发布完成与四源核对（2026-12-02 16:00）
+
+### 发布链
+- ⓪ sync-version-docs ✓ / ① gh-push ✓ / ①-b gitee-src-sync ✓ / ② gh-release ✓ / ③ gitee-sync ✓ / ④ gitee-release ✓ / ⑤ gitee-dist-release ✓ / ⑥ gitcode-sync ✓ / ⑦ gitee-docs-sync ✓ / ⑧ gh-push(ONLY=latest.json) ✓ —— 全部 10 步完成。
+- 后台 job exit code 1 的原因：日志第 ①-b 步出现 `FullyQualifiedErrorId : NativeCommandError`，是 PowerShell 把子进程 stderr 当错误流收集，导致整体退出码为 1；**不是发布失败**，各步均 ✓、清单可回读。
+- GitHub commit：`185842204f3caf47e1eca11ce3ab250f1e10db8a`（清单），源码 `45b92563`。
+
+### 四源清单回读（均 2.14.3 / 16 条 / 214370305 B）
+| 源 | 结果 |
+| --- | --- |
+| GitHub raw `main/latest.json` | 2.14.3 ✓ sha 6b6acb0f45f55d36… |
+| Gitee 发行版 `SparkleHxl/HuaXiaoLing-Launcher/raw/main` | 2.14.3 ✓ |
+| Gitee 清单仓 `SparkleHxl/hxl-update/raw/master`（启动器自动模式首选） | 2.14.3 ✓ |
+| GitCode `raw.gitcode.com/huahuozuikeai/hxl-update/raw/master` | 2.14.3 ✓ |
+
+### GitHub Release v2.14.3 资产（3 个齐全）
+- HuaXiaoLing-2.14.3-Portable.zip 204.4 MB
+- HuaXiaoLing-2.14.3-Setup.exe 170.3 MB
+- latest.json
+
+### jsDelivr 缓存滞后（已知、非阻塞）
+- `cdn.jsdelivr.net` 与 `fastly.jsdelivr.net` 此刻仍返回 2.14.2 / 12 条（旧缓存）；purge 已提交且 status=finished，TTL 内未刷新。
+- 不影响更新：启动器自动模式首选 Gitee 清单仓（已 2.14.3），其次 GitCode（已 2.14.3），jsDelivr 仅作兜底，会随时间自然刷新。
+
+### 打包产物回读复核（更正此前"路径转义导致缺失"的误报）
+用 `path.join` 正确路径回读 asar 确认：`electron/zzz-global-persistent.js` 9,749 B、`src/views/tools.js` 170,662 B、`electron/servers-ipc.js` 79,288 B 全部在包内；`resources/zzz-global/persistent-baseline.json` 457,938 B 随包；asar 内 package.json version=2.14.3。此前"缺失"是双击反斜杠写法错误，非真实缺失。

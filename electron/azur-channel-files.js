@@ -721,10 +721,11 @@ async function ensureChannelRuntime({ root, channel, onLog = () => {}, onProgres
   if (code === 'C500') {
     /*
      * 2026-12-02：国际服差异对齐的代码已经写好（下面 ensureGlobalRuntime），
-     * 但用户明确要求「蓝原国际服的硬链接留着下次版本再发」。
-     * 本版先不开放，避免用户点了就触发 31 GB 下载；下个版本把 true 打开即可。
+     * 但用户明确要求「蓝原国际服的硬链接留着下次版本再发」，所以先加了这道门。
+     * 2026-12-03：用户要自己测，把门打开（m21264「蓝原那个开关你开一下我测测」）。
+     * 若之后要再关，把 true 改回 false 即可。
      */
-    const GLOBAL_RUNTIME_ENABLED = false;
+    const GLOBAL_RUNTIME_ENABLED = true;
     if (!GLOBAL_RUNTIME_ENABLED) {
       return {
         ok: true,

@@ -923,8 +923,20 @@ function serverRow(game, server) {
    * 这里写 !== false 而不是 === true：老渲染层缓存里可能没有 caps 字段，
    * 缺字段时宁可多给入口，也不要让按钮凭空消失。
    */
+  /*
+   * 2026-12-02：星布谷地（hyg）加进这两份名单。
+   * 后端一直支持它（servers-ipc 的 update-sophon、games-ipc:498 的 repair-game
+   * 都已含 hyg），漏的只是界面上这两个按钮的显示条件 ——
+   * 表现为「硬链接生成出来的星布谷地运行时，没有检查更新 / 修复的入口」。
+   *
+   * 2026-12-03：名单改从 state.app.caps 取（后端 electron/game-registry.js 是权威表），
+   * 前端不再各存一份。caps 缺失时（老后端 / 快照还没到）按「不支持」处理 ——
+   * 隐藏按钮比显示一个点了会报错的按钮安全。
+   */
+  const caps = state.app && state.app.caps;
+  const hasCap = (name) => Boolean(caps && Array.isArray(caps[name]) && caps[name].includes(game.builtinKey));
   const canUpdateSophon =
-    ['genshin', 'starrail', 'zzz', 'bh3'].includes(game.builtinKey) &&
+    hasCap('sophonRuntime') &&
     usable &&
     (!server.caps || server.caps.update !== false);
   /*
@@ -937,9 +949,7 @@ function serverRow(game, server) {
    * 异环仍不在列表里：没有常态修复，本体修复交给官方启动器，只在拉不到更新时才提示。
    */
   const canRepairGame =
-    ['genshin', 'starrail', 'zzz', 'bh3', 'endfield', 'arknights', 'wutheringwaves'].includes(
-      game.builtinKey
-    ) &&
+    hasCap('repair') &&
     usable &&
     (!server.caps || server.caps.repair !== false);
   const fileName = server.path ? server.path.split(/[\\/]/).pop() : '';
@@ -1001,9 +1011,17 @@ function serverRow(game, server) {
       </div>
       <div class="st-tools">
         ${
+          /*
+           * 2026-12-03 修：这里原本是两个三元表达式用逗号连在一个 ${} 里 ——
+           * `${A ? x : '', B ? y : ''}` 的逗号是运算符不是分隔符，
+           * 整个表达式只取最后一个值，所以「检查更新」按钮从来没渲染过，
+           * 连原神、星铁这些确定支持的游戏都没有。拆成两个 ${} 才是两个按钮。
+           */
           canUpdateSophon
             ? `<button class="st-tool" data-action="update-sophon" data-game="${esc(game.id)}" data-server="${esc(server.id)}" title="检查官方更新">${icon('refresh')}</button>`
-            : '',
+            : ''
+        }
+        ${
           canRepairGame
             ? `<button class="st-tool" data-action="repair-game" data-game="${esc(game.id)}" data-server="${esc(server.id)}" title="修复游戏（校验并重新下载损坏/缺失文件）">${icon('wrench')}</button>`
             : ''
@@ -1063,8 +1081,11 @@ function serverRow(game, server) {
  * predownloadChannelOk 里单独算（现在读 server.caps.predownload）。
  * arknights 故意不在名单里：后端 electron/predownload.js 的
  * SUPPORT.arknights.supported === false 是明确的产品决策，不是漏了。
+ *
+ * 2026-12-03：名单不再硬编码，改由后端从 predownload.js 的 SUPPORT 表派生、
+ * 随 state.app.caps.predownload 下发。那张表本来就带「不支持 + 原因」，
+ * 前端再抄一份只会两边走神。
  */
-const PREDOWNLOAD_GAMES = ['genshin', 'starrail', 'zzz', 'bh3', 'endfield', 'neverness', 'wutheringwaves'];
 
 /** state → 徽标文案与配色。没有查过就是 unknown，界面给「检查」按钮。 */
 const PREDOWNLOAD_STATES = {
@@ -1110,9 +1131,10 @@ function predownloadApi() {
   return api.predownload && typeof api.predownload.check === 'function' ? api.predownload : null;
 }
 
-/** 只有这几个内置游戏才有预下载这条链路；自建游戏没有清单可查。 */
+/** 只有登记过预下载链路的游戏才有这条路；自建游戏没有清单可查。 */
 function predownloadWired(game) {
-  return Boolean(game && PREDOWNLOAD_GAMES.includes(game.builtinKey));
+  const caps = state.app && state.app.caps;
+  return Boolean(game && caps && Array.isArray(caps.predownload) && caps.predownload.includes(game.builtinKey));
 }
 
 /**

@@ -1,4 +1,4 @@
-﻿'use strict';
+'use strict';
 
 const fs = require('node:fs');
 const fsp = require('node:fs/promises');
@@ -14,7 +14,11 @@ const { app } = require('electron');
 //      「官方启动器」按钮；升到 10 让 ensureSeedData 把它们补齐。
 // v11：蓝色星原加 B服 / 国际服两条渠道行（2026-11-26 官方已开放，用户确认）。
 //      老存档补渠道行走下面「缺失渠道」那段逻辑，不会动用户已配好的官服行。
-const SEED_VERSION = 11;
+// v12：新增星布谷地（Petit Planet，hyg，2026-12-02 接入，12-04 上线）。
+//      必须升版本：ensureSeedData 开头有 `seedVersion >= SEED_VERSION 就 return` 的闸门，
+//      不升的话老存档永远走不到「补齐缺失内置游戏」那一段 —— 表现就是「代码明明接入了，
+//      界面上却完全没有这款游戏」（实测老存档 seedVersion=11、games 里 9 款、缺 hyg）。
+const SEED_VERSION = 12;
 
 const GENSHIN = `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="800" viewBox="0 0 600 800">
   <defs>
@@ -313,6 +317,60 @@ const BH3 = `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="800" vi
   </g>
 </svg>`;
 
+/*
+ * 星布谷地（Petit Planet）种子封面（2026-12-02 随适配加入）。
+ *
+ * 和其它内置封面同一套路：600x800 竖版占位图，等官方横版主视觉（covers/official-*-clean3）
+ * 通过 getAllGameBasicInfo 的 hyg_cn 类目拿到后会被顶掉（见 main.js 的 BACKGROUND_CATEGORIES）。
+ * 风格按游戏自己的调性来：暖沙色天空 + 谷地弧线 + 一颗悬挂的星，不用米家那套蓝紫。
+ */
+const HYG = `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="800" viewBox="0 0 600 800">
+  <defs>
+    <linearGradient id="hy-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="#1a2233"/><stop offset=".45" stop-color="#31405c"/><stop offset="1" stop-color="#121722"/>
+    </linearGradient>
+    <linearGradient id="hy-hill-a" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="#5c7fa8"/><stop offset="1" stop-color="#2c3f5c"/>
+    </linearGradient>
+    <linearGradient id="hy-hill-b" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="#3f5c80"/><stop offset="1" stop-color="#1f2d42"/>
+    </linearGradient>
+    <linearGradient id="hy-hill-c" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="#2a3a52"/><stop offset="1" stop-color="#141c2a"/>
+    </linearGradient>
+    <linearGradient id="hy-fade" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="#121722" stop-opacity="0"/><stop offset=".7" stop-color="#121722" stop-opacity=".9"/><stop offset="1" stop-color="#121722"/>
+    </linearGradient>
+    <radialGradient id="hy-star" cx=".5" cy=".5" r=".5">
+      <stop stop-color="#ffe9b8"/><stop offset=".55" stop-color="#ffcf76"/><stop offset="1" stop-color="#ffcf76" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="hy-glow" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="26"/></filter>
+  </defs>
+  <rect width="600" height="800" fill="url(#hy-bg)"/>
+  <ellipse cx="300" cy="250" rx="210" ry="150" fill="#8fb4e0" opacity=".14" filter="url(#hy-glow)"/>
+  <g fill="#eaf2ff">
+    <circle cx="92" cy="96" r="1.8" opacity=".7"/><circle cx="470" cy="70" r="1.3" opacity=".55"/>
+    <circle cx="522" cy="182" r="1.6" opacity=".6"/><circle cx="166" cy="196" r="1.1" opacity=".5"/>
+    <circle cx="380" cy="140" r="1" opacity=".45"/><circle cx="248" cy="62" r="1.2" opacity=".5"/>
+    <circle cx="60" cy="248" r="1" opacity=".4"/><circle cx="546" cy="300" r="1.4" opacity=".45"/>
+  </g>
+  <!-- 悬挂的星 -->
+  <circle cx="300" cy="252" r="62" fill="url(#hy-star)" opacity=".5"/>
+  <path d="M300 190 L304.6 240.4 L355 245 L304.6 249.6 L300 300 L295.4 249.6 L245 245 L295.4 240.4 Z" fill="#fff4d6"/>
+  <path d="M300 214 L302.8 242.2 L331 245 L302.8 247.8 L300 276 L297.2 247.8 L269 245 L297.2 242.2 Z" fill="#ffe9b8" opacity=".85"/>
+  <!-- 谷地三层弧线：后景浅、前景深 -->
+  <path d="M-20 470 Q150 372 320 452 T620 436 L620 800 L-20 800 Z" fill="url(#hy-hill-a)" opacity=".78"/>
+  <path d="M-20 552 Q170 470 340 542 T620 522 L620 800 L-20 800 Z" fill="url(#hy-hill-b)" opacity=".9"/>
+  <path d="M-20 646 Q190 578 360 640 T620 616 L620 800 L-20 800 Z" fill="url(#hy-hill-c)"/>
+  <rect y="520" width="600" height="280" fill="url(#hy-fade)"/>
+  <!-- 谷地里的灯火 -->
+  <g fill="#ffdca8">
+    <circle cx="150" cy="612" r="2.4" opacity=".85"/><circle cx="232" cy="586" r="1.8" opacity=".7"/>
+    <circle cx="392" cy="600" r="2.1" opacity=".8"/><circle cx="470" cy="628" r="1.6" opacity=".6"/>
+    <circle cx="300" cy="646" r="2.6" opacity=".9"/>
+  </g>
+</svg>`;
+
 const COVERS = {
   'builtin-genshin.svg': GENSHIN,
   'builtin-starrail.svg': STARRAIL,
@@ -322,6 +380,8 @@ const COVERS = {
   // 2.4.0 合并：明日方舟 / 崩坏3 的内置封面（对方分支同样用 SVG 种子封面）
   'builtin-arknights.svg': ARKNIGHTS,
   'builtin-bh3.svg': BH3,
+  // 2026-12-02：星布谷地（种子封面；官方横版图由 getAllGameBasicInfo 的 hyg_cn 类目补齐）
+  'builtin-hyg.svg': HYG,
 };
 
 const BUILTIN_GAMES = [
@@ -574,6 +634,48 @@ const BUILTIN_GAMES = [
     launchCount: 0,
     playSeconds: 0,
   },
+  {
+    /*
+     * 星布谷地 / Petit Planet（2026-12-02 接入）。
+     *
+     * 米哈游发行，和原神/星铁/绝区零/崩坏3 同一套 HoYoPlay 体系，
+     * 所以安装、更新、修复、硬链接全部复用现成的 sophon 引擎，没另写一套。
+     *
+     * 实测关键值（都可以用官方接口复核，不是猜的）：
+     *   · 官服 hyg_cn    game_id=ERYDdvf0w8  launcher=jGHBHlcOq1
+     *   · 国际服 hyg_global game_id=viiywh5G2H launcher=VYTpXlbWo8
+     *   · 主程序 PetitPlanet.exe（官方 getGameConfigs 的 exe_file_name）
+     *   · 安装目录 PetitPlanet Game（国服 / 国际服同名，官方 installation_dir 字段）
+     *   · 当前 tag=1.0.0，本体 2244 文件 / 13.204 GiB，中文语音 14 文件 / 0.795 GiB
+     *
+     * 没有 B服：三个 B服 launcher 的 getAllGameBasicInfo 都不含 hyg_cn，见 HYG_CHANNELS。
+     *
+     * cover 用内置 SVG 种子图（HYG），startCover 留给官方横版主视觉 ——
+     * hyg_cn 在 hyp_cn_games.json 里有专门的背景类目（BACKGROUND_CATEGORIES 已加），
+     * 拿到后会自动落到 official-hyg-*.webp，命名必须带 clean2/clean3 后缀的规则见
+     * main.js:3572 的清理逻辑，那条链路和崩坏3 完全一样，不需要为它特判。
+     */
+    id: 'builtin-hyg',
+    builtinKey: 'hyg',
+    builtin: true,
+    name: '星布谷地',
+    subtitle: 'Petit Planet',
+    description: '在谷地的四季里打理自己的小星球，看星子从头顶慢慢走过。启动器会自动寻找已经安装的游戏。',
+    version: '',
+    tags: ['休闲', '模拟', '治愈'],
+    target: '',
+    args: '',
+    workDir: '',
+    cover: 'covers/builtin-hyg.svg',
+    accent: '#ffcf76',
+    favorite: false,
+    demo: false,
+    siteUrl: 'https://hyg.mihoyo.com/',
+    createdAt: new Date(Date.now() - 1000 * 60 * 60 * 24 * 4).toISOString(),
+    lastPlayed: null,
+    launchCount: 0,
+    playSeconds: 0,
+  },
 ];
 
 const SERVER_CHANNELS = [
@@ -619,6 +721,21 @@ const NTE_CHANNELS = [
 ];
 
 /**
+ * 星布谷地的服务器谱系（2026-12-02 接入）。
+ *
+ * 只有官服 / 国际服，没有 B服 —— 实测三个 B服 launcher
+ * （umfgRO5gh5 原神 / 6P5gHMNyK3 星铁 / xV0f4r1GT0 绝区零）
+ * 的 getAllGameBasicInfo 各自只返回自己那款游戏，都不含 hyg_cn。
+ * 与崩坏3 的结论一致：B服走 B站自有启动器，不在 HoYoPlay 分发体系里。
+ *
+ * 所以这里不能照抄 SERVER_CHANNELS（那会多出一行永远扫不到、也下不了的 B服）。
+ */
+const HYG_CHANNELS = [
+  ['official', '官服'],
+  ['global', '国际服'],
+];
+
+/**
  * 鸣潮的服务器谱系（2026-11-11 接入库洛官方协议）：
  *   - 国服：官服（库洛）/ B服（B站）—— 两者内容 99.24% 相同，支持硬链接互切
  *   - 国际服：库洛自发行，与国服内容几乎完全不同，只支持直接下载
@@ -654,6 +771,7 @@ function channelsFor(game) {
   if (game.builtinKey === 'neverness') return NTE_CHANNELS;
   if (game.builtinKey === 'wutheringwaves') return KURO_CHANNELS;
   if (game.builtinKey === 'azurpromilia') return AZUR_CHANNELS;
+  if (game.builtinKey === 'hyg') return HYG_CHANNELS;
   return SERVER_CHANNELS;
 }
 

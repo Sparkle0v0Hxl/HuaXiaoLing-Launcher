@@ -57,64 +57,42 @@ const LAUNCHER_ROOTS = [
 /** 获取所有逻辑盘符（动态，不硬编码，避免漏 Y/Z 等盘）。 */
 function listLogicalDrives() {
   try {
-    const out = execFileSync(powershellExe, [
+    const out = execFileSync(powershellExe(), [
       '-NoProfile', '-NonInteractive', '-Command',
       "Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' | Select-Object -ExpandProperty DeviceID",
-    ], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+    ], { encoding: 'utf8', timeout: 5000, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
     return out.split(/\r?\n/).map(s => s.trim()).filter(s => /^[A-Za-z]:$/.test(s));
   } catch {
     return [];
   }
 }
 
-/** 所有逻辑盘符（动态获取，避免硬编码漏盘）。 */
-const DRIVES = listLogicalDrives();
-
-/** 明显无关的系统/依赖目录，跳过以减少全盘扫描开销。 */
-const SKIP_DIRS = new Set([
-  '$recycle.bin', 'system volume information', '$sysstore', '$winreagent',
-  'recovery', 'perflogs', '$quota$', 'windows', 'programdata',
-  'node_modules', '.git', '.svn', 'windowsapps',
-]);
-
-/**
- * 发现蓝色星原官方启动器目录。
- * 不靠目录名、不靠 launcher.exe 文件名（别的游戏也叫 launcher.exe），
- * 而是靠蓝色星原**独有**的 res/app_config.dat（加密渠道身份文件，
- * 只有官方安装才会写入，别的游戏不存在这个文件）来识别。
- * 找到含 res/app_config.dat 的目录，确认里面有 launcher.exe，即为启动器目录。
- * 递归所有逻辑盘，深度限制 MAX_DEPTH 控制开销。
- */
-const MAX_DEPTH = 6;
-function discoverLauncherDirs() {
-  const found = [];
-  const seen = new Set();
-  const add = (dir, exe) => {
-    const key = dir.toLowerCase();
-    if (seen.has(key)) return;
-    seen.add(key);
-    found.push({ dir, exe });
-  };
-  const walk = (root, depth) => {
-    if (depth > MAX_DEPTH) return;
-    let entries = [];
-    try { entries = fs.readdirSync(root, { withFileTypes: true }); } catch { return; }
-    for (const e of entries) {
-      if (!e.isDirectory()) continue;
-      const name = e.name.toLowerCase();
-      if (SKIP_DIRS.has(name)) continue;
-      const dir = path.join(root, e.name);
-      // 识别关键：蓝色星原独有的 res/app_config.dat（别的游戏不会有）
-      if (fs.existsSync(path.join(dir, 'res', 'app_config.dat'))) {
-        const exe = path.join(dir, LAUNCHER_EXE);
-        if (fs.existsSync(exe)) add(dir, exe);
-      }
-      walk(dir, depth + 1);
+/** 按设置、同安装根的版本目录及各盘常见位置查找，不遍历整盘。 */
+function* discoverLauncherDirs(manual = '') {
+  const roots = new Set();
+  if (manual) {
+    yield { exe: manual, dir: path.dirname(manual), manual: true };
+    // 更新后旧版本子目录消失：优先检查同一安装根，不去另一套启动器碰运气。
+    const old = path.dirname(manual);
+    if (/^\d+(?:\.\d+)+$/.test(path.basename(old))) roots.add(path.dirname(old));
+  }
+  for (const root of LAUNCHER_ROOTS) roots.add(root);
+  function* installations(root) {
+    yield root;
+    let versions;
+    try { versions = fs.readdirSync(root, {withFileTypes:true}); } catch { return; }
+    for (const v of versions.filter(x => x.isDirectory() && /^\d+(?:\.\d+)+$/.test(x.name)).sort((a,b) => b.name.localeCompare(a.name,'en',{numeric:true}))) yield path.join(root,v.name);
+  }
+  function* scan(root) {
+    for (const dir of installations(root)) yield {dir, exe:path.join(dir, LAUNCHER_EXE)};
+  }
+  for (const root of roots) yield* scan(root);
+  for (const drive of listLogicalDrives()) for (const parent of ['', 'Games', 'Program Files', 'Program Files (x86)']) {
+    for (const name of ['AzurPromilia','AzurPromilia bilibili','AzurPromilia global']) {
+      const root = path.join(drive+'\\',parent,name);
+      if (!roots.has(root)) yield* scan(root);
     }
-  };
-  for (const root of LAUNCHER_ROOTS) walk(root, 1);
-  for (const drv of DRIVES) walk(drv + '\\', 1);
-  return found;
+  }
 }
 
 function delay(ms) {
@@ -270,6 +248,73 @@ async function connectCdp(wsUrl) {
 }
 
 /**
+ * 判别一个启动器目录属于哪一套（启动器族）。
+ *
+ * 为什么必须判别：`res/app_config.dat` 只说明「这套启动器当前配置成哪个渠道」，
+ * 不能说明它本身是不是国际服那一套。国服官服与 B服 共用一套 manjuu.com 启动器
+ * （只靠 app_config.dat 区分 C000/C001），而国际服是另一套独立程序，asar 里内嵌的
+ * 接口域名是 jimi-global，与国服的 manjuu.com 完全不同。
+ *
+ * 2026-12-04 用户实测：把 C500 的配置写进国服启动器再启动，官方界面直接报
+ * 「初始化失败，请检查网络后重试」—— 因为它拿国际服配置去请求国服域名。
+ * 所以选启动器必须先看族，再谈渠道配置。
+ *
+ * @returns {'global' | 'cn' | ''} 无法读取时返回空串
+ */
+const familyCache = new Map();
+function launcherFamily(dir) {
+  const root = path.resolve(String(dir || ''));
+  if (!root) return '';
+  if (familyCache.has(root)) return familyCache.get(root);
+  let family = '';
+  /*
+   * 注意：路径里含 ".asar"，Electron 的 fs asar 补丁会把它当成归档去解析然后报
+   * ENOENT（实测 family 恒为空）。这里临时置 process.noAsar 让它按普通文件读，
+   * 读完立刻恢复 —— 包在 try/finally 里，不会把这个标志泄漏给其它模块。
+   */
+  const previousNoAsar = process.noAsar;
+  try {
+    process.noAsar = true;
+    const asar = path.join(root, 'resources', 'app.asar');
+    const size = fs.statSync(asar).size;
+    /*
+     * 特征串都落在 asar 尾部几 MB 内（实测 28.9MB 文件，偏移约 28.97MB），
+     * 所以只读最后 4MB 就够；万一将来位置变了，再退回整文件读一次。
+     */
+    const tail = Math.min(4 * 1024 * 1024, size);
+    const fd = fs.openSync(asar, 'r');
+    let text = '';
+    try {
+      const buf = Buffer.alloc(tail);
+      fs.readSync(fd, buf, 0, tail, size - tail);
+      text = buf.toString('latin1');
+    } finally {
+      fs.closeSync(fd);
+    }
+    if (text.includes('jimi-global')) family = 'global';
+    else if (text.includes('manjuu.com')) family = 'cn';
+    if (!family) {
+      const all = fs.readFileSync(asar).toString('latin1');
+      if (all.includes('jimi-global')) family = 'global';
+      else if (all.includes('manjuu.com')) family = 'cn';
+    }
+  } catch {
+    family = '';
+  } finally {
+    process.noAsar = previousNoAsar;
+  }
+  familyCache.set(root, family);
+  return family;
+}
+
+/** 某个渠道号需要哪一套启动器。 */
+function familyForChannel(channelCode) {
+  if (channelCode === 'C500') return 'global';
+  if (channelCode === 'C000' || channelCode === 'C001') return 'cn';
+  return '';
+}
+
+/**
  * 按渠道挑 launcher.exe。
  *
  * 蓝原的每个渠道各有自己的启动器安装（目录里 res/app_config.dat 的 channelCode 不同）。
@@ -282,26 +327,40 @@ async function connectCdp(wsUrl) {
 function findLauncherForChannel(channelCode, customPath) {
   const channels = require('./azur-channel');
   const manual = String(customPath || '').trim();
-  const candidates = manual ? [{ exe: manual, dir: path.dirname(manual) }] : discoverLauncherDirs();
+  const candidates = discoverLauncherDirs(manual);
+  const wantFamily = familyForChannel(channelCode);
+  /*
+   * 两轮查找：
+   *   ① 族对 + 当前配置已经是目标渠道 → 直接可用，最常见；
+   *   ② 族对但配置不是目标渠道 → 也返回它，交给上层（applyChannelToLauncher）
+   *      把配置写回来。否则会出现「国际服启动器只是配置被改成国服了」
+   *      却被判成「没装国际服启动器」的假告警。
+   * 第二轮只收族明确的候选：族读不出来的不能凭配置去猜，保持原行为。
+   */
+  let familyMatchOnly = null;
   for (const item of candidates) {
     try {
       if (path.basename(item.exe).toLowerCase() !== 'launcher.exe' || !fs.statSync(item.exe).isFile()) continue;
+      /*
+       * 先过族这一关：国际服和国服是不同的程序，配置写对也没用。
+       * 族的判别失败（读不到）时放行，交给下面的配置比对兜底，不要凭空拒绝用户已装好的启动器。
+       */
+      const family = launcherFamily(item.dir);
+      if (wantFamily && family && family !== wantFamily) continue;
       const config = fs.readFileSync(path.join(item.dir, 'res', 'app_config.dat'));
       for (const code of ['C000', 'C001', 'C500']) {
         if (channelCode && code !== channelCode) continue;
         const sample = channels.bundledConfigPath(code);
         if (sample && config.equals(fs.readFileSync(sample))) {
-          return { ok: true, ...item, channelCode: code, manual: Boolean(manual) };
+          return { ok: true, ...item, channelCode: code, family, manual: Boolean(item.manual) };
         }
       }
-      if (!manual) {
-        const info = channels.readChannelCode(item.dir, channels.loadCutils(item.dir));
-        if (info?.channelCode && (!channelCode || info.channelCode === channelCode)) {
-          return { ok: true, ...item, channelCode: info.channelCode };
-        }
+      if (!familyMatchOnly && wantFamily && family === wantFamily) {
+        familyMatchOnly = { ok: true, ...item, channelCode: '', family, manual: Boolean(item.manual), needsConfig: true };
       }
     } catch { /* 无法读取的候选继续检查下一项 */ }
   }
+  if (familyMatchOnly) return familyMatchOnly;
   /*
    * 找不到时按渠道给不同提示。
    *
@@ -333,6 +392,95 @@ function findLauncherForChannel(channelCode, customPath) {
  * @param {(msg:string)=>void} [options.onLog]
  * @returns {Promise<{ok:boolean, pid?:number, via?:string, error?:string, reason?:string}>}
  */
+/*
+ * 官方启动器的「装了没有」完全看注册表：init() 里
+ *   this.regPath = `SOFTWARE\\${c.b8}\\${gameId}_${channelCode}`
+ *   this.rootPath = getRegedit(HKCU, this.regPath, 'Path')
+ * Path 为空就认定未安装，直接跳到「选择安装目录 + 下载 82GB」。
+ *
+ * 花筱灵自己生成的硬链接运行时（G:\VelaRuntimes\...）官方并不知道，
+ * 所以换台机器/换渠道后注册表里经常没有这条 Path，用户看到的就是
+ * 「明明装好了，启动器却要我重新下」。这里只补「空或已失效」的情况，
+ * 已经有有效路径时一律不碰（也就不会覆盖用户真实的安装位置）。
+ */
+const AZUR_REG_KEYS = {
+  C000: 'SOFTWARE\\AzurPromilia\\35_C000',
+  C001: 'SOFTWARE\\AzurPromilia\\35_C001',
+  C500: 'SOFTWARE\\Azurpromilia_TC\\43_C500',
+};
+
+function readRegString(keyPath, name) {
+  try {
+    const out = execFileSync('reg', ['query', `HKCU\\${keyPath}`, '/v', name], {
+      encoding: 'utf8',
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+    const line = String(out || '')
+      .split(/\r?\n/)
+      .find((item) => new RegExp(`\\s${name}\\s+REG_`, 'i').test(item));
+    if (!line) return '';
+    return line.trim().replace(/^.*\sREG_[A-Z_]+\s+/, '').trim();
+  } catch {
+    return '';
+  }
+}
+
+function writeRegString(keyPath, name, value) {
+  try {
+    execFileSync('reg', ['add', `HKCU\\${keyPath}`, '/v', name, '/t', 'REG_SZ', '/d', String(value), '/f'], {
+      windowsHide: true,
+      stdio: 'ignore',
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function ensureInstallRegistry(channelCode, runtimeRoot, onLog = () => {}) {
+  const keyPath = AZUR_REG_KEYS[String(channelCode || '').toUpperCase()];
+  if (!keyPath || !runtimeRoot) return { touched: false };
+  /* 目录不像完整安装就别写，否则官方反而会认为是坏的安装、触发修复下载 */
+  const indexPath = path.join(runtimeRoot, '_index', 'version');
+  let complete = false;
+  try {
+    complete = fs.existsSync(path.join(runtimeRoot, 'AzurPromilia.exe')) && fs.existsSync(indexPath);
+  } catch {
+    complete = false;
+  }
+  if (!complete) {
+    onLog(`[azur] 注册表未补写：${runtimeRoot} 不像完整安装目录`);
+    return { touched: false };
+  }
+  const current = readRegString(keyPath, 'Path');
+  let currentOk = false;
+  if (current) {
+    try {
+      currentOk = fs.existsSync(path.join(current, 'AzurPromilia.exe'));
+    } catch {
+      currentOk = false;
+    }
+  }
+  if (currentOk) return { touched: false };
+  let info = {};
+  try {
+    info = JSON.parse(fs.readFileSync(indexPath, 'utf8')) || {};
+  } catch {
+    info = {};
+  }
+  const done = writeRegString(keyPath, 'Path', runtimeRoot);
+  if (info.version) writeRegString(keyPath, 'Version', info.version);
+  if (info.versionName) writeRegString(keyPath, 'VersionName', info.versionName);
+  writeRegString(keyPath, 'Exe', 'AzurPromilia.exe');
+  onLog(
+    done
+      ? `[azur] 已把 ${channelCode} 的安装路径补写进注册表：${runtimeRoot}`
+      : `[azur] 注册表补写失败（${channelCode}），官方启动器可能仍认为未安装`
+  );
+  return { touched: done };
+}
+
 async function launchViaAzurLauncher(options = {}) {
   const onProgress = typeof options.onProgress === 'function' ? options.onProgress : () => {};
   const onLog = typeof options.onLog === 'function' ? options.onLog : () => {};
@@ -340,6 +488,15 @@ async function launchViaAzurLauncher(options = {}) {
   /* 按目标渠道挑启动器：官服/B服 是两个独立安装，挑错就会「切了 B服 却起官服」 */
   const found = findLauncherForChannel(options.channelCode, options.customLauncher);
   if (!found.ok) return { ok: false, error: found.error };
+
+  /* 让官方启动器认到花筱灵已经备好的运行时，避免「明明装了却要重下」 */
+  if (options.runtimeRoot) {
+    try {
+      ensureInstallRegistry(options.channelCode, options.runtimeRoot, onLog);
+    } catch (error) {
+      onLog(`[azur] 注册表补写异常：${error.message}`);
+    }
+  }
 
   /* 已经有一套在跑就别重复拉 */
   if (pidsOf(GAME_PROCESS).length) {
@@ -540,6 +697,7 @@ module.exports = {
   findLauncher,
   findLauncherForChannel,
   launchViaAzurLauncher,
+  ensureInstallRegistry,
   probeAzurState,
   LAUNCHER_ROOTS,
 };

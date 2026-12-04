@@ -112,11 +112,18 @@ function channelToCode(channel) {
 }
 
 /** 两个渠道共用设置指定或自动发现的首个可用启动器。 */
-function resolveLauncher(settings = {}) {
+function resolveLauncher(settings = {}, channel = '') {
   const dir = String(settings.azurLauncherDir || '').trim();
   const manual = String(settings.azurLauncherExe || '').trim() ||
     (dir ? path.join(dir, 'launcher.exe') : '');
-  return require('./azur-launcher').findLauncherForChannel('', manual);
+  /*
+   * 给了 channel 就按渠道号挑：国际服 C500 与国服 C000/C001 是两套完全不同的
+   * 启动器程序（asar 内嵌接口域分别是 jimi-global / manjuu.com），只看
+   * res/app_config.dat 会挑到「同一台机器上先被发现的那套」，把国际服配置
+   * 写进国服启动器后启动必然报「初始化失败，请检查网络」。
+   */
+  const code = channel ? channelToCode(channel) : '';
+  return require('./azur-launcher').findLauncherForChannel(code, manual);
 }
 
 function pickLauncherDir() {

@@ -59,6 +59,86 @@ const { installPostartIpc } = require('./postart-ipc');
 const { installHoyolabIpc } = require('./hoyolab-ipc');
 // 主题包：一个包 = userData/art-pack/<id>/ 目录，带 theme.json（名字/皮肤/强调色/配色）。
 // 图片名单、包 id 校验、配色白名单、资源回落顺序全在这个模块里，主进程与渲染层共用同一份口径。
+/*
+ * 路径 / 注册表 / 封面 URL（P3 第 1 块拆出，2026-12-02）。
+ * 这批函数不读本文件的模块级可变状态，所以能整体搬走。
+ * 实现逐字照搬，唯一改动是 userData 由 setUserDataAccessor 注入 ——
+ * path-probe 刻意不 require('electron')，以便被纯 Node 脚本直接加载测试。
+ */
+const {
+  targetExists,
+  targetExistsCached,
+  pathExists,
+  pathExistsCached,
+  expandEnv,
+  checkPath,
+  decodeWindowsOutput,
+  registryValues,
+  clearRegistryCache,
+  pathsOverlap,
+  coverUrl,
+  startCoverUrlOf,
+  externalLinkSources,
+  setUserDataAccessor,
+  targetExistsCache,
+  pathExistsCache,
+  REGISTRY_QUERY_TIMEOUT,
+} = require('./path-probe');
+
+/*
+ * 官方公告抓取（P3 拆出，实现逐字照搬）。
+ */
+const {
+  htmlText,
+  fetchHoyoNotices,
+  fetchEndfieldNotices,
+  fetchNevernessNotices,
+  fetchArknightsNotices,
+  fetchBh3Content,
+  fetchBh3Notices,
+  fetchKuroNotices,
+  azurSignHeaders,
+  fetchAzurNotices,
+  fetchGameNotices,
+  BROWSER_UA,
+  BH3_GAME_CONTENT_URL,
+  AZUR_API_BASE,
+  AZUR_NOTICE_GAME_ID,
+  NOTICE_CACHE_TTL,
+  noticeCache,
+  BASIC_GAME_IDS,
+  NOTICE_GAME_KEYS,
+} = require('./notices');
+
+/*
+ * 启动页视频缓存（P3 拆出，实现逐字照搬）。
+ */
+const {
+  sniffVideoExtension,
+  cacheStartVideo,
+  extractStartVideo,
+  fetchEndfieldStartVideo,
+  findFileByName,
+  findNevernessStartVideo,
+  pickAzurStartVideo,
+  PLAYLIST_CACHE_MAX_COVER,
+  PLAYLIST_CACHE_MAX_ITEMS,
+  setUserDataAccessor: setNoticesUserData,
+} = require('./start-video');
+
+/*
+ * 权限探测与提权（P3 拆出，实现逐字照搬）。
+ */
+const {
+  probeElevation,
+  readIntegrityLevel,
+  probeElevationByPowershell,
+  spawnElevatedSelf,
+  startWithShellExecute,
+  psQuote,
+  setDeps: setelevationDeps,
+} = require('./elevation');
+
 const themePack = require('./theme-pack');
 const endfieldOfficial = require('./endfield-official');
 const { installThemePackIpc, syncActive: syncActiveThemePack } = require('./theme-pack-ipc');
@@ -149,6 +229,7 @@ const {
   parseSharedPlaylistLink,
 } = require('./music-playlists');
 const gameFeatures = require('./game-features');
+const gameRegistry = require('./game-registry');
 const miyoushe = require('./miyoushe-login');
 const pluginHost = require('./plugin-host');
 const postArt = require('./post-art');
@@ -351,6 +432,33 @@ protocol.registerSchemesAsPrivileged([
     scheme: 'hxl-art',
     privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true },
   },
+  {
+    /*
+     * 应用页面源（hxl-app://）。
+     *
+     * 存在的理由只有一个：ES Module。
+     * 页面现在跑在 file:// 下，origin 是 null，而模块加载走 CORS，
+     * null origin 一律被拒 —— 实测 import('./x.js') 会报
+     * "Failed to fetch dynamically imported module"。
+     * standard + corsEnabled 是模块加载的充分条件（对照 hxl-audio）。
+     *
+     * 目前只注册协议、预留能力，index.html 仍走 loadFile，
+     * 也就是这条路径暂时没有任何调用方 —— 不影响现状。
+     */
+    scheme: 'hxl-app',
+    privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true },
+  },
+  {
+    /*
+     * 用户数据源（hxl-data://）：封面、背景视频、音乐缓存。
+     *
+     * 页面从 file:// 换到 hxl-app:// 之后，浏览器不再允许加载 file:// 资源
+     * （Not allowed to load local resource），封面全挂。所以数据目录也要协议化。
+     * 需要 corsEnabled：前端有 fetch() 取封面再画进 canvas 的路径（去字/取色）。
+     */
+    scheme: 'hxl-data',
+    privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true },
+  },
 ]);
 
 if (process.argv.includes('--safe-mode')) {
@@ -446,48 +554,6 @@ function storyResourcesEnabled(game, server) {
   return store.data?.settings?.includeStoryResources === true;
 }
 
-/**
- * 同一台机器上别的渠道 / 别的目录的同一款游戏客户端 —— 可以当硬链接的源。
- *
- * 为什么需要：官方同一个构建产物的资源包是逐字节相同的。官服原神已经更到 7.2、
- * 国际服还停在 7.1 时，更新国际服要用的新文件其实已经躺在官服目录里了，直接
- * 硬链接过来就等于 0 下载，不必再为同一份内容走一遍网络。
- *
- * 只收「目录里确实有 exe」的行：路径被删掉 / 移动过的残留行不能当源，
- * 否则每次更新都要白白 stat 几千个不存在的路径。
- */
-function externalLinkSources(game, server, targetRoot) {
-  const target = targetRoot ? path.resolve(targetRoot).toLowerCase() : '';
-  const out = [];
-  const seen = new Set();
-  /*
-   * 明日方舟的 Yostar 三区（EN / JP / KR）和国服是**两套完全独立的客户端**：
-   * 不仅 arknights.exe 不同，连 streamingassets 下同名 .ab 的内容都不一样
-   * （实测 EN↔JP 有 421 个同路径不同哈希的文件）。把它们当硬链接源会做出
-   * 「壳是国服、资源是日服」的混合体，所以这两个方向都要切断：
-   *   · 目标是 Yostar 区 → 不拿国服 / B服 / 其它区当源
-   *   · 目标是国服 / B服 → 不拿 Yostar 区当源
-   * 同区之间（EN↔JP↔KR）也不当源：真要省空间得按 CRC64 逐文件比对，
-   * 那是另一套镜像方案，不在当前「先跑通三区接入」的范围内。
-   */
-  const targetIsYostar = game.builtinKey === 'arknights' && yostarPacks.isYostarChannel(server.channel);
-  for (const item of game.servers || []) {
-    if (item.id === server.id) continue;
-    if (!item.root || !item.path || !targetExists(item.path)) continue;
-    if (game.builtinKey === 'arknights') {
-      const itemIsYostar = yostarPacks.isYostarChannel(item.channel);
-      if (targetIsYostar || itemIsYostar) continue;
-    }
-    const root = path.resolve(item.root);
-    const key = root.toLowerCase();
-    if (!key || key === target || seen.has(key)) continue;
-    if (!fs.existsSync(root)) continue;
-    // 官服 / B服 共用同一个目录是正常玩法，同一根目录只当一次源
-    seen.add(key);
-    out.push(root);
-  }
-  return out;
-}
 
 let portableRoot = '';
 let portableData = '';
@@ -1293,9 +1359,6 @@ function createStore() {
  * accounts 用来防串号：换了账号登录，账号标识对不上的那一组直接丢弃。
  */
 const PLAYLIST_CACHE_PLATFORMS = ['netease', 'qq', 'kugou', 'kuwo'];
-// 单平台最多缓存多少张歌单；封面 URL 超过这个长度（内联 base64）就不存了，卡片退回默认图标
-const PLAYLIST_CACHE_MAX_ITEMS = 600;
-const PLAYLIST_CACHE_MAX_COVER = 512;
 
 let playlistCacheStore = null;
 
@@ -1352,97 +1415,31 @@ function slimCachedPlaylists(group) {
   };
 }
 
-function coverUrl(cover) {
-  if (!cover) return null;
-  if (/^(data:|https?:)/i.test(cover)) return cover;
-  try {
-    return pathToFileURL(path.isAbsolute(cover) ? cover : path.join(app.getPath('userData'), cover)).href;
-  } catch {
-    return null;
-  }
-}
 
 /* 启动页背景专用 URL：带上文件 mtime 做版本号。
    去字图（-clean3）是后台异步生成的，文件名固定不变；如果前端在文件生成前
    就已经把同一个 URL 加载失败过，Chromium 会一直沿用那次失败状态，
    即使文件后来写好了也不会重试 —— 表现就是启动页背景全黑。
    拼上 mtime 后文件一更新 URL 就变，前端自然会重新拉取。 */
-function startCoverUrlOf(cover) {
-  const base = coverUrl(cover);
-  if (!base) return base;
-  if (/^(data:|https?:)/i.test(cover)) return base;
-  try {
-    const absolute = path.isAbsolute(cover) ? cover : path.join(app.getPath('userData'), cover);
-    const stat = fs.statSync(absolute);
-    return `${base}?v=${Math.round(stat.mtimeMs)}`;
-  } catch {
-    return base;
-  }
-}
 
-function targetExists(target) {  if (!target) return false;
-  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(target)) return true;
-  try {
-    return fs.statSync(target).isFile();
-  } catch {
-    return false;
-  }
-}
 
-// 展示派生字段专用：同一路径 1.5 秒内不重复 statSync，避免每次推状态
-// 都对外接盘/网络盘做几十次同步 stat。实时校验（选路径、启动前）仍走
-// targetExists()，不要替换那 34 处。
-const targetExistsCache = new Map();
-function targetExistsCached(target) {
-  if (!target) return false;
-  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(target)) return true;
-  const now = Date.now();
-  const hit = targetExistsCache.get(target);
-  if (hit && now - hit.at < 1500) return hit.value;
-  const value = targetExists(target);
-  targetExistsCache.set(target, { at: now, value });
-  if (targetExistsCache.size > 200) targetExistsCache.clear();
-  return value;
-}
-/*
- * 「这个路径还在不在」——文件或目录都算。
- *
- * targetExists() 只认文件（isFile），它服务的是「启动程序 exe 在不在」这个问题，
- * 那 30 多处调用都靠这个语义。但 server.root 是**目录**，拿 targetExists 去测它
- * 恒为 false，界面就会把「好好的独立客户端目录」说成「目录已不在（被删除或移动过）」，
- * 用户生成完 B服 一看就以为失败了。目录存活性必须单独有判据。
- */
-function pathExists(target) {
-  if (!target) return false;
-  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(target)) return true;
-  try {
-    fs.statSync(target);
-    return true;
-  } catch {
-    return false;
-  }
-}
 
-const pathExistsCache = new Map();
-function pathExistsCached(target) {
-  if (!target) return false;
-  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(target)) return true;
-  const now = Date.now();
-  const hit = pathExistsCache.get(target);
-  if (hit && now - hit.at < 1500) return hit.value;
-  const value = pathExists(target);
-  pathExistsCache.set(target, { at: now, value });
-  if (pathExistsCache.size > 200) pathExistsCache.clear();
-  return value;
-}
 
 /*
  * 米哈游四款（原神 / 星铁 / 绝区零 / 崩3）切服时由 prepare*Runtime 生成的
  * 独立硬链接运行时，落在 <盘>:\VelaRuntimes\<game>\<channel>，是完整客户端、
  * 不是「资源替换包」。终末地也在 VelaRuntimes 下，但它有自己那一整套
  * endfieldChannelOf / isEndfieldRuntimeDir 链路，这里绝不碰终末地。
+ *
+ * 2026-12-02：星布地接进来时一并加进来 —— 它在 game-channels.js 里
+ * link 是放行的（官服 ↔ 国际服 可硬链接互铺），走的就是这条
+ * prepare*Runtime 链路；漏加会得到一个「生成出来的运行时自己认不出、
+ * 下次启动还被标成需要重建」的循环，正是下面那段注释记着的 P1-2。
  */
-const MIHOYO_RUNTIME_KEYS = ['genshin', 'starrail', 'zzz', 'bh3'];
+/* 米哈游系（HoYoPlay 发布）的游戏键。
+   名单已收进 electron/game-registry.js，这里只保留一个具名别名，
+   免得全文几十处调用点都要改 —— 但新增游戏必须改 game-registry，不要改这里。 */
+const MIHOYO_RUNTIME_KEYS = gameRegistry.gamesWith('channelProbe');
 
 /*
  * 这个目录是不是米哈游四款切服生成的独立硬链接运行时。
@@ -1762,11 +1759,48 @@ const GAME_DETECTION = {  genshin: {
     // 第三层递归扫盘的独有标志文件（见 discoverGameByMarkers）
     markers: ['AzurPromiliaBase.dll'],
   },
+  /*
+   * 星布谷地 / Petit Planet（2026-12-02 接入）。
+   *
+   * exe 与安装目录名都不是猜的，取自官方 getGameConfigs：
+   *   exe_file_name      = "PetitPlanet.exe"
+   *   installation_dir   = "PetitPlanet Game"（国际服同名字段也是这个）
+   *   game_log_gen_dir   = %userprofile%/AppData/LocalLow/miHoYo/星布谷地（国服）
+   *                        %userprofile%/AppData/LocalLow/miHoYo/PetitPlanet（国际服）
+   *
+   * 注册表：米家游戏都挂在 HKCU\Software\miHoYo\<中文名> 下，
+   * 「星布谷地」是国服注册名，Petit Planet 是国际服名 —— 两种都收，
+   * 再加上 HoYoPlay 自己的 HYP 键（它记录各游戏的实际安装路径）。
+   *
+   * paths 里 bh3 那套「官方安装器按 game_biz 命名」的经验同样适用：
+   * HoYoPlay 装出来就是盘根目录下的 hyg_cn / hyg_global。
+   */
+  hyg: {
+    exe: 'PetitPlanet.exe',
+    registry: [
+      'HKCU\\Software\\miHoYo\\星布谷地',
+      'HKCU\\Software\\miHoYo\\Petit Planet',
+      'HKLM\\SOFTWARE\\miHoYo\\星布谷地',
+      'HKLM\\SOFTWARE\\WOW6432Node\\miHoYo\\星布谷地',
+      'HKCU\\Software\\miHoYo\\HYP',
+    ],
+    paths: [
+      'PetitPlanet Game\\PetitPlanet.exe',
+      'Petit Planet Game\\PetitPlanet.exe',
+      '星布谷地\\PetitPlanet.exe',
+      'miHoYo\\PetitPlanet Game\\PetitPlanet.exe',
+      'HoYoPlay\\games\\PetitPlanet Game\\PetitPlanet.exe',
+      'Games\\PetitPlanet Game\\PetitPlanet.exe',
+      // 官方安装器按 game_biz 命名（同崩坏3 的 bh3_cn / bh3_global）
+      'hyg_cn\\PetitPlanet.exe',
+      'hyg_global\\PetitPlanet.exe',
+    ],
+    relative: ['PetitPlanet.exe'],
+    // 第三层递归扫盘的独有标志文件（见 discoverGameByMarkers）
+    markers: ['pkg_version'],
+  },
 };
 
-function expandEnv(value) {
-  return String(value || '').replace(/%([^%]+)%/g, (match, name) => process.env[name] || match);
-}
 
 const OFFICIAL_SITES = {
   genshin: 'https://ys.mihoyo.com/',
@@ -1780,10 +1814,11 @@ const OFFICIAL_SITES = {
   wutheringwaves: 'https://www.kurogames.com/',
   // 蓝色星原：旅谣官网（蛮啾 / 上海蛮奈网络科技，2026-11-26 接入）
   azurpromilia: 'https://azurpromilia.manjuu.com/',
+  // 星布谷地（2026-12-02 接入）。米游社专区是 www.miyoushe.com/planet/（公告链接实测落在这里），
+  // 但「打开官网」按惯例给游戏官网本身。
+  hyg: 'https://hyg.mihoyo.com/',
 };
 
-const BROWSER_UA =
-  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
 const OFFICIAL_BG_ENDPOINTS = [
   'https://autopatch.amarea.cn/hoyoplay_background/hyp_cn_games.json',
@@ -1797,284 +1832,24 @@ const BACKGROUND_CATEGORIES = {
   // 2.4.0 合并：崩坏3 背景随官方版本走（hyp_cn_games.json 里的 bh3_cn 类目），
   // latestBackground 的回退链路会自动取到它
   bh3: 'bh3_cn',
+  // 2026-12-02：星布谷地，官方 hyp_cn_games.json 里确有 hyg_cn 类目
+  //（实测该接口返回 6 个类目：hyg/abc/nap/hkrpg/hk4e/bh3，其中 hyg_cn 有 1 张 2560x1440 横版图）
+  hyg: 'hyg_cn',
 };
 
-const BASIC_GAME_IDS = {
-  genshin: '1Z8W5NHUQb',
-  starrail: '64kMb5iAWu',
-  zzz: 'x6znKlJ0xK',
-};
 
-// 2.4.0 合并：明日方舟接入官网公告（ak.hypergryph.com）
-// 2.4.x 增量：崩坏3 接入 HoYoPlay 官方启动器内容接口（hyp-api.mihoyo.com），
-// getGameContent 的 posts 就是启动器里的公告，banners 是轮播大图。
-// 2.10.x 增量：鸣潮（库洛），公告来自 kurobbs + 国际服 ArticleMenu。
-// 缺表时下面用 store.data.games 的 builtinKey 动态兜底，但显式列上更稳：
-// 游戏记录还没建（新用户首次启动）时也要能拿到公告。
-const NOTICE_GAME_KEYS = ['genshin', 'starrail', 'zzz', 'endfield', 'neverness', 'arknights', 'bh3', 'wutheringwaves', 'azurpromilia'];
-const NOTICE_CACHE_TTL = 5 * 60 * 1000;
-const noticeCache = new Map();
 
-function htmlText(value) {
-  return String(value ?? '')
-    .replace(/<br\s*\/?>/gi, ' ')
-    .replace(/<[^>]+>/g, ' ')
-    .replace(/&#x([0-9a-f]+);/gi, (match, code) => {
-      try {
-        return String.fromCodePoint(parseInt(code, 16));
-      } catch {
-        return match;
-      }
-    })
-    .replace(/&#(\d+);/g, (match, code) => {
-      try {
-        return String.fromCodePoint(Number(code));
-      } catch {
-        return match;
-      }
-    })
-    .replace(/&nbsp;/gi, ' ')
-    .replace(/&quot;/gi, '"')
-    .replace(/&#39;|&apos;/gi, "'")
-    .replace(/&lt;/gi, '<')
-    .replace(/&gt;/gi, '>')
-    .replace(/&amp;/gi, '&')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
 
-async function fetchHoyoNotices(gameKey) {
-  const gameId = BASIC_GAME_IDS[gameKey];
-  if (!gameId) return [];
-  const endpoints = [
-    ['https://hyp-api.mihoyo.com/hyp/hyp-connect/api', 'jGHBHlcOq1'],
-    ['https://sg-hyp-api.hoyoverse.com/hyp/hyp-connect/api', 'VYTpXlbWo8'],
-  ];
-  for (const [base, launcherId] of endpoints) {
-    try {
-      const response = await fetch(
-        `${base}/getGameContent?launcher_id=${launcherId}&language=zh-cn&game_id=${gameId}`,
-        {
-          headers: { 'user-agent': BROWSER_UA, accept: 'application/json' },
-          signal: AbortSignal.timeout(15000),
-        }
-      );
-      if (!response.ok) continue;
-      const json = await response.json();
-      const posts = json.data?.content?.posts;
-      if (!Array.isArray(posts)) continue;
-      return posts
-        .filter((post) => post?.title && post?.link)
-        .slice(0, 8)
-        .map((post) => ({
-          title: String(post.title),
-          link: String(post.link),
-          date: String(post.date || ''),
-          type: String(post.type || ''),
-        }));
-    } catch {
-      /* try the other launcher channel */
-    }
-  }
-  return [];
-}
 
-async function fetchEndfieldNotices() {
-  const response = await fetch('https://endfield.hypergryph.com/', {
-    headers: { 'user-agent': BROWSER_UA, accept: 'text/html,application/xhtml+xml' },
-    signal: AbortSignal.timeout(15000),
-  });
-  if (!response.ok) return [];
-  const html = await response.text();
-  const items = [];
-  const seen = new Set();
-  for (const anchor of html.matchAll(/<a\b([^>]*)>/gi)) {
-    const attrs = anchor[1];
-    const href = (attrs.match(/\bhref="([^"]+)"/i) || [])[1];
-    const label = (attrs.match(/\baria-label="([^"]+)"/i) || [])[1];
-    if (!href || !label || !/^\/news\/\d+$/.test(href)) continue;
-    const link = new URL(href, 'https://endfield.hypergryph.com/').href;
-    if (seen.has(link)) continue;
-    seen.add(link);
-    items.push({ title: htmlText(label), link, date: '', type: '公告' });
-    if (items.length >= 8) break;
-  }
-  return items;
-}
 
-async function fetchNevernessNotices() {
-  const pages = [
-    'https://yh.wanmei.com/news/gamebroad/index.html',
-    'https://yh.wanmei.com/news/gamebroad/index1.html',
-  ];
-  const items = [];
-  const seen = new Set();
-  for (const page of pages) {
-    try {
-      const response = await fetch(page, {
-        headers: { 'user-agent': BROWSER_UA, accept: 'text/html,application/xhtml+xml' },
-        signal: AbortSignal.timeout(15000),
-      });
-      if (!response.ok) continue;
-      const html = await response.text();
-      for (const anchor of html.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/gi)) {
-        const href = (anchor[1].match(/\bhref="([^"]+)"/i) || [])[1];
-        if (!href || !/^\/news\/gamebroad\/\d+\/\d+\.html$/.test(href)) continue;
-        const inner = anchor[2];
-        const title = (inner.match(/<h2[^>]*class="[^"]*title[^"]*"[^>]*>([\s\S]*?)<\/h2>/i) || [])[1];
-        if (!title) continue;
-        const date = (inner.match(/<p[^>]*class="[^"]*date[^"]*"[^>]*>([\s\S]*?)<\/p>/i) || [])[1];
-        const type = (inner.match(/<p[^>]*class="[^"]*type[^"]*"[^>]*>([\s\S]*?)<\/p>/i) || [])[1];
-        const link = new URL(href, 'https://yh.wanmei.com').href;
-        if (seen.has(link)) continue;
-        seen.add(link);
-        items.push({
-          title: htmlText(title),
-          link,
-          date: htmlText(date || ''),
-          type: htmlText(type || '公告'),
-        });
-        if (items.length >= 8) break;
-      }
-    } catch {
-      /* try the next page */
-    }
-    if (items.length >= 8) break;
-  }
-  return items;
-}
 
-// 2.4.0 合并自对方分支：明日方舟官网公告（ak.hypergryph.com/news）
-async function fetchArknightsNotices() {
-  /* 官网是 Next.js App Router，新闻列表藏在 self.__next_f.push 的 Flight 数据里，
-     结构为 initialData.LATEST.list[{cid,tab,title,displayTime,...}]，tab 0=公告 1=活动 2=资讯 */
-  const response = await fetch('https://ak.hypergryph.com/news', {
-    headers: { 'user-agent': BROWSER_UA, accept: 'text/html,application/xhtml+xml' },
-    signal: AbortSignal.timeout(15000),
-  });
-  if (!response.ok) return [];
-  const html = await response.text();
-  const flight = [...html.matchAll(/self\.__next_f\.push\(([\s\S]*?)\)<\/script>/g)]
-    .map((chunk) => chunk[1])
-    .join('\n');
-  if (!flight) return [];
-  /* Flight 载荷里 JSON 被多包了一层转义，先还原再定位数组 */
-  const plain = flight.split('\\"').join('"').split('\\\\').join('\\');
-  const anchor = plain.indexOf('"initialData":');
-  if (anchor < 0) return [];
-  const listKey = plain.indexOf('"list":[', anchor);
-  if (listKey < 0) return [];
-  const start = plain.indexOf('[', listKey);
-  let depth = 0;
-  let end = -1;
-  for (let index = start; index < plain.length; index += 1) {
-    const char = plain[index];
-    if (char === '[') depth += 1;
-    else if (char === ']') {
-      depth -= 1;
-      if (depth === 0) {
-        end = index;
-        break;
-      }
-    }
-  }
-  if (start < 0 || end < 0) return [];
-  let entries = [];
-  try {
-    entries = JSON.parse(plain.slice(start, end + 1));
-  } catch {
-    return [];
-  }
-  if (!Array.isArray(entries)) return [];
-  const labels = { 0: '公告', 1: '活动', 2: '资讯' };
-  const items = [];
-  const seen = new Set();
-  for (const entry of entries) {
-    const cid = String(entry?.cid || '').trim();
-    const title = htmlText(entry?.title || '');
-    if (!cid || !title || seen.has(cid)) continue;
-    seen.add(cid);
-    const seconds = Number(entry?.displayTime) || 0;
-    const date = seconds ? new Date(seconds * 1000) : null;
-    const dateText =
-      date && !Number.isNaN(date.getTime())
-        ? `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
-        : '';
-    items.push({
-      title,
-      link: `https://ak.hypergryph.com/news/${cid}`,
-      date: dateText,
-      type: labels[Number(entry?.tab)] || '公告',
-    });
-    if (items.length >= 8) break;
-  }
-  return items;
-}
 
-/*
- * 2.4.x 增量：崩坏3 走 HoYoPlay 官方启动器内容接口（米哈游官方、bh3 官服）。
- *   GET getGameContent?launcher_id=jGHBHlcOq1&game_id=osvnlOc0S8&language=zh-cn
- * 实测返回：
- *   - data.content.banners[]：4 项，image.url 是官方启动器轮播大图
- *     （launcher-webstatic.mihoyo.com），image.link 是米游社文章；
- *   - data.content.posts[]：5 项 {title, link, date("10/20"), type}，即公告；
- *   - 没有 background_video 字段；动态背景视频由 getAllGameBasicInfo
- *     （officialBackgrounds，见 start-artwork.js）的 bh3_cn 条目提供。
- */
-const BH3_GAME_CONTENT_URL =
-  'https://hyp-api.mihoyo.com/hyp/hyp-connect/api/getGameContent?launcher_id=jGHBHlcOq1&game_id=osvnlOc0S8&language=zh-cn';
 const BH3_BANNER_REFERER = 'https://hyp.mihoyo.com/';
 
-/* 拉取崩坏3启动器内容；带 UA 与超时，任何失败静默返回 null（启动页不受影响） */
-async function fetchBh3Content() {
-  try {
-    const response = await fetch(BH3_GAME_CONTENT_URL, {
-      headers: { 'user-agent': BROWSER_UA, accept: 'application/json' },
-      signal: AbortSignal.timeout(15000),
-    });
-    if (!response.ok) return null;
-    const json = await response.json();
-    return json.data?.content || null;
-  } catch {
-    return null;
-  }
-}
 
 /* 公告列表：posts -> {title, link, date, type}。
    date 只有「10/20」月/日，补当前年份（跨年后比今天晚超过 60 天按上一年算），
    前端 noticeDate 才能解析出完整日期。 */
-async function fetchBh3Notices() {
-  const content = await fetchBh3Content();
-  const posts = content?.posts;
-  if (!Array.isArray(posts)) return [];
-  const now = new Date();
-  const fullDate = (text) => {
-    const match = String(text || '').match(/^(\d{1,2})\/(\d{1,2})$/);
-    if (!match) return String(text || '');
-    let year = now.getFullYear();
-    const month = Number(match[1]);
-    const day = Number(match[2]);
-    if (new Date(year, month - 1, day).getTime() - now.getTime() > 60 * 24 * 3600 * 1000) {
-      year -= 1;
-    }
-    return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-  };
-  const typeLabels = {
-    POST_TYPE_ANNOUNCE: '公告',
-    POST_TYPE_ACTIVITY: '活动',
-    POST_TYPE_INFO: '资讯',
-    POST_TYPE_POST: '资讯',
-  };
-  return posts
-    .filter((post) => post?.title && post?.link)
-    .slice(0, 8)
-    .map((post) => ({
-      title: String(post.title),
-      link: String(post.link),
-      date: fullDate(post.date),
-      type: typeLabels[String(post.type || '')] || String(post.type || '公告'),
-    }));
-}
 
 /* 从 banners 里挑启动页背景图：按序取第一张 HEAD 校验通过的
    （官方启动器轮播大图本身就是启动器背景用途，无宽高字段，只能逐张验）。 */
@@ -2252,60 +2027,6 @@ async function pickKuroCover() {
   return '';
 }
 
-/*
- * 鸣潮启动页动态背景：官网 MainMenu.json → pcTopPicture.backgroundVideo（mp4，
- * 实测 29.4MB / 200）。与卡片封面 coverImage 同源，但官网 og:image 不是它，
- * 必须单独取。走 ensureAnimatedStartBackgrounds → cacheStartVideo 落到 backgrounds/。
- */
-/**
- * 蓝色星原启动页动态背景（2026-11-26 接入）。
- *
- * 官网是 SPA，视频地址写在 assets/index-*.js 里，文件名带构建 hash
- * （实测当前 kv-D8QVMDES.mp4，3840x2160 / 15 秒 / 30 MB）。
- * 每次发版 hash 会变，所以不能写死 URL。两步解析：
- *   ① 抓官网首页 → 找到主 JS 文件名
- *   ② 抓主 JS → 正则取 kv-*.mp4 的完整地址
- *
- * 拿不到返回空串，调用方退回静态图（startCover），不阻断任何流程。
- */
-async function pickAzurStartVideo() {
-  const SITE = 'https://azurpromilia.manjuu.com/';
-  const ASSET_BASE = 'https://webstatic.manjuu.com/web/static/azurpromilia.manjuu.com/assets/';
-
-  const grab = async (url, timeout) => {
-    const res = await fetch(url, {
-      headers: { 'user-agent': BROWSER_UA, accept: '*/*' },
-      signal: AbortSignal.timeout(timeout || 20000),
-    });
-    if (!res.ok) throw new Error('HTTP ' + res.status);
-    return await res.text();
-  };
-
-  try {
-    const html = await grab(SITE, 15000);
-    const jsMatch = /assets\/(index-[A-Za-z0-9_-]+\.js)/.exec(html);
-    const jsName = jsMatch ? jsMatch[1] : '';
-
-    const candidates = [];
-    if (jsName) {
-      try {
-        const js = await grab(ASSET_BASE + jsName, 25000);
-        for (const m of js.matchAll(/assets\/(kv-[A-Za-z0-9_-]+\.mp4)/g)) candidates.push(m[1]);
-        if (!candidates.length) {
-          for (const m of js.matchAll(/assets\/([A-Za-z0-9_-]+\.mp4)/g)) candidates.push(m[1]);
-        }
-      } catch {
-        /* 主 JS 拉不到就往下走 */
-      }
-    }
-
-    if (!candidates.length) return '';
-    const pick = candidates.find((c) => c.startsWith('kv-')) || candidates[0];
-    return ASSET_BASE + pick;
-  } catch {
-    return '';
-  }
-}
 
 async function pickKuroStartVideo() {
   for (const url of [
@@ -2328,189 +2049,10 @@ async function pickKuroStartVideo() {
   return '';
 }
 
-/*
- * 鸣潮公告（2026-11-12）：两条源，都实测可用（接口研究见工作区 _wuwa-art-report.md）。
- *   · 国服/B服：库街区 companyEvent/findEventList（表单 gameId=3=鸣潮，无需登录 token）
- *   · 国际服：官网静态 CDN ArticleMenu.json（zh 走 media-cdn 域、en 走 hw-media-cdn 域，域名严格绑定）
- * 字段映射到启动器统一模型 {title, link, date, type}。
- */
-async function fetchKuroNotices() {
-  const items = [];
-  // ① 国服：库街区活动公告列表
-  try {
-    const devCode = crypto.randomBytes(16).toString('hex');
-    const body = new URLSearchParams({ gameId: '3', page: '1', pageSize: '30' }).toString();
-    const response = await fetch('https://api.kurobbs.com/forum/companyEvent/findEventList', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/x-www-form-urlencoded;charset=utf-8',
-        source: 'h5',
-        version: '1.0.0',
-        devCode,
-        distinct_id: devCode,
-        'User-Agent': BROWSER_UA,
-      },
-      body,
-      signal: AbortSignal.timeout(15000),
-    });
-    if (response.ok) {
-      const json = await response.json();
-      const list = json?.data?.list || [];
-      const typeNames = { 1: '活动', 2: '资讯', 3: '公告' };
-      for (const entry of list) {
-        if (!entry?.postTitle || !entry?.postId) continue;
-        items.push({
-          title: String(entry.postTitle),
-          link: `https://www.kurobbs.com/mc/post/${entry.postId}`,
-          date: entry.publishTime ? new Date(Number(entry.publishTime)).toISOString().slice(0, 10) : '',
-          type: typeNames[entry.eventType] || '公告',
-          image: entry.coverUrl ? String(entry.coverUrl) : '',
-        });
-      }
-    }
-  } catch (error) {
-    console.warn('鸣潮国服公告（库街区）读取失败：', error.message);
-  }
-  // ② 国际服：官网 ArticleMenu（zh 源当补充；en 用户量少，暂只接 zh 的 CDN）
-  if (items.length < 8) {
-    try {
-      const response = await fetch(
-        'https://media-cdn-mingchao.kurogame.com/akiwebsite/website2.0/json/G152/zh/ArticleMenu.json',
-        { headers: { 'User-Agent': BROWSER_UA, accept: 'application/json' }, signal: AbortSignal.timeout(15000) }
-      );
-      if (response.ok) {
-        const json = await response.json();
-        const flat = Array.isArray(json) ? json : (json?.list || json?.data || []);
-        const typeNames = { 52: '公告', 51: '新闻', 53: '活动' };
-        for (const entry of flat) {
-          if (!entry?.articleTitle || !entry?.articleId) continue;
-          items.push({
-            title: String(entry.articleTitle),
-            link: `https://wutheringwaves.kurogames.com/zh/main/news/detail/${entry.articleId}`,
-            date: entry.startTime ? new Date(Number(entry.startTime)).toISOString().slice(0, 10) : '',
-            type: typeNames[entry.articleType] || '公告',
-            /* 这条源本来就没封面图：2026-11-12 实网核对，199 条里 suggestCover 非空的 0 条，
-             * 只有 articleContent/articleDesc/articleId/articleTitle/articleType/createTime/
-             * sortingMark/startTime/suggestCover/top 这十个键。所以这里恒空是事实，不是漏字段；
-             * 封面图由 pickKuroCover（MainMenu.json 的 pcTopPicture.coverImage）另外提供。 */
-            image: '',
-          });
-        }
-      }
-    } catch (error) {
-      console.warn('鸣潮国际服公告（官网 CDN）读取失败：', error.message);
-    }
-  }
-  // 去重（两个源可能报同一件事）+ 取前 8
-  const seen = new Set();
-  const deduped = [];
-  for (const item of items) {
-    if (seen.has(item.title)) continue;
-    seen.add(item.title);
-    deduped.push(item);
-    if (deduped.length >= 8) break;
-  }
-  return deduped;
-}
 
-/*
- * 蓝色星原公告（2026-11-26）：蛮啾自家的公告系统，官网 /home/news 就是它渲染的。
- *
- * 之前以为蓝原「没有公告」，是因为只在主站 azurpromilia.manjuu.com 的 index-*.js
- * 里翻了一圈 —— 那是宣传页，本来就没有公告位。真正的新闻页是独立的 /home 子站，
- * 接口写在它的 App-*.js 里：
- *   GET  /announce/web/announcement/pagelatestlist?gameId=35
- *   GET  /announce/web/announcement/getdetail?gameId=35&id=<id>
- *
- * 鉴权只有一层 MD5 签名，不需要登录：
- *   sign = md5(String(timestamp) + querystring)
- * 必须带 gameId=35（35 = 蓝原，官方前端 index-*.js 的 GAME_ID 常量），
- * 且 querystring 参与签名时字段顺序要和实际发送顺序一致 —— 所以这里固定用
- * 同一个字符串既拼 URL 又算签名，不要让它俩各写一遍。
- *
- * 返回体里 type 只有两种：notice（公告）/ activity（活动），映射成中文。
- * 详情页是 SPA，正文要再调 getdetail 拿 contentUrl；列表页只需要标题和跳转链接，
- * 所以这里不额外发详情请求，把 link 指向官网详情页即可。
- */
-const AZUR_NOTICE_GAME_ID = '35';
-const AZUR_API_BASE = 'https://api-grp.manjuu.com';
 
-/** 蓝原公告接口的签名请求头。querystring 必须与实际发送的完全一致。 */
-function azurSignHeaders(queryString) {
-  const timestamp = Date.now();
-  const sign = crypto
-    .createHash('md5')
-    .update(String(timestamp) + queryString)
-    .digest('hex');
-  return {
-    'user-agent': BROWSER_UA,
-    'Content-Type': 'application/json',
-    'device-id': crypto.randomUUID(),
-    'grp-trace-id': '',
-    'sdk-version': '2.4.1',
-    lang: 'zh-Hans',
-    timestamp: String(timestamp),
-    sign,
-  };
-}
 
-async function fetchAzurNotices() {
-  const query = new URLSearchParams({
-    gameId: AZUR_NOTICE_GAME_ID,
-    pageSize: '10',
-  }).toString();
-  const response = await fetch(`${AZUR_API_BASE}/announce/web/announcement/pagelatestlist?${query}`, {
-    headers: azurSignHeaders(query),
-    signal: AbortSignal.timeout(15000),
-  });
-  if (!response.ok) throw new Error(`HTTP ${response.status}`);
-  const json = await response.json();
-  if (!json || json.code !== 0) {
-    throw new Error(`公告接口返回 ${json && json.code}：${(json && json.msg) || '未知错误'}`);
-  }
-  const rows = Array.isArray(json.data?.rows) ? json.data.rows : [];
-  const typeLabels = { notice: '公告', activity: '活动' };
-  const items = [];
-  for (const row of rows) {
-    if (!row?.id || !row?.title) continue;
-    items.push({
-      title: String(row.title),
-      link: `https://azurpromilia.manjuu.com/home/news/detail/${row.id}/`,
-      // startTime 是毫秒时间戳；缺失时留空，前端会隐藏日期那一栏
-      date: row.startTime ? new Date(Number(row.startTime)).toISOString().slice(0, 10) : '',
-      type: typeLabels[String(row.type || '')] || '公告',
-      // 列表接口给的是 356x200 横图，和别的游戏一样当封面用
-      image: row.pcCoverImageUrl ? String(row.pcCoverImageUrl) : '',
-    });
-    if (items.length >= 8) break;
-  }
-  return items;
-}
 
-async function fetchGameNotices(gameKey, force = false) {
-  const cached = noticeCache.get(gameKey);
-  if (!force && cached && Date.now() - cached.at < NOTICE_CACHE_TTL) return cached.items;
-  let items = [];
-  try {
-    if (BASIC_GAME_IDS[gameKey]) items = await fetchHoyoNotices(gameKey);
-    else if (gameKey === 'endfield') items = await fetchEndfieldNotices();
-    else if (gameKey === 'neverness') items = await fetchNevernessNotices();
-    // 2.4.0 合并：明日方舟公告分发
-    else if (gameKey === 'arknights') items = await fetchArknightsNotices();
-    // 2.4.x 增量：崩坏3 公告（HoYoPlay 官方启动器内容接口，米游社文章直链）
-    else if (gameKey === 'bh3') items = await fetchBh3Notices();
-    // 鸣潮：库街区 + 官网 CDN（2026-11-12）
-    else if (gameKey === 'wutheringwaves') items = await fetchKuroNotices();
-    // 蓝色星原：蛮啾公告系统（官网 /home/news 同源，2026-11-26）
-    else if (gameKey === 'azurpromilia') items = await fetchAzurNotices();
-  } catch (error) {
-    console.warn(`官方公告读取失败（${gameKey}）：`, error.message);
-    items = [];
-  }
-  items = items.slice(0, 8);
-  noticeCache.set(gameKey, { at: Date.now(), items });
-  return items;
-}
 
 async function fetchAllGameNotices(force = false) {
   const keys = [...new Set([...NOTICE_GAME_KEYS, ...store.data.games.map((game) => game.builtinKey).filter(Boolean)])];
@@ -2743,104 +2285,9 @@ async function ensureNevernessCover() {
   }
 }
 
-function findFileByName(root, fileName, maxDepth = 4) {
-  const target = String(fileName || '').toLowerCase();
-  const queue = [{ dir: root, depth: 0 }];
-  const found = [];
-  while (queue.length) {
-    const { dir, depth } = queue.shift();
-    let entries = [];
-    try {
-      entries = fs.readdirSync(dir, { withFileTypes: true });
-    } catch {
-      continue;
-    }
-    for (const entry of entries) {
-      const full = path.join(dir, entry.name);
-      if (entry.isFile() && entry.name.toLowerCase() === target) {
-        try {
-          found.push({ file: full, size: fs.statSync(full).size });
-        } catch {
-          /* ignore unreadable files */
-        }
-      } else if (entry.isDirectory() && depth < maxDepth) {
-        queue.push({ dir: full, depth: depth + 1 });
-      }
-    }
-  }
-  found.sort((a, b) => b.size - a.size);
-  return found[0]?.file || '';
-}
 
-function findNevernessStartVideo(game) {
-  const candidates = [
-    game.target,
-    ...(game.servers || []).map((server) => server.path),
-  ].filter(Boolean);
-  for (const exe of candidates) {
-    let dir = path.dirname(exe);
-    for (let depth = 0; depth < 7; depth += 1) {
-      const resRoot = path.join(dir, 'NTELauncher', 'ResFilesM');
-      if (fs.existsSync(resRoot)) {
-        const video = findFileByName(resRoot, 'bg.mp4', 3);
-        if (video) return video;
-      }
-      const parent = path.dirname(dir);
-      if (parent === dir) break;
-      dir = parent;
-    }
-  }
-  return '';
-}
 
-function extractStartVideo(html, baseUrl) {
-  const pick = (tag) => {
-    const src = (tag.match(/\bsrc\s*=\s*["']([^"']+)["']/i) || [])[1] || '';
-    if (!src || !/\.(?:mp4|webm)(?:[?#]|$)/i.test(src)) return '';
-    const cleaned = src.replace(/&amp;/gi, '&').replace(/\\\//g, '/');
-    try {
-      return new URL(cleaned, baseUrl).href;
-    } catch {
-      return '';
-    }
-  };
-  for (const match of html.matchAll(/<video\b[^>]*>/gi)) {
-    const url = pick(match[0]);
-    if (url) return url;
-  }
-  for (const match of html.matchAll(/<source\b[^>]*>/gi)) {
-    const url = pick(match[0]);
-    if (url) return url;
-  }
-  return '';
-}
 
-async function fetchEndfieldStartVideo() {
-  const sites = [
-    'https://endfield.hypergryph.com/',
-    'https://endfield.gryphline.com/',
-  ];
-  for (const site of sites) {
-    try {
-      const response = await fetch(site, {
-        headers: {
-          'user-agent': BROWSER_UA,
-          accept: 'text/html,application/xhtml+xml',
-          'accept-language': 'zh-CN,zh;q=0.9',
-        },
-        redirect: 'follow',
-        signal: AbortSignal.timeout(20000),
-      });
-      if (!response.ok) continue;
-      const html = await response.text();
-      const video = extractStartVideo(html, site);
-      if (video) return video;
-    } catch {
-      /* try the other official site */
-    }
-  }
-  return '';
-}
 
 // 2.4.0 合并自对方分支：明日方舟官网首页启动视频
 async function fetchArknightsStartVideo() {
@@ -2874,14 +2321,6 @@ async function fetchArknightsStartVideo() {
    绝不能一律按调用方给的 .mp4 落盘——否则文件名叫 mp4、内容是 webm，
    现在靠浏览器嗅探侥幸能播，但缓存一旦被清掉重下就会复现「名实不符」。
    EBML 头 1A 45 DF A3 → webm；第 4~8 字节 ftyp → mp4。 */
-function sniffVideoExtension(buffer) {
-  if (!buffer || buffer.length < 12) return '';
-  if (buffer[0] === 0x1a && buffer[1] === 0x45 && buffer[2] === 0xdf && buffer[3] === 0xa3) {
-    return 'webm';
-  }
-  if (buffer.toString('ascii', 4, 8) === 'ftyp') return 'mp4';
-  return '';
-}
 
 /**
  * 按魔数判断图片真实格式，返回扩展名（png / webp / jpg），认不出返回 ''。
@@ -2913,93 +2352,6 @@ function sniffImageExtension(buffer) {
   return '';
 }
 
-async function cacheStartVideo(source, relativePath, local = false) {
-  const destination = path.join(app.getPath('userData'), relativePath);
-  await fsp.mkdir(path.dirname(destination), { recursive: true });
-  const temporary = `${destination}.part`;
-  if (local) {
-    await fsp.copyFile(source, temporary);
-  } else {
-    const videoHeaders = {
-      'user-agent': BROWSER_UA,
-      accept: 'video/mp4,video/webm,video/*;q=0.9,*/*;q=0.5',
-      referer: 'https://endfield.hypergryph.com/',
-    };
-    /*
-     * 动图都是一二十兆的大文件，先走 Node 的 https 栈（独立连接、不受 Chromium
-     * 对同 host 的 6 socket 限制）。Chromium 栈在开了 Steam++ 这类中间人代理时
-     * 偶尔会卡到超时，所以失败后仍用它兜底。
-     */
-    let response;
-    try {
-      response = await nodeRequest(source, {
-        headers: videoHeaders,
-        signal: AbortSignal.timeout(90000),
-      });
-    } catch {
-      response = await httpFetch(source, {
-        headers: videoHeaders,
-        redirect: 'follow',
-        signal: AbortSignal.timeout(90000),
-      });
-    }
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    const declared = Number(response.headers.get('content-length') || 0);
-    if (declared > 80 * 1024 * 1024) throw new Error('动图文件过大');
-    const buffer = Buffer.from(await response.arrayBuffer());
-    if (!buffer.length || buffer.length > 80 * 1024 * 1024) throw new Error('动图文件大小异常');
-    await fsp.writeFile(temporary, buffer);
-  }
-  const stat = await fsp.stat(temporary);
-  if (!stat.size || stat.size > 80 * 1024 * 1024) {
-    await fsp.rm(temporary, { force: true });
-    throw new Error('动图文件为空或过大');
-  }
-
-  // 按真实容器修正扩展名（webm 不能叫 .mp4），并清掉同基础名的其它格式残留，
-  // 免得 background 目录随「换格式 / 换来源」越堆越多。
-  let finalRelative = relativePath;
-  try {
-    const head = Buffer.alloc(12);
-    const handle = await fsp.open(temporary, 'r');
-    try {
-      await handle.read(head, 0, 12, 0);
-    } finally {
-      await handle.close();
-    }
-    const realExt = sniffVideoExtension(head);
-    const wantExt = path.extname(relativePath).replace(/^\./, '').toLowerCase();
-    if (realExt && realExt !== wantExt) {
-      finalRelative = `${relativePath.replace(/\.[^./\\]+$/, '')}.${realExt}`;
-    }
-  } catch {
-    /* 嗅探失败就按调用方给的扩展名 */
-  }
-  const finalDestination = path.join(app.getPath('userData'), finalRelative);
-  try {
-    const dir = path.dirname(finalDestination);
-    const keep = path.basename(finalDestination);
-    const base = keep.replace(/\.[^./\\]+$/, '');
-    const stale = new RegExp(`^${base}\\.(?:mp4|webm)(?:\\.part)?$`, 'i');
-    /*
-     * 这个临时文件是当前正在写的那一份，绝对不能删。
-     * 上面的 stale 正则会匹配到「arknights.mp4.part」，早先没排除它，
-     * 于是流程成了「下完 → 清理旧残留 → 顺手把刚下好的 .part 删了 → rename 报 ENOENT」，
-     * 日志里就是「启动页动图缓存失败」，界面上表现为没有动态背景。
-     */
-    const temporaryName = path.basename(temporary);
-    for (const old of await fsp.readdir(dir)) {
-      if (old === keep || old === temporaryName || !stale.test(old)) continue;
-      await fsp.rm(path.join(dir, old), { force: true }).catch(() => {});
-    }
-  } catch {
-    /* 清不掉不影响主流程 */
-  }
-
-  await fsp.rm(finalDestination, { force: true });
-  await fsp.rename(temporary, finalDestination);
-  return finalRelative;
-}
 
 // 2.4.0 合并自对方分支：崩坏3 的 builtin 封面是人工挑选的官方主视觉，按自定义封面保护，
 // 避免被官网同步抓回来的活动 banner 顶掉（崩坏3 另有 ensureBh3StartCover 兜底启动页背景）。
@@ -3200,7 +2552,7 @@ async function ensureErasedCover(builtinKey, rawSourcePath) {
    webp 解不出来），startCover 被清空，用户就得干等下一轮才可能补上。
    这里在启动时直接检查：内置米哈游系游戏本地已有官方版本图（covers/official-*）
    但启动页没有 -clean3 去字版的，用本地文件当场补一张，不联网。 */
-const ERASED_COVER_KEYS = new Set(['genshin', 'starrail', 'zzz']);
+const ERASED_COVER_KEYS = new Set(gameRegistry.gamesWith('erasedCover'));
 let erasedCoverRepairJob = null;
 
 function repairErasedStartCovers() {
@@ -3295,7 +2647,9 @@ function existingStartVideo(key) {
  */
 async function refreshMihoyoStartVideo(game, cachedRelative) {
   const key = game.builtinKey;
-  if (!['genshin', 'starrail', 'zzz', 'bh3'].includes(key)) return cachedRelative;
+  // 2026-12-02：星布谷地也走 getAllGameBasicInfo 取背景（已进 BASIC_GAME_IDS），
+  // 所以它的动图缓存同样需要这套新鲜度核对，否则官方换背景时启动页会一直停在旧版。
+  if (!gameRegistry.supports('startArtwork', key)) return cachedRelative;
   let officialUrl = '';
   try {
     const art = await officialBackgrounds(key);
@@ -3420,10 +2774,21 @@ function ensureAnimatedStartBackgrounds(options = {}) {
         local = Boolean(source);
       } else if (key === 'endfield') {
         source = await fetchEndfieldStartVideo();
-      } else if (['starrail', 'zzz', 'genshin', 'bh3'].includes(key)) {
-        // 2.4.x 增量：start-artwork.js 的 CATEGORY_BY_GAME 已补 bh3 -> bh3_cn，
-        // 官方 getAllGameBasicInfo 的 bh3_cn 条目带 2 组 webm 动图，
-        // 取到 videos[0] 就走官方动态背景；取不到再走下面的 banner 兜底。
+      } else if (gameRegistry.supports('startArtwork', key)) {
+        /*
+         * 2.4.x 增量：start-artwork.js 的 CATEGORY_BY_GAME 已补 bh3 -> bh3_cn，
+         * 官方 getAllGameBasicInfo 的 bh3_cn 条目带 2 组 webm 动图，
+         * 取到 videos[0] 就走官方动态背景；取不到再走下面的 banner 兜底。
+         *
+         * 2026-12-02：星布谷地（hyg）加进来。之前这里漏了它 —— 下游的
+         * refreshMihoyoStartVideo（3358 行）和 CATEGORY_BY_GAME 都加了 hyg，
+         * 唯独真正「取 URL 并落盘」的这一支没加，于是：
+         *   接口明明返回了 hyg_cn 的背景图 + 视频
+         *   （实测 getAllGameBasicInfo 里 hyg_cn 有 1 组 background + 1 组 video），
+         *   这里却直接跳过 → source 为空 → 走下面的「没有官方视频」分支 →
+         *   启动页永远停在内置 SVG 占位图 covers/builtin-hyg.svg。
+         * 这就是用户报的「星布谷地没有背景」。
+         */
         try {
           const art = await officialBackgrounds(key);
           if (art.videos.length) source = art.videos[0].url;
@@ -3743,118 +3108,10 @@ async function syncAllOfficial() {
 
 
 
-function checkPath(candidate, def) {
-  if (!candidate) return null;
-  let value = expandEnv(candidate).trim().replace(/^"(.*)"$/, '$1').replace(/\//g, '\\');
-  if (!value) return null;
-  try {
-    const stat = fs.statSync(value);
-    if (stat.isFile()) {
-      if (path.basename(value).toLowerCase() === def.exe.toLowerCase()) return value;
-      const dir = path.dirname(value);
-      for (const rel of def.relative) {
-        const next = path.join(dir, rel);
-        if (targetExists(next)) return next;
-      }
-      return null;
-    }
-    if (stat.isDirectory()) {
-      for (const rel of def.relative) {
-        const next = path.join(value, rel);
-        if (targetExists(next)) return next;
-      }
-    }
-  } catch {
-    /* not found */
-  }
-  return null;
-}
 
-function decodeWindowsOutput(buffer) {
-  if (!buffer || !buffer.length) return '';
-  if (buffer[0] === 0xff && buffer[1] === 0xfe) {
-    return new TextDecoder('utf-16le').decode(buffer.subarray(2));
-  }
-  try {
-    return new TextDecoder('utf-8', { fatal: true }).decode(buffer);
-  } catch {
-    try {
-      return new TextDecoder('gbk').decode(buffer);
-    } catch {
-      return buffer.toString('latin1');
-    }
-  }
-}
 
-/*
- * 注册表查询的进程内缓存。
- *
- * 背景（2026-11-19 实测）：这台机器上 HKCU\Software\miHoYo\原神 与
- * HKCU\Software\miHoYo\Genshin Impact 两条键「打开本身」就要 3.9~25.9 秒
- * （去掉 /s 也一样，慢的不是递归展开，是键本身），而启动链里 detectBuiltins
- * 会对 8 个游戏跑 35 个键。原来的写法 timeout 2500 让每条慢键都必然
- * ETIMEDOUT 白等 2.5 秒，用户看到的就是「双击图标后两三秒才出窗口」。
- *
- * 所以这里做三件事，目标是把启动路径上的白等压到几乎为 0：
- *   1. timeout 2500 → 600 ms：实测（_bench-timeout.js）600 ms 与 2500 ms
- *      录到的结果**完全一样**（都是 8/35 条有值），但全部键并发总耗时
- *      从 2686 ms 降到 720 ms；压到 300 ms 才开始丢结果，所以 600 留了余量。
- *   2. 负缓存：同一条键在一次进程生命周期里只查一次，失败的也记住，
- *      避免 detectBuiltins / detectServerExecutable 反复踩同一个坑。
- *   3. 常量只读一次：查询本身是异步 execFile，不再额外阻塞事件循环。
- *
- * 注意：缓存只存本进程结果，不落盘 —— 用户新装了游戏后重启启动器即可扫到；
- * 手动「重新检测」会先清缓存（见 clearRegistryCache 的调用点）。
- */
-const REGISTRY_QUERY_TIMEOUT = 600;
-const registryCache = new Map();
 
-/** 用户主动重新检测游戏时清掉，否则新装的游戏会被上一次的负结果挡住。 */
-function clearRegistryCache() {
-  registryCache.clear();
-}
 
-function registryValues(key) {
-  const cached = registryCache.get(key);
-  if (cached) return Promise.resolve(cached);
-  return new Promise((resolve) => {
-    let settled = false;
-    const done = (values) => {
-      if (settled) return;
-      settled = true;
-      registryCache.set(key, values);
-      resolve(values);
-    };
-    let child;
-    try {
-      child = execFile(
-        'reg.exe',
-        ['query', key, '/s'],
-        { encoding: 'buffer', windowsHide: true, timeout: REGISTRY_QUERY_TIMEOUT, maxBuffer: 2 * 1024 * 1024 },
-        (error, stdout) => {
-          if (error || !stdout) {
-            done([]);
-            return;
-          }
-          const output = decodeWindowsOutput(stdout);
-          const values = [];
-          for (const line of output.split(/\r?\n/)) {
-            const match = line.match(/REG_(?:SZ|EXPAND_SZ)\s+(.+?)\s*$/i);
-            if (match) values.push(match[1]);
-          }
-          done(values);
-        }
-      );
-    } catch {
-      // 在受限环境里 spawn 可能直接抛出 EPERM；检测失败不应该让整个启动流程崩掉。
-      done([]);
-      return;
-    }
-    if (child && typeof child.on === 'function') {
-      child.on('error', () => done([]));
-    }
-  });
-}
 
 function runtimePaths(baseRoot, gameKey, channel, overrideRoot = '') {
   /*
@@ -3968,19 +3225,6 @@ async function cleanupLegacyEndfieldBackup() {
   }
 }
 
-/** 两个路径是不是「同一个目录」或「互相包含」。运行时目录嵌进基础客户端里会把官服本体原地改写，反过来重建时也会连带删掉官服。 */
-function pathsOverlap(left, right) {
-  const norm = (value) =>
-    path
-      .resolve(String(value || ''))
-      .toLowerCase()
-      .replace(/[\\/]+$/, '');
-  const a = norm(left);
-  const b = norm(right);
-  if (!a || !b) return false;
-  if (a === b) return true;
-  return a.startsWith(`${b}${path.sep}`) || b.startsWith(`${a}${path.sep}`);
-}
 
 /*
  * 鸣潮 WeGame 版目录定位（2026-11-12）：WeGame 下载中是
@@ -7474,6 +6718,12 @@ async function discoverBuiltinServers() {
       const channel = await detectionChannel(game, exePath);
       const server = (game.servers || []).find((item) => item.channel === channel);
       if (!server) continue;
+      /*
+       * 用户主动「清除路径」过的行，扫描不要把它填回来。
+       * 这一条和 detectBuiltins 里的同名判断是配套的两道闸：一个管注册表/模板探测，
+       * 一个管全盘扫描；少任何一道，用户都会看到「清了又回来」。
+       */
+      if (!server.path && server.pathClearedByUser) continue;
       const exeDir = path.dirname(exePath);
       // B3：B1 把 VelaRuntimes 四款精确子目录纳入自动扫描后，给「官服 exe 被静默
       // 写进 B服/国际服行」上一道护栏。detectionChannel 对米哈游四款本来就优先
@@ -8107,6 +7357,22 @@ async function detectBuiltins(onlyMissing = true) {
   for (const game of store.data.games) {
     if (!game.builtin || !game.builtinKey) continue;
     if (onlyMissing && game.target && targetExists(game.target)) continue;
+    /*
+     * 用户手动「清除路径」过的行不参与自动检测。
+     *
+     * 否则清完当下看着是空的，下次启动（detectBuiltins(true)）或点「自动检测」
+     * 又把它扫回来 —— 用户的主动清除被系统悄悄推翻，表现就是「清了没反应」。
+     * 判定：这个游戏所有服务器行要么没有路径、要么被标记过 cleared，
+     * 就整体跳过；只要还有一行是正常配置的，照常检测（不能因为清了一行 B服
+     * 就连官服也不检测了）。
+     */
+    if (onlyMissing) {
+      const servers = game.servers || [];
+      const allCleared =
+        servers.length > 0 &&
+        servers.every((item) => !item.path || item.pathClearedByUser);
+      if (allCleared) continue;
+    }
     pending.push(game);
   }
   const probes = await Promise.all(
@@ -9802,6 +9068,20 @@ function snapshot() {
       electron: process.versions.electron,
       chrome: process.versions.chrome,
       node: process.versions.node,
+      /*
+       * 平台能力表（哪款游戏支持硬链接 / 动态背景 / 米游社登录…）。
+       * 随快照一起下发，前端就不用再抄一份名单 —— 以前
+       * src/views/servers.js 和 src/views/tools.js 各存了一份，
+       * 接星布谷地时后端改了、前端没改，按钮就不出现，且没有任何报错。
+       *
+       * predownload 这一项例外：它的权威表是 electron/predownload.js 的 SUPPORT，
+       * 已经有「不支持 + 原因」的完整语义，不必在 game-registry 里再登记一遍。
+       * 这里现场从 SUPPORT 派生出「有预下载链路的游戏键」，同样是单一来源。
+       */
+      caps: {
+        ...gameRegistry.serialize(),
+        predownload: Object.keys(predownload.SUPPORT || {}).filter((key) => predownload.SUPPORT[key].supported),
+      },
     },
     update: updateStatus,
     // 云备份的状态单独给一份：渲染层不用从 settings.gachaBackup 里拼，
@@ -10435,7 +9715,51 @@ function createWindow() {
   win.on('unmaximize', () => saveWindowBounds(false));
   watchDisplayMetrics();
 
-  win.loadFile(path.join(ROOT, 'src', 'index.html'));
+  /*
+   * 页面入口。
+   *
+   * 默认走 hxl-app://（ES Module）：file:// 的 origin 是 null，模块加载走 CORS
+   * 会被一律拒绝（实测 "Failed to fetch dynamically imported module"），
+   * 所以前端要模块化就必须换源。
+   *
+   * HXL_LEGACY_SCRIPTS=1 可回退到经典脚本版本（file:// + 25 个 script），
+   * 用于 A/B 对比与紧急回退 —— 两个版本目录各自独立，互不影响。
+   */
+  if (process.env.HXL_LEGACY_SCRIPTS === '1') {
+    win.loadFile(path.join(ROOT, 'src', 'index.html'));
+  } else {
+    win.loadURL('hxl-app://app/index.html');
+    /*
+     * 换源后 localStorage 全部读不到（按 origin 隔离），必须先搬一次旧数据，
+     * 否则用户升级后看到的是「所有设置都回默认」。
+     *
+     * 只搬一次：搬成功后写标记。时机在主窗口 did-finish-load 之后，
+     * 那时新源的存储区已经存在；而搬之前前端可能已经按空数据渲染过一次，
+     * 所以搬完要 reload 一次——只在这回真的搬到了东西时才 reload，
+     * 否则每次启动都白刷一遍。
+     */
+    const settings = store?.data?.settings || {};
+    if (settings.esmStorageMigrated !== true) {
+      win.webContents.once('did-finish-load', () => {
+        const migration = require('./storage-migrate');
+        migration.migrate({
+          migratePagePath: path.join(ROOT, 'src', '__migrate.html'),
+          contents: win.webContents,
+        }).then((result) => {
+          store.data.settings = store.data.settings || {};
+          store.data.settings.esmStorageMigrated = true;
+          store.saveNow?.();
+          writeLaunchLog(
+            `[storage] 已把 ${result.moved}/${result.keys} 项 localStorage 从 file:// 迁到 hxl-app://`,
+          );
+          if (result.moved > 0) win.webContents.reload();
+        }).catch((error) => {
+          /* 迁移失败不阻断启动：标记不写，下次再试 */
+          writeLaunchLog(`[storage] localStorage 迁移失败: ${error?.message || error}`);
+        });
+      });
+    }
+  }
   // 页面加载完再套缩放：loadFile 触发的导航会把提前设好的 zoomFactor 重置回 1
   win.webContents.on('did-finish-load', () => {
     // 启动路径只补 zoom：导航会把 zoomFactor 重置回 1，而窗口 bounds 是上次
@@ -10655,14 +9979,24 @@ win.webContents.on('did-finish-load', () => {
    * 现在改成白名单：只允许停在应用自己的 src/ 目录下（index.html 及其同目录资源）。
    * 页面内的 hash 变化（#xxx）不会触发 will-navigate，所以不影响正常路由。
    */
+  /*
+   * 页面入口已改为 hxl-app://（ES Module 版）或 file://（HXL_LEGACY_SCRIPTS=1
+   * 回退经典脚本）。两种源各自只允许停在自己的目录里，互不放行：
+   *   · hxl-app:// 只认 hxl-app 协议本身（本协议只能解析 src-esm 下的文件，
+   *     越界请求在 protocol.handle 里已返回 403）；
+   *   · file:// 仍按目录白名单，防止被导到任意本地 HTML。
+   */
   const appPageRoot = path.join(ROOT, 'src');
+  const appEsmRoot = path.join(ROOT, 'src-esm');
   win.webContents.on('will-navigate', (event, url) => {
     try {
       const parsed = new URL(url);
+      if (parsed.protocol === 'hxl-app:') return;   // 应用自己的源，放行
       if (parsed.protocol !== 'file:') { event.preventDefault(); return; }
       const target = path.resolve(decodeURIComponent(parsed.pathname.replace(/^\//, '')));
-      const inside = target === appPageRoot || target.startsWith(appPageRoot + path.sep);
-      if (!inside) event.preventDefault();
+      const inSrc = target === appPageRoot || target.startsWith(appPageRoot + path.sep);
+      const inEsm = target === appEsmRoot || target.startsWith(appEsmRoot + path.sep);
+      if (!inSrc && !inEsm) event.preventDefault();
     } catch {
       /* URL 解析不了就一律拦掉 */
       event.preventDefault();
@@ -10891,9 +10225,6 @@ async function isPidAlive(pid) {
   }
 }
 
-function psQuote(value) {
-  return `'${String(value).replace(/'/g, "''")}'`;
-}
 
 /*
  * ===== 管理员权限（提权）判定 =====
@@ -10929,85 +10260,8 @@ let elevatedCache = null;
 let elevationLogged = false;
 let elevationUnknownLogged = false;
 
-/**
- * 三态探测：{ elevated: true | false | null, via: string }
- * elevated === null 表示这次探测本身没得出结论（≠ 不是管理员）。
- */
-function probeElevation() {
-  // ── 信号 A：兼容性标记 / 「以管理员身份运行」由系统写入
-  const compat = String(process.env.__COMPAT_LAYER || '');
-  if (/RUNASADMIN/i.test(compat)) return { elevated: true, via: 'compat-layer' };
 
-  // ── 信号 B：令牌完整性级别（权威、不依赖 PowerShell）
-  const integrity = readIntegrityLevel();
-  if (integrity !== null) {
-    return { elevated: integrity >= 0x3000, via: 'integrity-0x' + integrity.toString(16) };
-  }
 
-  // ── 信号 C：PowerShell 兜底
-  const byPowershell = probeElevationByPowershell();
-  if (byPowershell !== null) return { elevated: byPowershell, via: 'powershell' };
-
-  return { elevated: null, via: 'unknown' };
-}
-
-/**
- * 读当前进程令牌的完整性级别（RID 数值：0x2000=中, 0x3000=高, 0x4000=系统）。
- * 拿不到返回 null —— 调用方必须把它和「确定不是管理员」区分开。
- */
-function readIntegrityLevel() {
-  const root = process.env.SystemRoot || process.env.windir || 'C:\\Windows';
-  const candidates = [
-    // 32 位进程在 64 位系统上：System32 会被重定向到 SysWOW64，Sysnative 才是真的 64 位
-    path.join(root, 'Sysnative', 'whoami.exe'),
-    path.join(root, 'System32', 'whoami.exe'),
-    'whoami.exe',
-  ];
-  let output = null;
-  for (const exe of candidates) {
-    if (exe !== 'whoami.exe' && !fs.existsSync(exe)) continue;
-    try {
-      output = execFileSync(exe, ['/groups', '/fo', 'csv', '/nh'], {
-        encoding: 'utf8',
-        windowsHide: true,
-        timeout: 4000,
-      });
-      break;
-    } catch {
-      /* 这条路不通，试下一个 */
-    }
-  }
-  if (output === null) return null;
-  const matches = String(output).match(/S-1-16-(\d+)/g) || [];
-  let level = -1;
-  for (const sid of matches) {
-    const value = Number(sid.slice('S-1-16-'.length));
-    if (Number.isFinite(value) && value > level) level = value;
-  }
-  return level >= 0 ? level : null;
-}
-
-/** 兜底：PowerShell 的 IsInRole。拿不到结论返回 null（不是 false）。 */
-function probeElevationByPowershell() {
-  try {
-    const output = execFileSync(
-      powershellExe(),
-      [
-        '-NoProfile',
-        '-NonInteractive',
-        '-Command',
-        '([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)',
-      ],
-      { encoding: 'utf8', windowsHide: true, timeout: 15000 }
-    );
-    const answer = String(output).trim();
-    if (/^true$/i.test(answer)) return true;
-    if (/^false$/i.test(answer)) return false;
-    return null;
-  } catch {
-    return null;
-  }
-}
 
 /**
  * 当前进程是否已在管理员上下文里。
@@ -11049,44 +10303,6 @@ function isElevated() {
   return currentElevation();
 }
 
-/**
- * 以管理员身份重启自己。
- *
- * 有两个坑必须一起处理：
- *  1. 单实例锁：新进程一启动就去抢锁，旧进程还没退干净的话新进程会直接 quit，
- *     用户看到的就是「点了以管理员身份重启，然后什么都没有」。
- *     所以让提权进程先睡一会儿，等当前实例把锁放掉。
- *  2. 用户点了 UAC 的「否」：Start-Process -Verb RunAs 会抛异常，
- *     这时候旧进程已经退出了——启动器就这么消失了。
- *     所以捕获失败后用 --no-elevate 参数把非管理员实例拉回来，
- *     避免「取消一次授权 → 启动器没了 → 再打开又弹授权」的死循环。
- */
-function spawnElevatedSelf() {
-  /*
-   * 优先用项目自带的 elevate.exe（resources/elevate.exe，Johannes Passing 的 Elevate）弹 UAC
-   * 并以管理员拉起自身。关键：通过 argv 传路径（不是 PowerShell -Command 字符串），
-   * 彻底规避「中文路径（H:\花筱灵启动器\）在 PowerShell -Command 里编码乱码 →
-   * Start-Process 找不到 exe → 新实例起不来 → 旧实例已退 → 启动器消失」这个本机实锤的坑。
-   * elevate.exe 不存在才退回 PowerShell RunAs（仅兜底，带中文路径风险）。
-   */
-  const elevateExe = path.join(process.resourcesPath, 'elevate.exe');
-  const selfExe = process.execPath;
-  if (fs.existsSync(elevateExe)) {
-    writeLaunchLog(`alwaysAdmin: 用 elevate.exe 提权（${elevateExe}）`);
-    return spawn(elevateExe, [selfExe], {
-      detached: true,
-      stdio: 'ignore',
-      windowsHide: true,
-    });
-  }
-  writeLaunchLog('alwaysAdmin: elevate.exe 缺失，退回 PowerShell RunAs');
-  const script = `Start-Process -FilePath ${psQuote(selfExe)} -Verb RunAs -ArgumentList '--no-elevate' -Wait`;
-  return spawn(powershellExe(), ['-NoProfile', '-Command', script], {
-    detached: true,
-    stdio: 'ignore',
-    windowsHide: true,
-  });
-}
 
 async function relaunchElevated() {
   if (!app.isPackaged) return false;
@@ -11181,31 +10397,6 @@ async function resumePendingUpdate() {
   }
 }
 
-function startWithShellExecute(target, args, cwd) {
-  return new Promise((resolve) => {
-    const argList = args.length ? ` -ArgumentList @(${args.map(psQuote).join(',')})` : '';
-    const workDir = cwd ? ` -WorkingDirectory ${psQuote(cwd)}` : '';
-    const script = [
-      "$ErrorActionPreference='Stop'",
-      `$p = Start-Process -FilePath ${psQuote(target)}${argList}${workDir} -PassThru`,
-      'if ($p) { [Console]::Out.Write($p.Id) }',
-    ].join('; ');
-    const encoded = Buffer.from(script, 'utf16le').toString('base64');
-    execFile(
-      powershellExe(),
-      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded],
-      { windowsHide: true, timeout: 20000 },
-      (error, stdout, stderr) => {
-        if (error) {
-          resolve({ ok: false, error: String(stderr || error.message).trim() });
-          return;
-        }
-        const parsed = Number(String(stdout).trim().split(/\s+/).pop());
-        resolve({ ok: true, pid: Number.isFinite(parsed) && parsed > 0 ? parsed : null });
-      }
-    );
-  });
-}
 
 function safeFileName(name) {
   const cleaned = String(name || '')
@@ -11317,6 +10508,158 @@ function installArtProtocol() {
         status: fetched.status,
         headers: {
           'content-type': fetched.headers.get('content-type') || 'image/png',
+          'cache-control': 'no-store, max-age=0',
+        },
+      });
+    } catch (error) {
+      return new Response(String(error.message || 'error'), { status: 500 });
+    }
+  });
+}
+
+/*
+ * hxl-app:// 协议：把 src/ 目录当成一个静态站点提供。
+ *
+ * 目前只为验证 ES Module 可行性而存在（见 registerSchemesAsPrivileged 里的注释）。
+ * 主窗口仍然 loadFile('src/index.html')，没有任何代码引用它 ——
+ * 所以这里出问题也不会影响现有界面。
+ *
+ * 安全边界：路径必须落在 src/ 里面。用 path.relative 判断，
+ * 而不是字符串 startsWith —— 后者会被 "src-evil/" 这类前缀绕过，
+ * 也会被 "src/../../../etc" 这种 .. 穿越绕过（规范化之后才能比）。
+ */
+function installAppProtocol() {
+  /*
+   * 服务器根目录随入口一起切换：
+   *   模块版 → src-esm/（_tools/build-esm.js 生成）
+   *   经典版 → src/（HXL_LEGACY_SCRIPTS=1 时用，file:// 加载，不经本协议）
+   * 两个目录内容独立，切换只靠这一个环境变量，不会出现半新半旧。
+   */
+  const appRoot = process.env.HXL_LEGACY_SCRIPTS === '1'
+    ? path.join(ROOT, 'src')
+    : path.join(ROOT, 'src-esm');
+
+  protocol.handle('hxl-app', async (request) => {
+    try {
+      const url = new URL(request.url);
+      /*
+       * standard 协议会把首段当 hostname：hxl-app://app/index.html 的
+       * hostname 是 "app"、pathname 是 "/index.html"。
+       * "app" 只是虚拟挂载名，不是目录名，必须丢掉 —— 早期版本把 hostname
+       * 无条件拼进路径，导致 hxl-app://app/index.html 变成
+       * <root>/app/index.html 而 404（页面显示 "not found"）。
+       *
+       * 兼容三种写法（按顺序试，取第一个真实存在的）：
+       *   hxl-app://app/index.html   → index.html          （规范写法）
+       *   hxl-app://src/app.js       → app.js 或 src/app.js（早期探针写法）
+       *   hxl-app:///index.html      → index.html
+       */
+      const pathPart = decodeURIComponent(url.pathname || '').replace(/^\/+/, '');
+      const host = String(url.hostname || '');
+      const candidates = [];
+      if (host && host !== 'app' && host !== 'local') {
+        candidates.push(`${host}/${pathPart}`, pathPart);
+      } else {
+        candidates.push(pathPart);
+      }
+
+      let target = '';
+      let relCheck = '..';
+      for (const candidate of candidates) {
+        const abs = path.resolve(appRoot, candidate);
+        const rc = path.relative(appRoot, abs);
+        if (rc === '' || (!rc.startsWith('..') && !path.isAbsolute(rc))) {
+          if (fs.existsSync(abs) && fs.statSync(abs).isFile()) { target = abs; relCheck = rc; break; }
+          if (!target) { target = abs; relCheck = rc; }   // 留作 404 判定
+        }
+      }
+
+      // 必须真的在 appRoot 之下（含自身）
+      const inside = relCheck === '' || (!relCheck.startsWith('..') && !path.isAbsolute(relCheck));
+      if (!inside) return new Response('forbidden', { status: 403 });
+
+      if (!fs.existsSync(target) || !fs.statSync(target).isFile()) {
+        return new Response('not found', { status: 404 });
+      }
+
+      const fetched = await net.fetch(pathToFileURL(target).toString());
+      /*
+       * 强制正确的 content-type：Chrome 对 .js 的 MIME 检查很严，
+       * 类型不对会直接拒绝当模块执行（报 "strict MIME type checking"）。
+       * net.fetch 读 file:// 一般能带对，但 asar 里不一定，这里兜住。
+       */
+      const ext = path.extname(target).toLowerCase();
+      const mime =
+        ext === '.js' || ext === '.mjs'
+          ? 'text/javascript; charset=utf-8'
+          : ext === '.html'
+            ? 'text/html; charset=utf-8'
+            : ext === '.css'
+              ? 'text/css; charset=utf-8'
+              : ext === '.json'
+                ? 'application/json; charset=utf-8'
+                : fetched.headers.get('content-type') || 'application/octet-stream';
+
+      return new Response(await fetched.arrayBuffer(), {
+        status: fetched.status,
+        headers: { 'content-type': mime, 'cache-control': 'no-store, max-age=0' },
+      });
+    } catch (error) {
+      return new Response(String(error.message || 'error'), { status: 500 });
+    }
+  });
+
+  /*
+   * hxl-data:// —— 把 userData 目录也挂成协议。
+   *
+   * 为什么需要它：页面一旦从 file:// 换成 hxl-app://，就成了「非 file 源」，
+   * 再去加载 file:///.../data/covers/xxx.png 会被 Chromium 拒绝
+   * （Not allowed to load local resource）。实测换成 hxl-app:// 后 11 张封面
+   * 全部加载失败 —— 所以协议化必须连数据目录一起做，不能只换页面源。
+   *
+   * 安全边界：只在 userData 之内，且只放行媒体/文本类扩展名，
+   * 并额外挡住 .part / .tmp 这类临时文件（下载中的半成品不该被页面引用）。
+   */
+  const dataRoot = path.resolve(app.getPath('userData'));
+  const DATA_ALLOW_EXT = new Set([
+    '.png', '.webp', '.jpg', '.jpeg', '.gif', '.svg', '.bmp', '.ico', '.avif',
+    '.mp3', '.m4a', '.aac', '.flac', '.wav', '.ogg', '.opus',
+    '.mp4', '.webm', '.json', '.txt', '.log',
+  ]);
+
+  protocol.handle('hxl-data', async (request) => {
+    try {
+      const url = new URL(request.url);
+      /*
+       * hxl-data://local/covers/x.png 里 "local" 只是虚拟 hostname（standard 协议
+       * 要求有 host），不是目录名，必须丢掉，否则会拼成 <dataRoot>/local/covers/...。
+       * 同时兼容 hxl-data:///covers/x.png（无 host）的写法。
+       */
+      const host = String(url.hostname || '');
+      const pathPart = decodeURIComponent(url.pathname || '').replace(/^\/+/, '');
+      const rel = host && host !== 'local' ? `${host}/${pathPart}` : pathPart;
+      const target = path.resolve(dataRoot, rel);
+
+      const relCheck = path.relative(dataRoot, target);
+      const inside = relCheck !== '' && !relCheck.startsWith('..') && !path.isAbsolute(relCheck);
+      if (!inside) return new Response('forbidden', { status: 403 });
+
+      const ext = path.extname(target).toLowerCase();
+      if (!DATA_ALLOW_EXT.has(ext)) return new Response('forbidden', { status: 403 });
+      if (/(\.part|\.tmp|\.download|\.crdownload)$/i.test(target)) {
+        return new Response('forbidden', { status: 403 });
+      }
+
+      if (!fs.existsSync(target) || !fs.statSync(target).isFile()) {
+        return new Response('not found', { status: 404 });
+      }
+
+      const fetched = await net.fetch(pathToFileURL(target).toString());
+      return new Response(await fetched.arrayBuffer(), {
+        status: fetched.status,
+        headers: {
+          'content-type': fetched.headers.get('content-type') || 'application/octet-stream',
+          /* 封面/背景会随同步更新，禁掉缓存免得换图后还显示旧的 */
           'cache-control': 'no-store, max-age=0',
         },
       });
@@ -11888,6 +11231,18 @@ globalThis.__hxlNeteaseWarmup = () => startNeteaseService(normalizeNeteaseBase()
     server.confirmed = false;
     server.unavailable = false;
     server.predownload = null;
+    /*
+     * 用户主动清除的标记（2026-12-02）。
+     *
+     * 只清 path 是不够的：detectBuiltins(true) 每次启动都会跑，它按
+     * 「这一行没有可用路径」判断要不要重新检测，扫到就又把 exe 写回来
+     * （见 main.js 的 8196 一带）。于是用户点了「清除路径」、界面闪一下空了，
+     * 下次启动或点「自动检测」又原样出现 —— 表现就是「无法清除路径」。
+     *
+     * 打上这个标记后，自动检测/自愈会跳过这一行，直到用户自己重新指定路径
+     * （servers:update 里会把它清掉）。这样「清除」才是一次真的、留得住的操作。
+     */
+    server.pathClearedByUser = true;
   }
 
 
@@ -13032,6 +12387,12 @@ globalThis.__hxlNeteaseWarmup = () => startNeteaseService(normalizeNeteaseBase()
     arknights: 'endfield',
     // 鸣潮：三渠道全走库洛官方 index.json 清单引擎（kuro-packs.js）
     wutheringwaves: 'kuro',
+    /*
+     * 星布谷地（2026-12-02 接入）：官方 HoYoPlay 清单引擎，与米家四游同一个 sophon。
+     * 实跑确认：官服 hyg_cn → tag 1.0.0 / 2244 文件 / 13.204 GiB，清单由现有
+     * decodeManifest 直接解出，无需为它加任何解码分支。
+     */
+    hyg: 'sophon',
   };
 
   /*
@@ -14872,7 +14233,7 @@ const mihoyoGachaSignatures = new Map();
 const mihoyoGachaFailures = new Map();
 const MIHOYO_GACHA_FAIL_COOLDOWN = 5 * 60 * 1000;
 function startMihoyoGachaWatcher() {
-  const MIHOYO = ['genshin', 'starrail', 'zzz'];
+  const MIHOYO = gameRegistry.gamesWith('gachaWatcher');
   /*
    * 一台机器上同一款游戏可能有多个渠道各存一份客户端（原神官服/国际服、星铁
    * 官服/B服/国际服），抽卡缓存是跟着「哪一份客户端跑过」走的。以前只看
@@ -15495,6 +14856,14 @@ async function checkArknightsUpdateNotice() {
   }
 }
 
+/* path-probe 需要 userData 路径，但它不 require electron，这里注入一次。
+   必须在任何调用 coverUrl / startCoverUrlOf 之前执行。 */
+setUserDataAccessor(() => app.getPath('userData'));
+
+setNoticesUserData(() => app.getPath('userData'));
+
+setelevationDeps({ writeLaunchLog });
+
 app.whenReady().then(async () => {
   /*
    * 卸载模式：只建卸载窗口，不加载 store、不探测游戏、不建托盘。
@@ -15869,6 +15238,8 @@ app.whenReady().then(async () => {
   installShotProtocol();
   // 可选素材包协议：同样要在 createWindow 之前，否则首页装饰图第一帧 404
   installArtProtocol();
+  // hxl-app:// 协议：目前只用于验证 ES Module，主窗口仍走 loadFile，不影响现状
+  installAppProtocol();
   // 音乐缓存协议：同样必须在创建窗口之前注册，否则 hxl-audio:// 的 <audio> 会静默不播
   try {
     const musicCache = require('./music-cache');

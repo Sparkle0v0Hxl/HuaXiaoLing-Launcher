@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>legacy storage bridge</title>
+</head>
+<body>
+<!--
+  一次性迁移用的桥页面，不参与界面。
+
+  为什么需要它：ES Module 版跑在 hxl-app:// 源下（file:// 的 origin 是 null，
+  模块加载会被 CORS 一律拒绝），而 localStorage 按 origin 隔离 —— 换源之后
+  用户原来在 file:// 下的设置（界面缩放、音效、歌单、上次路由…）全部读不到，
+  表现成「所有设置都回到默认」。
+
+  主进程会用一个隐藏窗口加载本页（它仍在 file:// 源下，能读到旧数据），
+  把 localStorage 全量读出，再写进 hxl-app:// 的主窗口。迁移只做一次，
+  成功后写 settings.esmStorageMigrated 标记。
+
+  本页刻意不含任何应用逻辑：不引任何脚本、不碰 DOM，只当 localStorage 的
+  读取入口。即使被误开也只是白页。
+-->
+<div id="noop"></div>
+</body>
+</html>

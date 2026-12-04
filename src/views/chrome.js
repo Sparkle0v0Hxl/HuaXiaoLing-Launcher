@@ -1455,10 +1455,18 @@ let songScrollMemo = { tab: '', top: 0, left: 0 };
  * 下回重绘以实时值为准 —— 否则 setViewScroll 写进去的位置会一直生效，用户自己
  * 滚到别处后只要一重绘就被拽回去。
  *
- * 注意顺序：dom 是 app.js 里的 const，而本文件排在 app.js 之前加载。以前这段
- * 写在顶层，加载到这一行就 ReferenceError（chrome.js 从这里整个中断，
- * 监听器一次都没挂上，等于这段记忆只写不清），所以推迟到 DOMContentLoaded：
- * 那时 app.js 已经跑完，dom 已经建好。
+ * 注意顺序：dom 是 app.js 里的 const。经典脚本下本文件排在 app.js 之前加载，
+ * 以前这段写在顶层，加载到这一行就 ReferenceError（chrome.js 从这里整个中断，
+ * 监听器一次都没挂上，等于这段记忆只写不清）。
+ *
+ * 判断条件用 readyState !== 'complete' 而不是 === 'loading'：
+ *   · 经典脚本在解析期执行，此时是 'loading' → 挂 DOMContentLoaded，符合预期
+ *   · ES Module 是 defer 的，执行时 readyState 已经是 'interactive'，
+ *     用 === 'loading' 会漏判、直接调 bindViewScrollMemory() 去读 dom，
+ *     报 "ReferenceError: Cannot access 'dom' before initialization"
+ *     （2026-12-03 实测：模块化改造后首次启动就是这个错，界面白屏）
+ * 两种情况下 DOMContentLoaded 都晚于本文件执行，且它触发时 app.js 一定已经跑完
+ * （defer 脚本全部在 DOMContentLoaded 之前执行完毕）。
  */
 function bindViewScrollMemory() {
   const view = dom.view;
@@ -1469,7 +1477,7 @@ function bindViewScrollMemory() {
     }, { passive: true });
   }
 }
-if (document.readyState === 'loading') {
+if (document.readyState !== 'complete') {
   document.addEventListener('DOMContentLoaded', bindViewScrollMemory, { once: true });
 } else {
   bindViewScrollMemory();
