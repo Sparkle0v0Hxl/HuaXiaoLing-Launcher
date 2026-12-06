@@ -310,12 +310,19 @@ button.recent-row {
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
-  scrollbar-gutter: stable;
+  /* 不再用 scrollbar-gutter: stable 预留滚动条宽度：
+   * 那 9px 是从右侧布局宽度里扣的，折叠态侧栏只有 72px 宽时，
+   * 正好在导航按钮右边压出一条半透明深色竖条（用户报「侧栏右边有层黑线挡住按钮」）。 */
+  scrollbar-gutter: auto;
   overflow-anchor: none;
+  scrollbar-width: none;
 }
 .sidebar-scroll::-webkit-scrollbar {
-  /* 6px 太细，展开后要滚的时候几乎抓不住；给到 9px，配合常显的半透明滑块 */
-  width: 9px;
+  /* 滚动条整条不画：侧栏正常高度下不需要滚，
+   * 「工具」子项全展开时用滚轮/触控板照样能滚，不靠这条 9px 的轨道提示。 */
+  width: 0;
+  height: 0;
+  display: none;
 }
 .sidebar-scroll::-webkit-scrollbar-track {
   background: transparent;
@@ -342,9 +349,20 @@ button.recent-row {
 }
 
 /* 收起态 / 窄窗口下 .sidebar 会 align-items: center，
- * 滚动容器得跟着缩成按钮那么宽，否则「居中」是对着 100% 宽的一条假居中。 */
+ * 滚动容器得跟着缩成按钮那么宽，否则「居中」是对着 100% 宽的一条假居中。
+ *
+ * 2026-12-06 用户报「这些按钮右边都被挡住一点点」：
+ *   .sidebar-scroll 平时有 margin: 0 -6px + padding: 0 6px，那 6px 是给滚动条
+ *   轨道让位的。窄栏里侧栏内容只有 52px，扣掉两侧 padding 只剩 40px，
+ *   而收起态按钮是 46px —— 按钮比容器宽，overflow-x: hidden 就把右边切掉 1px、
+ *   左边切掉 6px，看起来就像右侧被一条竖线压住。
+ * 收起态没有横向滚动条要躲，这里把 6px 还回去，让可视宽度等于侧栏内容宽。 */
 body.sidebar-collapsed .sidebar-scroll {
   width: 100%;
+  margin-left: 0;
+  margin-right: 0;
+  padding-left: 0;
+  padding-right: 0;
 }
 body.sidebar-collapsed .sidebar-scroll > .nav {
   width: 100%;
@@ -6337,6 +6355,19 @@ body.start-mode .view {
   object-position: center 30%;
   filter: saturate(1.06) brightness(0.94);
   pointer-events: none;
+  /* 2026-12-07：强制退出 NV12 硬件叠加层（D3D11 flip + DirectComposition 直通）。
+   * 本机实测（CDP SystemInfo）：nv12OverlaySupport=SCALING、bgra8OverlaySupport=SCALING、
+   * directComposition=true、glRenderer=ANGLE(Intel Arc B580, D3D11-32.0.101.9175)。
+   * 视频帧会被当作叠加平面直接贴屏，该路径在 32.0.101.9175 上会间歇出错：
+   *   1080p → 灰底 + 零散彩色宏块 / 斜向撕裂；
+   *   3840×2160 缩到 1400 宽（0.36×）→ 大面积紫粉偏色 + 阶梯状块边界。
+   * 判定依据：同页同刻，CDP 合成截图正常、显示器上是花的 → 坏在最后贴屏这一步。
+   *
+   * 关键：will-change 不够（它只是层提示，transform 仍为 identity，Chromium 照旧可选为叠加层），
+   * 所以这里给一个 0.1% 的真实缩放，让该层 is_transformed 成立，从判定条件上排除叠加层。
+   * 0.1% 肉眼不可见（视频本来就在做 cover 缩放），解码仍是硬件解码。 */
+  transform: scale(1.001);
+  transform-origin: center center;
 }
 
 @media (max-width: 900px) {
@@ -7628,10 +7659,18 @@ body.start-mode .view {
 /* 终末地官方动态背景是带黑边的片子，放大到填满画面（黑边自然被裁掉）。
    注意：<video> 的 poster 属性也会被这个放大作用到，所以 home.js 里不再给
    它设 poster —— 播放前由同图的 <img>（contain + 模糊铺底，见文件末尾）兜着，
-   避免「加载时就看到被放大裁切的残图」。 */
-.start-art.start-art-cinema video {
-  transform: scale(1.34);
-  transform-origin: center center;
+   .start-art.start-art-cinema video {
+  /* 2026-12-06 花屏修复。
+   * 原来用 transform: scale(1.34) 把带黑边的片子放大到裁掉黑边。问题是 transform 缩放
+   * 会让合成器对视频纹理做 1.34 倍采样，元素同时溢出视口（CDP 实测 1876×1182 @ -238,-150，
+   * 视口 1400×882 ⇒ 水平溢出 476px），右侧就出现一片彩色色块 —— 用户报障宽度也正好约 470px。
+   * 改成等价的**布局尺寸**放大：宽高 134% + 居中负偏移。取景与原来一致（实测 rect 完全相同），
+   * 视频正常播放，但纹理按目标尺寸上屏，不再有缩放采样这一步。 */
+  position: absolute;
+  left: -17%;
+  top: -17%;
+  width: 134%;
+  height: 134%;
 }
 
 /* 静态图保留原色调：只在光栅化时算一次，不产生持续开销 */
@@ -26240,6 +26279,22 @@ body.drawer-open .start-dock {
   object-fit: contain;
   object-position: center bottom;
 }
+/* 「游戏快启」里最近游玩游戏的横版封面。
+ * 上面那条 .home-page .char-duo-card img 是给角色立绘用的（contain 贴底、max-width 42%），
+ * 但它是「卡内所有 img」的宽选择器，会把 16:9 的游戏封面一起按 contain 缩成
+ * 120×67 贴在卡片底部、上半截留空——用户报「主页游戏快启这里，游戏图显示不全」。
+ * 这里用更高优先级把封面拉回 16:9 的块：cover 填满，不裁边也不留白。 */
+.home-page .char-duo-card .duo-game-cover {
+  flex: none;
+  width: 124px;
+  height: 70px;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  object-fit: cover;
+  object-position: center;
+  border-radius: 10px;
+}
 .home-page .char-duo-card:hover,
 .home-page .char-duo-card:focus-visible {
   height: 236px;
@@ -32452,8 +32507,13 @@ body.is-idle .modal-backdrop {
 }
 
 .start-screen-endfield .start-art.start-art-cinema video {
-  transform: scale(1.34);
-  transform-origin: center center;
+  /* 同 .start-art-cinema video 的花屏修复：用布局尺寸放大（134% + 居中负偏移）替代
+     transform: scale(1.34)，取景一致但不再有缩放采样（见文件内 7650 行的说明）。 */
+  position: absolute;
+  left: -17%;
+  top: -17%;
+  width: 134%;
+  height: 134%;
 }
 
 .start-screen-endfield .start-shade,
@@ -38314,7 +38374,7 @@ select:focus-visible {
 @media (max-width: 1180px) {
   /*
    * ★ 必须排除启动模式：启动页要 padding: 0 让背景图铺满整窗。
-   *   原来写成裸 #view（1 个 ID）会盖掉 ody.start-mode .view { padding: 0 }
+   *   原来写成裸 #view（1 个 ID）会盖掉 body.start-mode .view { padding: 0 }
    *   （2 类 + 1 元素）—— 特异性 ID 更高，结果启动页左右各多出 22px 深色边。
    */
   body:not(.start-mode) #view {

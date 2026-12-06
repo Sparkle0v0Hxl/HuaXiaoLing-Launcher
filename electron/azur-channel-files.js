@@ -47,6 +47,42 @@ const CDN_PREFIX = {
 const C500_DATA_FILE = 'C500-files.json.gz';
 const C500_CDN_BASE = 'https://syncstation-rgn1.jimi-global.com/';
 
+/*
+ * ── 下载超时与重试（2026-12-06）────────────────────────────────────
+ *
+ * 起因：用户反馈「蓝原国际服硬链接会卡住，提示清除官服文件那里，但走一半就
+ *   完全卡死了，也没下 30 多 G 的差异文件」。复现点算下来正好是 8067/16497
+ *   （≈49%）——「清理国服独有文件」8067 条刚走完、正要开始下 8430 个差异文件
+ *   的那一刻，界面就再也不动了。
+ *
+ * 根因：downloadOne 原来写的是
+ *     signal: signal || AbortSignal.timeout(15 * 60 * 1000)
+ *   而 signal 来自 cancel-signal.js 的 createCancelSignal()，返回的是**真
+ *   AbortSignal 实例**（上面挂了 cancelled/paused 访问器），恒为 truthy，
+ *   所以右边那个 15 分钟超时**永远不会生效**。国际服 CDN
+ *   （syncstation-rgn1.jimi-global.com）在部分网络下会半开：TCP 连上、
+ *   HTTP 请求发出去、对端不返回任何字节也不关连接。没有超时的 fetch 就会
+ *   一直挂着，而它是 await 串行下载的第一个文件 —— 整条链路就此停死。
+ *
+ * 修法：用 AbortSignal.any 把「用户取消」和「空闲超时」合并成一条信号：
+ *   · 空闲 30 秒一个字节都没收到 → 判死重试（正常 CDN 首字节都在 1~2 秒内）
+ *   · 单次尝试封顶 20 分钟 → 防「龟速但一直在动」把用户拖死
+ *   · 每个文件最多 3 次，退避 1s / 3s / 8s；4xx（除 408/429）不重试
+ *     半开连接最坏情况 = 30 + 1 + 30 + 3 + 30 ≈ 94 秒后报错，而不是无限等
+ * 另外把大文件从「arrayBuffer 整个读进内存」改成流式写临时文件，
+ * 515 MB 的包不会再让内存峰值翻倍，也能边下边报字节。
+ */
+const DOWNLOAD_IDLE_TIMEOUT_MS = 30 * 1000;
+const DOWNLOAD_TOTAL_TIMEOUT_MS = 20 * 60 * 1000;
+const DOWNLOAD_ATTEMPTS = 3;
+const DOWNLOAD_RETRY_DELAYS = [1000, 3000, 8000];
+/* 进度最快 400ms 发一次：原来 drop 阶段每 200 条才报一次，need 阶段每 50 条，
+ * 大文件下载的几分钟里界面纹丝不动，用户只能判断成「卡死」。 */
+const PROGRESS_MIN_INTERVAL_MS = 400;
+/* 中断续跑标记：记下「本次已经下完并校验通过」的 rel，重跑时这些不必再算 MD5。
+ * 不写这个的话，31 GB 的已完成文件重跑一次要全量核 MD5，比下载还慢。 */
+const PROGRESS_FILE = '.hxl-azur-progress.json';
+
 /* B服相对官服多出来的、或内容不同的渠道文件（86 条） */
 const CHANNEL_FILES = [
   {
@@ -682,21 +718,214 @@ function quickReady(root, code) {
   return true;
 }
 
-async function downloadOne(url, expected, signal) {
-  const res = await fetch(url, {
-    headers: { 'user-agent': 'Mozilla/5.0' },
-    signal: signal || AbortSignal.timeout(15 * 60 * 1000),
+/** 用户是否已经点了「停止」。signal 可能没挂访问器，所以两种都判。 */
+function isCancelled(signal) {
+  if (!signal) return false;
+  try {
+    return Boolean(signal.cancelled) || Boolean(signal.aborted);
+  } catch {
+    return Boolean(signal.cancelled);
+  }
+}
+
+function cancelError() {
+  return Object.assign(new Error('已取消'), { code: 'ECANCELED' });
+}
+
+function sleep(ms, signal) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      if (signal && !signal.aborted && typeof signal.removeEventListener === 'function') {
+        signal.removeEventListener('abort', onAbort);
+      }
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(cancelError());
+    };
+    if (signal && typeof signal.addEventListener === 'function') {
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
   });
-  if (!res.ok) throw new Error('HTTP ' + res.status);
-  const buf = Buffer.from(await res.arrayBuffer());
-  if (expected.size && buf.length !== expected.size) {
-    throw new Error(`大小 ${buf.length} != ${expected.size}`);
+}
+
+/**
+ * 单次尝试：流式把 url 落到 tmpPath，边下边算 MD5。
+ *
+ * 超时语义（两个都要，缺一不可）：
+ *   · 空闲超时：DOWNLOAD_IDLE_TIMEOUT_MS 内 res.body 一个字节都没来 → abort。
+ *     半开连接（TCP 通、对端不回）就是靠这个抓出来的。
+ *   · 整体超时：单次尝试最多 DOWNLOAD_TOTAL_TIMEOUT_MS，防龟速拖死。
+ *
+ * @returns {Promise<number>} 实际写入字节数
+ */
+async function downloadOnce(url, tmpPath, expected, signal, onBytes) {
+  const idle = new AbortController();
+  let idleTimer = null;
+  let timedOut = false;
+  const armIdle = () => {
+    if (idleTimer) clearTimeout(idleTimer);
+    idleTimer = setTimeout(() => {
+      timedOut = true;
+      try {
+        idle.abort();
+      } catch {
+        /* 已经 abort */
+      }
+    }, DOWNLOAD_IDLE_TIMEOUT_MS);
+  };
+
+  const arms = [idle.signal, AbortSignal.timeout(DOWNLOAD_TOTAL_TIMEOUT_MS)];
+  if (signal) arms.push(signal);
+  const merged = AbortSignal.any(arms);
+
+  armIdle();
+  let handle = null;
+  try {
+    const res = await fetch(url, { headers: { 'user-agent': 'Mozilla/5.0' }, signal: merged });
+    armIdle();
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    if (!res.body) throw new Error('响应没有 body');
+
+    handle = await fsp.open(tmpPath, 'w');
+    const hash = crypto.createHash('md5');
+    let got = 0;
+    for await (const chunk of res.body) {
+      armIdle();
+      if (isCancelled(signal)) throw cancelError();
+      await handle.write(chunk);
+      hash.update(chunk);
+      got += chunk.length;
+      if (onBytes) onBytes(got);
+    }
+    await handle.close();
+    handle = null;
+
+    if (expected.size && got !== expected.size) {
+      throw Object.assign(new Error(`大小 ${got} != ${expected.size}`), { code: 'ESIZE' });
+    }
+    const md5 = hash.digest('hex');
+    if (expected.md5 && md5 !== expected.md5) {
+      throw Object.assign(
+        new Error(`md5 ${md5.slice(0, 8)} != ${expected.md5.slice(0, 8)}`),
+        { code: 'EMD5' }
+      );
+    }
+    return got;
+  } catch (error) {
+    if (isCancelled(signal)) throw cancelError();
+    if (timedOut) {
+      throw Object.assign(
+        new Error(`连接超时（${Math.round(DOWNLOAD_IDLE_TIMEOUT_MS / 1000)} 秒没收到任何数据）`),
+        { code: 'ETIMEDOUT', cause: error }
+      );
+    }
+    throw error;
+  } finally {
+    if (idleTimer) clearTimeout(idleTimer);
+    if (handle) {
+      await handle.close().catch(() => {});
+    }
   }
-  if (expected.md5) {
-    const hash = crypto.createHash('md5').update(buf).digest('hex');
-    if (hash !== expected.md5) throw new Error(`md5 ${hash.slice(0, 8)} != ${expected.md5.slice(0, 8)}`);
+}
+
+/**
+ * 带重试地把文件下载到 `<target>.hxl-dl-<ts>` 临时文件，校验通过才返回。
+ * 调用方负责把临时文件 rename 落位、以及失败时删掉它。
+ *
+ * @returns {Promise<{tmpPath:string, size:number}>}
+ */
+async function downloadToTemp(url, target, expected, signal, onBytes) {
+  const tmpPath = `${target}.hxl-dl-${Date.now()}`;
+  let lastError = null;
+  for (let attempt = 0; attempt < DOWNLOAD_ATTEMPTS; attempt += 1) {
+    if (isCancelled(signal)) throw cancelError();
+    if (attempt > 0) {
+      await sleep(DOWNLOAD_RETRY_DELAYS[attempt - 1] || 5000, signal);
+      if (isCancelled(signal)) throw cancelError();
+    }
+    try {
+      const size = await downloadOnce(url, tmpPath, expected, signal, onBytes);
+      return { tmpPath, size };
+    } catch (error) {
+      lastError = error;
+      await fsp.rm(tmpPath, { force: true }).catch(() => {});
+      const code = error && error.code;
+      if (code === 'ECANCELED') throw error;
+      /* 4xx 基本都是清单与 CDN 对不上，重试也没用；408/429 是「稍后再来」，值得重试 */
+      const msg = String((error && error.message) || '');
+      const httpMatch = /^HTTP (\d{3})$/.exec(msg);
+      if (httpMatch) {
+        const status = Number(httpMatch[1]);
+        if (status >= 400 && status < 500 && status !== 408 && status !== 429) break;
+      }
+    }
   }
-  return buf;
+  throw lastError || new Error('下载失败');
+}
+
+/**
+ * 下载前先探一下 CDN 能不能建连。
+ *
+ * 为什么必须先探：国际服 CDN 在部分网络下不是「拒绝连接」（那样会立刻报
+ * ECONNREFUSED，用户至少看得懂），而是**半开**——TCP 三次握手成功、HTTP
+ * 请求也发出去了，但对端一个字节都不回。没有超时的 fetch 就永远挂着。
+ * 这里 15 秒探不出来就提前失败，给一条人能照做的提示。
+ */
+async function probeCdn(url, signal) {
+  const arms = [AbortSignal.timeout(15000)];
+  if (signal) arms.push(signal);
+  try {
+    const res = await fetch(url, {
+      method: 'HEAD',
+      headers: { 'user-agent': 'Mozilla/5.0' },
+      signal: AbortSignal.any(arms),
+    });
+    /* 403 / 405 说明 TCP 与 TLS 都通了、只是这个 CDN 不允许 HEAD，照样算可达 */
+    return { ok: res.ok || res.status === 403 || res.status === 405, status: res.status };
+  } catch (error) {
+    if (isCancelled(signal)) return { ok: false, cancelled: true, status: 0 };
+    return { ok: false, status: 0, error: String((error && error.message) || error) };
+  }
+}
+
+/* ── 中断续跑标记 ────────────────────────────────────────────────
+ * 存「本次已经下完并通过 size+md5 校验」的 rel 列表。
+ * 作用只有一个：中断后重跑时，这些文件不必再核一遍 MD5。
+ * 不存的话，31 GB 已完成文件重跑一次要全量读盘算 MD5，比重新下载还慢。
+ * 全部完成后会删掉它，之后由 stamp 接管。
+ */
+function readProgressMarker(dir, planAt) {
+  try {
+    const raw = fs.readFileSync(path.join(dir, PROGRESS_FILE), 'utf8');
+    const data = JSON.parse(raw);
+    if (data && data.planAt === planAt && Array.isArray(data.done)) {
+      return new Set(data.done.filter((x) => typeof x === 'string'));
+    }
+  } catch {
+    /* 没有 / 坏了都当空 */
+  }
+  return new Set();
+}
+
+function writeProgressMarker(dir, planAt, done) {
+  try {
+    fs.writeFileSync(
+      path.join(dir, PROGRESS_FILE),
+      JSON.stringify({ planAt, at: new Date().toISOString(), done: Array.from(done) })
+    );
+  } catch {
+    /* 写不进去不影响正确性，只是下次要多算 MD5 */
+  }
+}
+
+function clearProgressMarker(dir) {
+  try {
+    fs.rmSync(path.join(dir, PROGRESS_FILE), { force: true });
+  } catch {
+    /* 删不掉也无所谓 */
+  }
 }
 
 /**
@@ -733,7 +962,9 @@ async function ensureChannelRuntime({ root, channel, onLog = () => {}, onProgres
         note: '蓝色星原国际服的运行时生成将在下个版本提供',
       };
     }
-    return ensureGlobalRuntime({ dir, code, onLog, onProgress, signal });
+    const globalResult = await ensureGlobalRuntime({ dir, code, onLog, onProgress, signal });
+    /* 带上 code：上层要据此决定「没对齐完」是不是致命（国际服缺 31 GB 必然开不了） */
+    return { ...globalResult, code };
   }
   if (!fs.existsSync(dir)) return { ok: false, errors: [`目录不存在：${dir}`], replaced: 0, downloaded: 0 };
 
@@ -789,16 +1020,14 @@ async function ensureChannelRuntime({ root, channel, onLog = () => {}, onProgres
     try {
       const url = `${CDN_BASE}${prefix}${item.rel}`;
       onLog(`[azur] 补渠道文件 ${item.rel}（${Math.round(item.size / 1024)} KB）`);
-      const buf = await downloadOne(url, item, signal);
       await fsp.mkdir(path.dirname(target), { recursive: true });
-      const tmp = `${target}.hxl-dl-${Date.now()}`;
-      await fsp.writeFile(tmp, buf);
+      const { tmpPath } = await downloadToTemp(url, target, item, signal);
       try {
         await fsp.unlink(target);
       } catch {
         /* 不存在就算了 */
       }
-      await fsp.rename(tmp, target);
+      await fsp.rename(tmpPath, target);
       replaced += 1;
       downloaded += 1;
     } catch (error) {
@@ -860,15 +1089,47 @@ async function ensureGlobalRuntime({ dir, code, onLog, onProgress, signal }) {
   const total = plan.need.length + plan.drop.length;
   let index = 0;
 
+  /* 总字节：drop 的「要清掉多少」和 need 的「要下多少」都进分母，
+   * 这样字节进度条跟「已处理 58 GB」对得上，用户能看出还剩多少活。 */
+  const totalBytes =
+    plan.need.reduce((sum, item) => sum + (item.size || 0), 0) +
+    plan.drop.reduce((sum, item) => sum + (item.size || 0), 0);
+  let bytesDone = 0;
+  let currentFileBytes = 0;
+  let lastReportAt = 0;
+
+  /**
+   * 节流上报。原来 drop 阶段每 200 条、need 阶段每 50 条才发一次，
+   * 大文件下载的几分钟里界面纹丝不动 —— 用户只能理解成「卡死」。
+   * 现在改成按时间节流（400ms），并且每次都带「当前在干什么」。
+   */
+  const report = (current, force = false) => {
+    const now = Date.now();
+    if (!force && now - lastReportAt < PROGRESS_MIN_INTERVAL_MS) return;
+    lastReportAt = now;
+    onProgress({
+      phase: 'channel',
+      processed: index,
+      total,
+      bytesDone: bytesDone + currentFileBytes,
+      totalBytes,
+      current,
+    });
+  };
+
   /* ── 第一步：删除国服独有的文件（国际服没有这些） ─────────────── */
+  /* 连续 I/O 失败计数：权限/占用这类问题一旦出现就是整片出现，
+   * 8000 条全跑一遍既没意义又会把 errors 撑爆、把界面刷死。 */
+  let consecutiveDropErrors = 0;
   for (const item of plan.drop) {
-    if (signal && signal.cancelled) return { ok: false, cancelled: true, replaced, downloaded, dropped, errors };
+    if (isCancelled(signal)) return { ok: false, cancelled: true, replaced, downloaded, dropped, errors };
     index += 1;
     const target = path.join(dir, item.rel);
     try {
       const st = await fsp.stat(target);
       if (st.size !== item.size) {
         /* 大小都不对，说明不是清单里那个文件，别乱删 */
+        bytesDone += item.size || 0;
         continue;
       }
       /* 先断链再删：rename 走再 unlink，只动目录项，不碰国服那份数据 */
@@ -876,47 +1137,90 @@ async function ensureGlobalRuntime({ dir, code, onLog, onProgress, signal }) {
       await fsp.rename(target, parked);
       await fsp.rm(parked, { force: true });
       dropped += 1;
+      consecutiveDropErrors = 0;
     } catch (error) {
       if (error && error.code !== 'ENOENT') {
         errors.push(`${item.rel}: ${humanize(error, '删除国服独有文件失败')}`);
+        consecutiveDropErrors += 1;
+      } else {
+        consecutiveDropErrors = 0;
+      }
+      if (consecutiveDropErrors >= 20) {
+        const msg = `连续 ${consecutiveDropErrors} 个国服独有文件删不掉，已停止。请先完全退出蓝色星原（含官方启动器）后重试。`;
+        onLog(`[azur] ${msg}`);
+        return { ok: false, errors: [...errors, msg], replaced, downloaded, dropped, skipped, total };
       }
     }
-    if (index % 200 === 0) {
-      onProgress({ phase: 'channel', processed: index, total, current: `清理国服独有文件 ${dropped}` });
-    }
+    bytesDone += item.size || 0;
+    report(`清理国服独有的旧文件（已删 ${dropped} 个）`);
   }
   onLog(`[azur] 国际服：已清理国服独有文件 ${dropped} 个`);
 
   /* ── 第二步：补齐国际服必需文件 ─────────────────────────────── */
+  /* 续跑标记：中断过的任务，这些文件本次已经下完并校验过，不必再核 MD5。
+   * 不读它的话，31 GB 已完成文件重跑一次要全量读盘算 MD5，比重新下载还慢。 */
+  const known = readProgressMarker(dir, plan.generatedAt);
+  let markerDirty = 0;
+
+  /* 下载前先探一次 CDN：连不上就立刻说清楚，别让第一个 fetch 永久挂着。 */
+  if (plan.need.length) {
+    const smallest = plan.need.reduce((min, item) => ((item.size || 0) < (min.size || 0) ? item : min), plan.need[0]);
+    report('正在连接国际服下载节点…', true);
+    const probe = await probeCdn(`${C500_CDN_BASE}${smallest.remote}`, signal);
+    if (probe.cancelled) return { ok: false, cancelled: true, replaced, downloaded, dropped, errors };
+    if (!probe.ok) {
+      const detail = probe.error || `HTTP ${probe.status}`;
+      const msg =
+        `连不上蓝色星原国际服下载节点（syncstation-rgn1.jimi-global.com）：${detail}。` +
+        '请先确认能打开蓝色星原国际服，或开加速器后再试。';
+      onLog(`[azur] ${msg}`);
+      return { ok: false, errors: [msg], replaced, downloaded, dropped, skipped, total };
+    }
+  }
+
+  /* 熔断：网络彻底不通时，8430 个文件逐个重试要跑几十小时。
+   * 与其让用户对着一个永远不动的进度条，不如立刻停手说清楚。 */
+  let consecutiveDownloadErrors = 0;
   for (const item of plan.need) {
-    if (signal && signal.cancelled) return { ok: false, cancelled: true, replaced, downloaded, dropped, errors };
+    if (isCancelled(signal)) {
+      writeProgressMarker(dir, plan.generatedAt, known);
+      return { ok: false, cancelled: true, replaced, downloaded, dropped, errors };
+    }
     index += 1;
     const target = path.join(dir, item.rel);
+    currentFileBytes = 0;
 
-    /* 已存在且尺寸正确：有 stamp 直接信，否则核 md5 */
+    /* 已存在且尺寸正确：有 stamp 或本次续跑标记就直接信，否则核 md5 */
     let ok = false;
     try {
       const st = await fsp.stat(target);
       if (st.size === item.size) {
-        ok = stamp && stamp.channel === code ? true : (await md5File(target)) === item.md5;
+        if ((stamp && stamp.channel === code) || known.has(item.rel)) ok = true;
+        else ok = (await md5File(target)) === item.md5;
       }
     } catch {
       ok = false;
     }
     if (ok) {
       skipped += 1;
+      bytesDone += item.size || 0;
+      report(`校验国际服文件（已就绪 ${skipped} 个）`);
       continue;
     }
 
+    const baseName = path.basename(item.rel);
+    const sizeMb = Math.round((item.size || 0) / 1048576);
+    report(`正在下载 ${baseName}（${sizeMb} MB）`, true);
     try {
       const url = `${C500_CDN_BASE}${item.remote}`;
       if (item.size > 32 * 1024 * 1024) {
-        onLog(`[azur] 下载国际服文件 ${item.rel}（${Math.round(item.size / 1048576)} MB）`);
+        onLog(`[azur] 下载国际服文件 ${item.rel}（${sizeMb} MB）`);
       }
-      const buf = await downloadOne(url, item, signal);
       await fsp.mkdir(path.dirname(target), { recursive: true });
-      const tmp = `${target}.hxl-dl-${Date.now()}`;
-      await fsp.writeFile(tmp, buf);
+      const { tmpPath } = await downloadToTemp(url, target, item, signal, (got) => {
+        currentFileBytes = got;
+        report(`正在下载 ${baseName}（${Math.round(got / 1048576)} / ${sizeMb} MB）`);
+      });
       /* 先断链（rename 走），再把新文件 rename 落位 */
       const parked = `${target}.hxl-old-${Date.now()}`;
       let parkedOk = false;
@@ -926,20 +1230,41 @@ async function ensureGlobalRuntime({ dir, code, onLog, onProgress, signal }) {
       } catch {
         /* 不存在就是第一次铺 */
       }
-      await fsp.rename(tmp, target);
+      await fsp.rename(tmpPath, target);
       if (parkedOk) await fsp.rm(parked, { force: true }).catch(() => {});
       replaced += 1;
       downloaded += 1;
+      consecutiveDownloadErrors = 0;
+      known.add(item.rel);
+      markerDirty += 1;
+      if (markerDirty >= 50) {
+        writeProgressMarker(dir, plan.generatedAt, known);
+        markerDirty = 0;
+      }
+      bytesDone += item.size || 0;
+      currentFileBytes = 0;
+      report(`国际服文件已下载 ${replaced} 个`);
     } catch (error) {
+      currentFileBytes = 0;
+      if (error && error.code === 'ECANCELED') {
+        writeProgressMarker(dir, plan.generatedAt, known);
+        return { ok: false, cancelled: true, replaced, downloaded, dropped, errors };
+      }
       errors.push(`${item.rel}: ${humanize(error, '下载/写入失败')}`);
-    }
-
-    if (index % 50 === 0) {
-      onProgress({ phase: 'channel', processed: index, total, current: `国际服文件 ${replaced} 个` });
+      consecutiveDownloadErrors += 1;
+      if (consecutiveDownloadErrors >= 5) {
+        writeProgressMarker(dir, plan.generatedAt, known);
+        const msg =
+          `连续 ${consecutiveDownloadErrors} 个文件下载失败，已停止。请检查网络或加速器后重试` +
+          `（已下好的 ${known.size} 个文件下次不会重下）。`;
+        onLog(`[azur] ${msg}`);
+        return { ok: false, errors: [...errors, msg], replaced, downloaded, dropped, skipped, total };
+      }
     }
   }
 
   if (!errors.length) {
+    clearProgressMarker(dir);
     writeStamp(dir, {
       channel: code,
       at: new Date().toISOString(),
@@ -948,7 +1273,11 @@ async function ensureGlobalRuntime({ dir, code, onLog, onProgress, signal }) {
       replaced,
       dropped,
     });
+  } else {
+    /* 有失败就保住续跑标记，下次只补没成的 */
+    writeProgressMarker(dir, plan.generatedAt, known);
   }
+  report('国际服运行时对齐完成', true);
   onLog(
     `[azur] 国际服对齐完成：写入 ${replaced} / 已就绪 ${skipped} / 清理 ${dropped} / 失败 ${errors.length}`
   );
@@ -959,4 +1288,16 @@ module.exports = {
   CHANNEL_FILES,
   ensureChannelRuntime,
   MD5_HELPER: md5File,
+  /*
+   * 仅供本地回归脚本直接调用（半开连接超时 / 取消信号 / 续跑标记这些
+   * 必须能单独喂假服务器才测得出来）。生产链路不会用到，也没有副作用。
+   */
+  __test__: {
+    downloadOnce,
+    downloadToTemp,
+    probeCdn,
+    readProgressMarker,
+    writeProgressMarker,
+    clearProgressMarker,
+  },
 };

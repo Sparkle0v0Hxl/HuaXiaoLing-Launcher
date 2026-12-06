@@ -67,7 +67,70 @@ function listLogicalDrives() {
   }
 }
 
-/** 按设置、同安装根的版本目录及各盘常见位置查找，不遍历整盘。 */
+/**
+ * 从官方卸载注册表反推启动器安装位置。
+ *
+ * 为什么需要这一路：官方启动器安装时会写
+ *   HKLM\Software\Microsoft\Windows\CurrentVersion\Uninstall\AzurPromilia_35_C000
+ *     DisplayIcon = <安装根>\<版本>\launcher.exe
+ *     InstallLocation = <安装根>
+ * 而盘符扫描只认 ['', 'Games', 'Program Files', 'Program Files (x86)'] ×
+ * ['AzurPromilia', 'AzurPromilia bilibili', 'AzurPromilia global'] 这两层组合，
+ * 用户装在「F:\我的游戏\AzurPromilia global」这种位置就扫不到（实测确认）。
+ * 注册表里记的是用户真实装过的地方，比猜目录名可靠。
+ *
+ * 注意：国际服是绿色版，**不写卸载表**，所以这一路只能覆盖国服/B服；
+ * 国际服仍要靠手填、标准目录名扫描、或 HKCU\SOFTWARE\Azurpromilia_TC\43_C500 的 Path。
+ */
+function launcherDirsFromUninstall() {
+  const out = [];
+  const roots = [
+    'HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall',
+    'HKLM\\Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall',
+    'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall',
+  ];
+  for (const root of roots) {
+    let text = '';
+    try {
+      text = execFileSync('reg', ['query', root, '/s', '/f', 'AzurPromilia_', '/k'], {
+        encoding: 'utf8', timeout: 6000, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'],
+      });
+    } catch {
+      continue;
+    }
+    /* reg query /s /f 的输出里，键行以 HKEY_ 开头，值行是 4 空格 + 名称 + 类型 + 数据 */
+    const keys = String(text || '').split(/\r?\n/).filter((l) => /^HKEY_/.test(l.trim()));
+    for (const keyLine of keys) {
+      const keyPath = keyLine.trim();
+      if (!/AzurPromilia_/i.test(keyPath)) continue;
+      let vals = '';
+      try {
+        vals = execFileSync('reg', ['query', keyPath], {
+          encoding: 'utf8', timeout: 4000, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'],
+        });
+      } catch {
+        continue;
+      }
+      const pick = (name) => {
+        const line = String(vals || '').split(/\r?\n/).find((l) => new RegExp(`\\s${name}\\s+REG_`, 'i').test(l));
+        return line ? line.trim().replace(/^.*\sREG_[A-Z_]+\s+/, '').trim() : '';
+      };
+      const icon = pick('DisplayIcon');
+      const loc = pick('InstallLocation');
+      const cands = [];
+      if (icon && /launcher\.exe$/i.test(icon.replace(/^"|"$/g, ''))) cands.push(icon.replace(/^"|"$/g, ''));
+      if (loc) cands.push(path.join(loc.replace(/^"|"$/g, ''), LAUNCHER_EXE));
+      for (const c of cands) {
+        try {
+          if (fs.existsSync(c)) out.push({ exe: c, dir: path.dirname(c), fromRegistry: true });
+        } catch { /* 跳过不可访问的候选 */ }
+      }
+    }
+  }
+  return out;
+}
+
+/** 按设置、注册表、同安装根的版本目录及各盘常见位置查找，不遍历整盘。 */
 function* discoverLauncherDirs(manual = '') {
   const roots = new Set();
   if (manual) {
@@ -75,6 +138,11 @@ function* discoverLauncherDirs(manual = '') {
     // 更新后旧版本子目录消失：优先检查同一安装根，不去另一套启动器碰运气。
     const old = path.dirname(manual);
     if (/^\d+(?:\.\d+)+$/.test(path.basename(old))) roots.add(path.dirname(old));
+  }
+  /* 官方卸载表里记的真实安装位置，比猜目录名可靠（覆盖非标准父目录） */
+  for (const item of launcherDirsFromUninstall()) {
+    yield item;
+    roots.add(path.dirname(item.dir));
   }
   for (const root of LAUNCHER_ROOTS) roots.add(root);
   function* installations(root) {
@@ -134,16 +202,43 @@ function findLauncher(customPath) {
   return { ok: false, error: '没找到蓝色星原官方启动器（launcher.exe）。请在设置里指定它的位置。' };
 }
 
+/**
+ * 一次调用取多个进程名的 PID（按名字分组）。
+ *
+ * 为什么不循环调 pidsOf：每调一次 PowerShell 约 700 ms，等待循环里每轮查两次
+ * 就是 1.4 秒；实测 90 轮跑完要 8 分钟，日志里「已等 15 秒」实际过了 82 秒。
+ * 合并成一次查询能把每轮开销压到一半以下。
+ */
+function pidsOfMany(names) {
+  const clean = [...new Set(names.map((n) => String(n || '').replace(/\.exe$/i, '')).filter(Boolean))];
+  const out = {};
+  for (const n of clean) out[n] = [];
+  if (!clean.length) return out;
+  try {
+    const list = clean.map((n) => `'${n}'`).join(',');
+    const text = execFileSync(
+      powershellExe(),
+      ['-NoProfile', '-NonInteractive', '-Command',
+        `Get-Process -Name ${list} -ErrorAction SilentlyContinue | ForEach-Object { "$($_.ProcessName) $($_.Id)" }`],
+      { encoding: 'utf8', timeout: 8000, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] },
+    ).trim();
+    for (const line of String(text || '').split(/\r?\n/)) {
+      const m = /^(\S+)\s+(\d+)$/.exec(line.trim());
+      if (!m) continue;
+      const key = m[1].replace(/\.exe$/i, '');
+      if (!out[key]) out[key] = [];
+      out[key].push(Number(m[2]));
+    }
+  } catch {
+    /* 查询失败按「没有」处理 */
+  }
+  return out;
+}
+
 /** 取某进程名的所有 PID。 */
 function pidsOf(name) {
-  try {
-    const out = execFileSync(powershellExe(), ['-NoProfile', '-NonInteractive', '-Command',
-      `@(Get-Process -Name '${name.replace(/\.exe$/i, '')}' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id) -join ','`],
-      { encoding: 'utf8', timeout: 8000, windowsHide: true }).trim();
-    return out ? out.split(',').map((x) => parseInt(x, 10)).filter(Boolean) : [];
-  } catch {
-    return [];
-  }
+  const key = String(name || '').replace(/\.exe$/i, '');
+  return pidsOfMany([key])[key] || [];
 }
 
 /** 根据进程映像路径找到选中渠道的现有窗口，兼容管理员运行的启动器。 */
@@ -590,39 +685,58 @@ async function launchViaAzurLauncher(options = {}) {
     return { ok: false, error: `连接启动器页面失败：${error.message}` };
   }
 
+  /*
+   * 等页面就绪。判据必须同时满足「ipcRenderer 已挂」和「页面有实际文字」：
+   * 蓝原启动器骨架先出来、业务数据后到，只查 ipcRenderer 会在空白页就判就绪，
+   * 于是状态闸门（下面那个 /安装|下载中/）永远不命中，gameEntry 也白发。
+   * 实测 2026-12-04 18:54 那次日志就是「页面就绪：」后面空字符串。
+   */
   try {
-    /* 等页面就绪（ipcRenderer 挂上、按钮状态出来了） */
     let ready = false;
-    for (let i = 0; i < 40; i++) {
+    let ipcReady = false;
+    let lastText = '';
+    for (let i = 0; i < 60; i++) {
       const r = await cdp.evaluate(`(() => {
         const hasIpc = !!(window.ipcRenderer && typeof window.ipcRenderer.send === 'function');
-        const text = document.body ? document.body.innerText.replace(/\\s+/g,' ').slice(0, 120) : '';
+        const text = document.body ? document.body.innerText.replace(/\\s+/g,' ').slice(0, 200) : '';
         return { hasIpc, text };
       })()`);
-      if (r && r.hasIpc) {
+      if (r && r.hasIpc) ipcReady = true;
+      if (r && r.hasIpc && String(r.text || '').trim().length >= 2) {
         ready = true;
-        onLog(`[azur] 页面就绪：${String(r.text).slice(0, 80)}`);
+        lastText = String(r.text).trim();
+        onLog(`[azur] 页面就绪：${lastText.slice(0, 80)}`);
         break;
       }
       await delay(500);
     }
 
     if (!ready) {
-      return {
-        ok: false,
-        reason: 'manual-required',
-        error: '官方启动器页面没准备好（找不到 ipcRenderer）。请手动在启动器里点「开始游戏」。',
-      };
+      /* ipcRenderer 在、只是页面文字迟迟不出来 —— 可能是慢网络，继续尝试；完全不在这才判死 */
+      if (!ipcReady) {
+        return {
+          ok: false,
+          reason: 'manual-required',
+          error: '官方启动器页面没准备好（找不到 ipcRenderer）。请手动在启动器里点「开始游戏」。',
+        };
+      }
+      onLog('[azur] 页面文字一直为空，按 ipcRenderer 就绪继续尝试');
     }
 
     /*
-     * 当前是否已在运行 / 在更新 —— 先读按钮文案，避免误触发。
+     * 当前是否已在运行 / 在更新 / 卡在选择安装目录 —— 先读页面文案，避免误触发。
      * 蓝原的按钮状态由主进程推给页面（m2r.syncGame），页面文字里能看到「运行中」之类。
+     *
+     * ★判据必须精确到「进行时」，不能只写「安装」两个字：
+     *   启动器正常的按钮文案就是「检查版本 已安装？定位游戏」，
+     *   宽松匹配 /安装/ 会把「已安装？」当成「正在安装」，正常状态直接被判死。
+     *   （2026-12-05 实测踩到：官方启动器正常时页面就是「检查版本 已安装？定位游戏」）
      */
     const stateText = await cdp.evaluate(`(document.body ? document.body.innerText.replace(/\\s+/g,' ') : '')`);
     const st = String(stateText || '');
 
-    if (/安装|下载中|更新中|校验中/.test(st)) {
+    const busyPattern = /正在安装|正在下載|正在下载|正在更新|正在校驗|正在校验|下载中|下載中|更新中|校驗中|校验中|磁碟空間不足|磁盘空间不足|空間不足|空间不足|選擇遊戲安裝目錄|选择游戏安装目录/;
+    if (busyPattern.test(st)) {
       return {
         ok: false,
         reason: 'not-startable',
@@ -651,10 +765,95 @@ async function launchViaAzurLauncher(options = {}) {
   /* 等游戏进程出现（官方启动器自己走校验+下载+spawn，可能较慢） */
   onProgress('正在等游戏进程…');
   let gamePid = 0;
-  for (let i = 0; i < 240; i++) {
+  let launcherGoneStreak = 0;
+  let retrySent = 0;
+  let lastRetryAt = -10000;
+  /*
+   * 三个必须一起看的信号：
+   *   ① 游戏进程出现 → 成功
+   *   ② 官方启动器没了 → 用户自己关了它，游戏不可能再出现，立刻收工（旧代码会白等满 240 秒）
+   *   ③ 页面文字刚渲染出来 → 补发 gameEntry（首次发送时页面常常只有骨架）
+   *
+   * ★时间一律按真实经过时间算，不能拿轮次当秒：
+   *   每轮要查进程（一次 PowerShell 约 700 ms）+ 每 5 秒重连 CDP 读页面，
+   *   实测 90 轮跑完要 8 分钟，日志里「已等 15 秒」实际过了 82 秒。
+   */
+  const WAIT_MS = 90 * 1000;
+  const startAt = Date.now();
+  let lastPageCheck = 0;
+  let lastReport = 0;
+  while (Date.now() - startAt < WAIT_MS) {
     await delay(1000);
-    const list = pidsOf(GAME_PROCESS);
-    if (list.length) { gamePid = list[0]; break; }
+    const elapsed = Date.now() - startAt;
+
+    /* 一次调用同时查游戏和启动器，省掉一次 PowerShell */
+    const procs = pidsOfMany([GAME_PROCESS, LAUNCHER_PROCESS]);
+    const gameList = procs[GAME_PROCESS.replace(/\.exe$/i, '')] || [];
+    if (gameList.length) { gamePid = gameList[0]; break; }
+
+    const launcherList = procs[LAUNCHER_PROCESS] || [];
+    if (launcherList.length === 0) {
+      launcherGoneStreak++;
+      if (launcherGoneStreak >= 3) {
+        onLog('[azur] 官方启动器已退出且游戏进程未出现，停止等待');
+        return {
+          ok: false,
+          reason: 'launcher-closed',
+          error: '官方启动器已关闭，游戏没有启动。请重试，或在启动器里手动点「开始游戏」。',
+        };
+      }
+    } else {
+      launcherGoneStreak = 0;
+    }
+
+    if (elapsed - lastReport >= 15000) {
+      lastReport = elapsed;
+      onProgress(`正在等游戏进程…（已等 ${Math.round(elapsed / 1000)} 秒）`);
+    }
+
+    /* 每 5 秒复查页面：卡在安装目录要立刻报错；页面刚渲染出来就补发 gameEntry */
+    if (elapsed - lastPageCheck >= 5000) {
+      lastPageCheck = elapsed;
+      try {
+        const t2 = await connectCdp(target.webSocketDebuggerUrl);
+        try {
+          const txt = String(await t2.evaluate(`(document.body ? document.body.innerText.replace(/\\s+/g,' ') : '')`) || '');
+          if (/磁碟空間|磁盘空间|空間不足|空间不足|選擇遊戲安裝目錄|选择游戏安装目录/.test(txt)) {
+            onLog(`[azur] 等待中页面提示：${txt.slice(0, 60)}`);
+            return {
+              ok: false,
+              reason: 'not-startable',
+              error: `官方启动器要求先处理安装目录：「${txt.slice(0, 40)}」。请在启动器里选好目录后再试。`,
+            };
+          }
+          /*
+           * 补发 gameEntry。
+           * 首次发送时页面可能只有骨架（实测日志里「页面就绪：」是空字符串），
+           * 那次 send 会被启动器丢掉 —— 这就是用户看到的「不会自动进去」。
+           * 页面文字出来后补发，最多 3 次、间隔 10 秒，避免真的在下载时反复骚扰。
+           */
+          if (
+            retrySent < 3 &&
+            elapsed >= 10000 &&
+            elapsed - lastRetryAt >= 10000 &&
+            txt.trim().length >= 2 &&
+            !/正在安装|正在下載|正在下载|正在更新|正在校驗|正在校验|下载中|下載中|更新中|校驗中|校验中|磁碟空間不足|磁盘空间不足|空間不足|空间不足/.test(txt)
+          ) {
+            const again = await t2.evaluate(`(() => {
+              try { window.ipcRenderer.send('r2m.gameEntry', {}); return 'sent'; }
+              catch (e) { return 'err:' + e.message; }
+            })()`);
+            retrySent++;
+            lastRetryAt = elapsed;
+            onLog(`[azur] 页面文字已出现，补发 r2m.gameEntry（第 ${retrySent} 次）→ ${again}｜${txt.slice(0, 50)}`);
+          }
+        } finally {
+          try { t2.close(); } catch {}
+        }
+      } catch {
+        /* 页面复查失败不影响主流程 */
+      }
+    }
   }
 
   if (!gamePid) {
@@ -699,5 +898,6 @@ module.exports = {
   launchViaAzurLauncher,
   ensureInstallRegistry,
   probeAzurState,
+  launcherDirsFromUninstall,
   LAUNCHER_ROOTS,
 };

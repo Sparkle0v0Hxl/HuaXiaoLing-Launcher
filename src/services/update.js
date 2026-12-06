@@ -73,11 +73,20 @@ function changelogMarkup(markdown) {
   return out.join('');
 }
 
+/**
+ * notes 行内渲染：先 esc，再支持 **加粗**。
+ * 和 changelogMarkup 的 inline 口径一致 —— 这样 latest.json 的 notes 里
+ * 写 `**要强调的话**` 就能在「发现更新」弹窗里真的加粗，而不是显示星号。
+ */
+function notesInline(text) {
+  return esc(text).replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+}
+
 function notesMarkup(notes) {
   const clean = splitNotes(notes);
   if (!clean.length) return '<p>没有附带更新说明。</p>';
-  if (clean.length === 1) return '<p>' + esc(clean[0]) + '</p>';
-  return '<ul>' + clean.map((line) => '<li>' + esc(line) + '</li>').join('') + '</ul>';
+  if (clean.length === 1) return '<p>' + notesInline(clean[0]) + '</p>';
+  return '<ul>' + clean.map((line) => '<li>' + notesInline(line) + '</li>').join('') + '</ul>';
 }
 
 /**
@@ -349,7 +358,7 @@ function openReleaseNotesModal(info) {
         </div>
         <div class="modal-body">
           <ul class="release-notes-list">
-            ${release.items.map((item) => `<li><span>${esc(item)}</span></li>`).join('')}
+            ${release.items.map((item) => `<li><span>${notesInline(item)}</span></li>`).join('')}
           </ul>
         </div>
         <div class="modal-foot">

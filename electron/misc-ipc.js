@@ -253,18 +253,16 @@ function installMiscIpc(ctx) {
         sourceRoot,
         sourceReady,
         alreadyInstalled,
-        wegameRunning: Boolean(
-          (() => {
-            try {
-              return require('node:child_process').execSync(
-                'tasklist /FI "IMAGENAME eq wegame.exe" /NH',
-                { encoding: 'utf8', timeout: 4000 }
-              ).includes('wegame.exe');
-            } catch {
-              return false;
+        wegameRunning: await new Promise((resolve) => {
+          require('node:child_process').execFile(
+            'tasklist',
+            ['/FI', 'IMAGENAME eq wegame.exe', '/NH'],
+            { encoding: 'utf8', timeout: 4000, windowsHide: true },
+            (err, stdout) => {
+              resolve(!err && String(stdout || '').toLowerCase().includes('wegame.exe'));
             }
-          })()
-        ),
+          );
+        }),
       };
     });
 

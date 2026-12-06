@@ -398,9 +398,11 @@ const BUILTIN_GAMES = [
     args: '',
     workDir: '',
     cover: 'covers/builtin-genshin.svg',
-    // 启动页去字图随包内置：新用户第一次打开原神启动页就是干净的完成品，
-    // 不必等本地去字算法跑一遍（算法效果不如人工/重绘，且要吃掉几秒 CPU）。
-    startCover: 'covers/official-genshin-clean3.png',
+    // 启动页背景直接用官方原图（2026-12-05 起去字链下线）：
+    // 以前随包内置一张 official-genshin-clean3.png（把左上角烧录标题模糊掉），
+    // 但那张图整个画面都被盒式模糊羽化过，用户明确要求「换图会打模糊，去掉」。
+    // 官方图左边的标题由 .start-shade 压暗遮住，不需要再擦。
+    startCover: 'covers/official-genshin.webp',
     accent: '#7dd3c7',
     favorite: true,
     demo: false,
@@ -614,17 +616,19 @@ const BUILTIN_GAMES = [
     target: '',
     args: '',
     workDir: '',
-    cover: 'covers/official-azurpromilia-clean3.jpg',
+    cover: 'covers/official-azurpromilia.jpg',
     /*
      * 蓝原没有米哈游那套 getAllGameBasicInfo 接口，BACKGROUND_CATEGORIES 里也没有它，
-     * 所以「官方横版封面」这条自动链路走不到（其他游戏是靠它拿到 official-*-clean3.png 的）。
-     * 这里直接把官网挖到的 3840x2160 主视觉当封面用，并命名成 -clean3 结尾 ——
-     * 那个后缀是既有清理逻辑的通行证（main.js:3572 会把不带 clean2/clean3 的 startCover 清空）。
+     * 所以「官方横版封面」这条自动链路走不到（其他游戏是靠它拿到官方主视觉的）。
+     * 这里直接把官网挖到的 3840x2160 主视觉当封面用。
+     *
+     * 2026-12-05 去字链下线后不再需要 -clean3 后缀（那张图本来就是没文字的官方原图，
+     * 当初只是为了通过 main.js 里「不带 clean2/clean3 就清空」的闸门才改了名）。
      *
      * 之前用的是 builtin-azurpromilia.svg（600x800 竖版占位图），
      * 塞进 190x132 的横框里被拉得很难看，用户报障「主页的游戏封面也没放图」。
      */
-    startCover: 'covers/official-azurpromilia-clean3.jpg',
+    startCover: 'covers/official-azurpromilia.jpg',
     accent: '#5fc7e8',
     favorite: false,
     demo: false,
@@ -1016,25 +1020,34 @@ async function ensureSeedData(store, userData) {
   if (renamed) await store.saveNow();
 
   /*
-   * 蓝色星原封面修正（2026-11-26）。
+   * 蓝色星原封面修正（2026-11-26，2026-12-05 改过目标值）。
    *
-   * 老存档里蓝原的 cover / startCover 指向占位图 builtin-azurpromilia.svg（600x800 竖版）
-   * 和 official-azurpromilia.jpg（不带 -clean 后缀，会被 main.js 的清空逻辑干掉），
+   * 老存档里蓝原的 cover / startCover 指向占位图 builtin-azurpromilia.svg（600x800 竖版），
    * 结果启动页卡片位显示成拉伸的竖图。这里统一改成官方横版主视觉（3840x2160）。
    *
-   * 幂等：只认那两个旧值，用户自己换过封面就不动。
+   * 去字链下线后目标名不再带 -clean3：那张 official-azurpromilia.jpg 本来就是没文字的
+   * 官方原图，当初加 -clean3 只是为了通过「不带 clean2/clean3 就清空」的闸门，
+   * 现在那个闸门已经拆了（main.js 只清 -clean3），所以顺手把旧引用搬过来。
+   *
+   * 幂等：只认这三个旧值，用户自己换过封面就不动。
    */
+  const AZUR_COVER = 'covers/official-azurpromilia.jpg';
+  const AZUR_LEGACY = new Set([
+    'covers/builtin-azurpromilia.svg',
+    'covers/official-azurpromilia-clean3.jpg',
+    AZUR_COVER,
+  ]);
   let azurCoverFixed = false;
   for (const game of Array.isArray(store.data.games) ? store.data.games : []) {
     if (game.builtinKey !== 'azurpromilia') continue;
     const cover = String(game.cover || '');
     const startCover = String(game.startCover || '');
-    if (cover === 'covers/builtin-azurpromilia.svg' || cover === 'covers/official-azurpromilia.jpg') {
-      game.cover = 'covers/official-azurpromilia-clean3.jpg';
+    if (AZUR_LEGACY.has(cover) && cover !== AZUR_COVER) {
+      game.cover = AZUR_COVER;
       azurCoverFixed = true;
     }
-    if (startCover === 'covers/official-azurpromilia.jpg' || startCover === 'covers/builtin-azurpromilia.svg') {
-      game.startCover = 'covers/official-azurpromilia-clean3.jpg';
+    if (AZUR_LEGACY.has(startCover) && startCover !== AZUR_COVER) {
+      game.startCover = AZUR_COVER;
       azurCoverFixed = true;
     }
   }

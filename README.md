@@ -7,7 +7,7 @@
 <p align="center">一个完全便携的 Windows 游戏启动器 —— 把原神、星穹铁道、绝区零、鸣潮、异环、终末地、明日方舟、崩坏3、蓝色星原收进同一个舞台。</p>
 <p align="center">
   <a href="https://github.com/Sparkle0v0Hxl"><img src="https://img.shields.io/badge/作者-Sparkle0v0Hxl-e2435a?style=flat-square&logo=github&logoColor=white" alt="作者" /></a>
-  <a href="https://github.com/Sparkle0v0Hxl/HuaXiaoLing-Launcher/releases/latest"><img src="https://img.shields.io/badge/版本-v2.15.0-ffb454?style=flat-square" alt="版本" /></a>
+  <a href="https://github.com/Sparkle0v0Hxl/HuaXiaoLing-Launcher/releases/latest"><img src="https://img.shields.io/badge/版本-v2.15.1-ffb454?style=flat-square" alt="版本" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-3ddc97?style=flat-square" alt="License" /></a>
   <a href="https://github.com/Sparkle0v0Hxl/HuaXiaoLing-Launcher/releases/latest"><img src="https://img.shields.io/badge/platform-Windows%2010%20%2F%2011-0078d6?style=flat-square&logo=windows&logoColor=white" alt="Platform" /></a>
   <a href="https://github.com/Sparkle0v0Hxl/HuaXiaoLing-Launcher/releases/latest"><img src="https://img.shields.io/badge/便携版-解压即用-ffb454?style=flat-square" alt="便携版" /></a>
@@ -30,7 +30,7 @@
 > 必须带上：**启动器版本 · 系统版本 · 复现步骤 · `data\crash.log` 日志 · 问题截图或录屏**。
 > 只写「打不开」「闪退了」、不带日志和截图的一律会被要求补齐后再处理。
 
-**当前版本：v2.15.0**（正式版）
+**当前版本：v2.15.1**（正式版）
 
 一个**完全便携**的 Windows 游戏启动器。把《原神》《崩坏：星穹铁道》《绝区零》《鸣潮》《异环》《明日方舟：终末地》《明日方舟》《崩坏3》《蓝色星原：旅谣》收进同一个舞台，支持多服务器客户端共存与一键切换，顺便把抽卡记录、音乐播放和官方公告也一起做了。
 
@@ -142,7 +142,7 @@
 
 ## 上手
 
-1. 解压 `HuaXiaoLing-2.15.0-Portable.zip`，整个文件夹放哪儿都行（建议非系统盘）；
+1. 解压 `HuaXiaoLing-2.15.1-Portable.zip`，整个文件夹放哪儿都行（建议非系统盘）；
 2. 双击 `花筱灵启动器.exe`；
 3. 内置游戏会自动扫描注册表和常见安装目录，没找到就在「启动页 → 齿轮 → 自动检测」或手动指定 exe；
 4. 想加别的游戏，主页点「添加游戏」。
@@ -220,7 +220,41 @@ pnpm pack
 每次功能更新都会写进启动器内的「动态」页，最新条目排在最前面，欢迎指南仍然保留在其后。
 
 <details>
-<summary><b>展开版本历史</b>（v2.15.0 → v1.0.0）</summary>
+<summary><b>展开版本历史</b>（v2.15.1 → v1.0.0）</summary>
+
+
+<details>
+<summary><b>v2.15.1</b></summary>
+
+星布谷地官服与国际服可以硬链接互用了；修好蓝原国际服卡死、启动页花屏、原神 B服缺目录，以及手动选 exe 误报保存失败。
+
+
+**星布谷地：官服 / 国际服可以硬链接了**
+
+- **新功能：星布谷地的官服和国际服现在能互相硬链接复用资源**，切服不再把几十 G 的资源重新下一遍。两个渠道走官方清单生成独立运行时，内容一致的部分直接共享。
+
+**蓝色星原：国际服硬链接不再卡死**
+
+- 之前有用户反馈国际服硬链接走到「清理官服文件」那一半就完全卡住，30 多 G 的差异文件一个都没下。根因是下载没有超时看门狗，网络半开时请求会永久挂着。
+- 现在下载加了空闲超时、失败自动重试，并会在开始前先探测下载节点通不通（不通直接给提示，不再干等）；中途打断也能从上次进度续传，已下好的文件不会重下。
+- 顺带修好了装在非预设盘时找不到官方启动器、托管启动后卡住不进游戏的问题。
+
+**启动页花屏**
+
+- 启动页动态背景偶发的灰块、彩块、紫粉偏色彻底修好——问题出在视频叠加层贴屏路径，已让视频层绕开它，不影响硬解和画面流畅度。
+
+**原神**
+
+- · 背景只保留官方当前版本的动态图，不再被版本中途轮换的卡池静态图顶掉。
+- · 硬链接到 B服后缺独立目录的问题修好了。
+
+**界面与其它**
+
+- · 侧栏图标右侧被裁掉一小条、主页游戏快启封面显示不全，都修好了。
+- · 启动页动图缓存与模块加载速度优化，样式表进一步瘦身。
+- · 修复手动选择游戏 exe 保存路径时误报「保存失败」——其实早就存好了。
+
+</details>
 
 
 <details>

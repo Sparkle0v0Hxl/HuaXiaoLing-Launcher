@@ -14,6 +14,17 @@ const fs = require('node:fs');
 const fsp = require('node:fs/promises');
 const path = require('node:path');
 
+/*
+ * 拆模块时漏搬的三样东西（2026-12-06 修）：
+ *   BROWSER_UA / httpFetch / nodeRequest 原来都在 main.js 里，本模块直接用却没定义，
+ *   结果每次预取动图都在 `headers: { 'user-agent': BROWSER_UA }` 这行抛 ReferenceError，
+ *   被上层 catch 成「启动页动图缓存失败：BROWSER_UA is not defined」——
+ *   星布谷地 / 绝区零 / 鸣潮 / 蓝原的启动页动态背景因此一直没落地。
+ */
+const { httpFetch, nodeRequest } = require('./http-fetch');
+const BROWSER_UA =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+
 /* userData 由 main.js 注入：本模块不 require('electron'），便于纯 Node 测试。 */
 let userDataAccessor = null;
 function setUserDataAccessor(fn) { userDataAccessor = typeof fn === 'function' ? fn : null; }
@@ -192,7 +203,7 @@ function sniffVideoExtension(buffer) {
 }
 
 async function cacheStartVideo(source, relativePath, local = false) {
-  const destination = path.join(app.getPath('userData'), relativePath);
+  const destination = path.join(userDataDir(), relativePath);
   await fsp.mkdir(path.dirname(destination), { recursive: true });
   const temporary = `${destination}.part`;
   if (local) {
@@ -253,7 +264,7 @@ async function cacheStartVideo(source, relativePath, local = false) {
   } catch {
     /* 嗅探失败就按调用方给的扩展名 */
   }
-  const finalDestination = path.join(app.getPath('userData'), finalRelative);
+  const finalDestination = path.join(userDataDir(), finalRelative);
   try {
     const dir = path.dirname(finalDestination);
     const keep = path.basename(finalDestination);

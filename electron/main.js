@@ -190,7 +190,6 @@ const nevernessPredownload = require('./neverness-predownload');
 const nteTool = require('./nte-tool');
 const updater = require('./updater');
 const { loadGachaMeta } = require('./gacha-meta');
-const { ensureErasedBackground } = require('./background-clean');
 // 启动页官方动态背景（星铁 / 绝区零 / 崩坏3 的官方 webm 都从这个接口按游戏取）。
 // 之前这里漏了引用，调用处抛 ReferenceError 又被空 catch 吞掉，表现就是
 //
@@ -465,6 +464,28 @@ if (process.argv.includes('--safe-mode')) {
   app.disableHardwareAcceleration();
   app.commandLine.appendSwitch('disable-gpu-compositing');
   app.commandLine.appendSwitch('no-sandbox');
+}
+
+/*
+ * 视频不进「D3D11 flip + DirectComposition」叠加层直通。
+ *
+ * 这台机的实测结论（2026-12-06 ~ 07）：
+ *   视频帧会被 Chromium 当作 NV12 叠加平面直接贴到显示平面
+ *   （CDP SystemInfo: nv12OverlaySupport=SCALING、bgra8OverlaySupport=SCALING、directComposition=true，
+ *     glRenderer = ANGLE(Intel Arc B580, D3D11-32.0.101.9175)），
+ *   该路径在 Intel 32.0.101.9175 上会间歇性出错：
+ *     · 1080p 视频：整帧变灰底 + 零散彩色宏块、或斜向撕裂；
+ *     · 3840×2160 缩到 1400 宽（0.36×，正落在 SCALING 路径上）：大面积紫粉偏色 + 阶梯状块边界。
+ *   判定依据不是"看起来像"：同一页、同一时刻，CDP 的 Page.captureScreenshot 拿到的是完全正常的画面，
+ *   而显示器上是花的 —— 说明解码、页面合成、CSS 全是好的，坏的只有最后贴屏那一步；
+ *   关掉叠加层直通后现象消失。
+ *
+ * 注意：这里**不是**关硬解、也不是关 GPU 合成 —— 解码仍是硬件解码、合成仍在 GPU 上，
+ * 只是把视频帧从"直接贴屏"改成"由合成器统一画出来"，代价是每帧多一次合成（1080p/4K 下开销很小）。
+ * 想回到默认行为（走叠加层）时设 HXL_VIDEO_OVERLAY=1。
+ */
+if (process.env.HXL_VIDEO_OVERLAY !== '1') {
+  app.commandLine.appendSwitch('disable-direct-composition-video-overlays');
 }
 
 // 仅供调试脚本使用：设了 HX_DEBUG_PORT 才开远程调试端口，平时无影响。
@@ -2098,22 +2119,47 @@ async function fetchVersionArtwork(gameKey) {
       const backgrounds = info?.backgrounds || [];
       // 版本图：官方每次新版本会新发一张，按 URL 里的上传日期取最新的一张。
       // 原神接口只有静态版本图（video 字段恒为空），所以下面 videoItem 通常拿不到东西。
-      const uploadedAt = (item) => {
-        const m = String(item?.background?.url || '').match(/\/(\d{4})\/(\d{2})\/(\d{2})\//);
+      // 版本图：官方每次新版本会新发一张；版本中途还会追加轮换卡池图 / 区域图 / 联名图，
+      // 那些图的 URL 日期更新，所以「按日期取最新」恰好会取到卡池图。
+      const uploadedFromUrl = (url) => {
+        const m = String(url || '').match(/\/(\d{4})\/(\d{2})\/(\d{2})\//);
         return m ? m[1] + m[2] + m[3] : '';
       };
+      const uploadedAt = (item) => uploadedFromUrl(item?.background?.url);
       const imageItem = backgrounds
         .filter((item) => item.background?.url)
         .sort((a, b) => uploadedAt(b).localeCompare(uploadedAt(a)))[0];
       const videoItem = backgrounds.find((item) => item.video?.url);
       /*
+       * 原神：只用「版本主视觉」，版本中途轮换的卡池图 / 区域图 / 联名图一律不要
+       * （用户 2026-12-05 要求：新版本的图一直用到下个版本）。
+       *
+       * 观测规律（国服 7.2 实测 4 条）：版本主视觉的 background 与 icon 是同一次上传，
+       * 两个 URL 的日期段相同；轮换宣传图都是按活动重新配 icon，日期段不同。
+       * 国服 4 条里只有版本主视觉满足「同日」，判据唯一命中，不会再取到卡池图。
+       */
+      const sameDayVisual = (() => {
+        const list = backgrounds.filter((item) => item.background?.url);
+        const hit = list.filter((item) => {
+          const bg = uploadedFromUrl(item.background?.url);
+          const icon = uploadedFromUrl(item.icon?.url);
+          return Boolean(bg) && bg === icon;
+        });
+        if (!hit.length) return null;
+        // 同日多张时取背景日期最早的那批：版本主视觉随版本首发，后续轮换图更晚。
+        return hit.sort((a, b) => uploadedAt(a).localeCompare(uploadedAt(b)))[0];
+      })();
+      /*
        * 星铁：官方每个新版本先发一张动态图（带 video），版本中途才会补卡池静态图。
        * 启动页背景要用这张动态图用到版本结束，所以有 video 时版本图取「同一条动态图
-       * 自带的静态图」，而不是上传日期最新的那张（那通常是版本中途补的卡池图）——
-       * 否则卡池图会被下载并去字，去字后字发糊，正是用户不想看到的。
+       * 自带的静态图」，而不是上传日期最新的那张（那通常是版本中途补的卡池图）。
        */
       const versionImageItem =
-        gameKey === 'starrail' && videoItem?.background?.url ? videoItem : imageItem;
+        gameKey === 'starrail' && videoItem?.background?.url
+          ? videoItem
+          : gameKey === 'genshin' && sameDayVisual?.background?.url
+            ? sameDayVisual
+            : imageItem;
       if (versionImageItem?.background?.url || videoItem?.video?.url) {
         return {
           image: versionImageItem?.background?.url || '',
@@ -2428,185 +2474,41 @@ let startArtworkJob = null;
 // 2.4.x 增量：官方背景补拉的连续重试计数（成功一轮即清零）
 let bh3OfficialRetry = 0;
 
-/* nativeImage 只认 PNG/JPEG，而米家 CDN 的官方版本图全是 .webp ——
-   createFromPath 直接返回空图，eraseImageText 拿到空图永远返回 null，
-   这就是「clean3 一直生成不出来」的根因。
-   这里用隐藏窗口的 canvas 解码转成 PNG 落盘（Chromium 一定认得 webp）。 */
-let pngConvertWindow = null;
-let pngConvertIdleTimer = null;
-// 空闲多久之后销毁这个隐藏窗口（理由同 background-clean 的 releaseDecoderLater）
-const PNG_CONVERT_IDLE_RELEASE_MS = 20000;
-
-function releasePngConvertLater() {
-  if (pngConvertIdleTimer) clearTimeout(pngConvertIdleTimer);
-  pngConvertIdleTimer = setTimeout(() => {
-    pngConvertIdleTimer = null;
-    if (pngConvertWindow && !pngConvertWindow.isDestroyed()) {
-      try {
-        pngConvertWindow.destroy();
-      } catch {
-        /* 已经没了 */
-      }
-    }
-    pngConvertWindow = null;
-  }, PNG_CONVERT_IDLE_RELEASE_MS);
-  if (pngConvertIdleTimer.unref) pngConvertIdleTimer.unref();
-}
-
-async function convertImageToPngBuffer(imagePath) {
-  if (!pngConvertWindow || pngConvertWindow.isDestroyed()) {
-    pngConvertWindow = new BrowserWindow({
-      show: false,
-      webPreferences: {
-        // file:// 图片要画进 canvas 不被污染，只能关掉同源校验
-        webSecurity: false,
-        sandbox: true,
-        contextIsolation: true,
-        nodeIntegration: false,
-      },
-    });
-    pngConvertWindow.on('closed', () => {
-      pngConvertWindow = null;
-    });
-    /*
-     * 纵深防御：这个窗口为了把 file:// 图片画进 canvas 而关掉了同源校验，
-     * 虽然它没有 preload、没有桥、只加载一段内置 data:text/html，
-     * 但一旦里面被导航到别处，webSecurity:false 就成了更大的问题。
-     * 显式把导航和开窗全部禁掉 —— 它只需要那一张 canvas 页面。
-     */
-    pngConvertWindow.webContents.on('will-navigate', (event) => event.preventDefault());
-    pngConvertWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-    await pngConvertWindow.loadURL('data:text/html,<canvas id="c"></canvas>');
-  }
-  // 每次用到就把「闲时销毁」往后推一次：一次启动刷新可能连着转好几张图
-  releasePngConvertLater();
-  const fileUrl = require('node:url').pathToFileURL(imagePath).href;
-  const dataUrl = await pngConvertWindow.webContents.executeJavaScript(
-    `(async () => {
-      const img = new Image();
-      img.src = ${JSON.stringify(fileUrl)};
-      await img.decode();
-      const c = document.getElementById('c');
-      c.width = img.naturalWidth;
-      c.height = img.naturalHeight;
-      c.getContext('2d').drawImage(img, 0, 0);
-      return c.toDataURL('image/png');
-    })()`,
-    true
-  );
-  const base64 = String(dataUrl || '').split(',')[1] || '';
-  if (!base64) throw new Error('webp 转 PNG 失败：canvas 返回空');
-  return Buffer.from(base64, 'base64');
-}
-
-/* nativeImage 能吃的前提下做去字；源不是 PNG/JPEG 先转 PNG。
-   转出的 PNG 与源图同名换扩展名，mtime 比源旧时重转。
-   返回 clean3 文件名（covers 相对），失败返回 null。 */
-async function ensureErasedCover(builtinKey, rawSourcePath) {
-  const cleanName = `official-${builtinKey}-clean3.png`;
-  const cleanPath = path.join(app.getPath('userData'), 'covers', cleanName);
-  // clean3 已经比源图新就直接复用：否则每次启动都要把 webp 转成 4MB 的 PNG
-  // 再跑几秒去字，白耗磁盘和 CPU，中间 PNG 还会把 covers 目录撑大。
-  try {
-    const [srcStat, cleanStat] = await Promise.all([
-      fsp.stat(rawSourcePath),
-      fsp.stat(cleanPath),
-    ]);
-    if (cleanStat.size > 8192 && cleanStat.mtimeMs >= srcStat.mtimeMs) return cleanName;
-  } catch {
-    /* 缺其中一个就继续走完整流程 */
-  }
-
-  let sourcePath = rawSourcePath;
-  let converted = false;
-  if (!/\.(png|jpe?g)$/i.test(sourcePath)) {
-    const pngPath = sourcePath.replace(/\.[^.]+$/, '.png');
-    try {
-      const [srcStat, pngStat] = await Promise.all([
-        fsp.stat(sourcePath).catch(() => null),
-        fsp.stat(pngPath).catch(() => null),
-      ]);
-      if (!srcStat) return null;
-      if (!pngStat || pngStat.mtimeMs < srcStat.mtimeMs) {
-        await fsp.writeFile(pngPath, await convertImageToPngBuffer(sourcePath));
-      }
-      sourcePath = pngPath;
-      converted = true;
-    } catch (error) {
-      console.warn(`[背景去字] ${builtinKey} 源图转 PNG 失败：`, error.message);
-      return null;
-    }
-  }
-  const cleaned = await ensureErasedBackground({
-    nativeImage,
-    sourcePath,
-    cachePath: cleanPath,
-  }).catch(() => null);
-  // 转换用的中间 PNG 用完即删：clean3 才是最终产物，留着只会让 covers 越堆越大。
-  if (converted) await fsp.rm(sourcePath, { force: true }).catch(() => {});
-  return cleaned ? cleanName : null;
-}
-
-/* 去字缓存修补：不依赖官网同步。
-   官方同步每 6 小时才跑一轮，而那轮里去字一旦失败（旧算法时期 / 网络抖动 /
-   webp 解不出来），startCover 被清空，用户就得干等下一轮才可能补上。
-   这里在启动时直接检查：内置米哈游系游戏本地已有官方版本图（covers/official-*）
-   但启动页没有 -clean3 去字版的，用本地文件当场补一张，不联网。 */
-const ERASED_COVER_KEYS = new Set(gameRegistry.gamesWith('erasedCover'));
 let erasedCoverRepairJob = null;
 
+/* 去字图（clean3）下线辅助：清掉引用与历史文件。
+ * 只针对 -clean3-；clean2 是崩坏3 / 明日方舟官方自带的去文字图，保持不动。 */
+function dropErasedStartCover(game) {
+  const startRelative = String(game.startCover || '');
+  if (!/-clean3\./.test(startRelative)) return;
+  try {
+    const abs = path.join(app.getPath('userData'), startRelative);
+    if (fs.existsSync(abs)) fs.unlinkSync(abs);
+  } catch {
+    /* 清不掉不影响主流程 */
+  }
+  game.startCover = '';
+}
+
+/*
+ * 2026-12-05：去字（clean3）整条链下线，本函数改为「只清理历史遗留」。
+ *
+ * 用户反馈两处：「换图会打模糊」「启动页抽屉的游戏封面也有那个打模糊的图」。
+ * 根因是 background-clean 为擦掉官方图左上角烧录的版本标题，先做低分辨率调和
+ * 填补再做 11px 盒式模糊羽化，模糊半径铺到立绘上，观感就是整张糊。
+ * 现在启动页直接用官方原图（左侧 .start-shade 压暗遮罩盖住标题文字），
+ * 抽屉与卡片封面也是同一张清晰原图。
+ */
 function repairErasedStartCovers() {
   if (erasedCoverRepairJob || !store?.data?.games) return;
   erasedCoverRepairJob = (async () => {
     let changed = false;
     for (const game of store.data.games) {
-      if (!ERASED_COVER_KEYS.has(game.builtinKey)) continue;
-      if (isCustomCover(game)) continue;
-      const coverRelative = String(game.cover || '');
-      if (!/^covers\/official-/.test(coverRelative)) continue;
-      const sourcePath = path.join(app.getPath('userData'), coverRelative);
-      try {
-        if (!fs.existsSync(sourcePath) || fs.statSync(sourcePath).size < 8192) continue;
-      /*
-       * 已经有启动图就直接用，不再自动去字。
-       *
-       * 原来这里是「每次启动都重新评估一遍」，结果把本就没有文字的官方版本图也过了一遍
-       * 形态学运算，把立绘的脸和头发当文字擦掉（2026-11-01 星铁就是这样被抹糊的，
-       * 用户直接看出来了）。官方图有没有烧录文字，用像素算法判断本来就不靠谱；
-       * 现在只在「这张游戏还没有启动图」时补一次，已有的一律保留原样——
-       * 包括随包内置的、以及用户自己处理过（比如豆包重绘）的。
-       */
-      const startRelative = String(game.startCover || '');
-      if (startRelative) {
-        try {
-          if (fs.statSync(path.join(app.getPath('userData'), startRelative)).size > 8192) continue;
-        } catch {
-          /* 引用存在但文件不在：继续走补生成 */
-        }
-      }
-      } catch {
-        continue;
-      }
-      // 已存在的 clean3 也拉回来重新评估：新鲜就保留，去字被放弃（区域过大/源不支持）
-      // 就删掉旧 clean3 回退清晰原图（启动页左侧有 .start-shade 压暗遮罩，文字会被盖住）。
-      const existingClean = game.startCover && /-clean3\./.test(game.startCover)
-        ? path.join(app.getPath('userData'), game.startCover)
-        : null;
-      try {
-        const cleanName = await ensureErasedCover(game.builtinKey, sourcePath);
-        if (cleanName) {
-          game.startCover = `covers/${cleanName}`;
-          changed = true;
-          console.log(`[背景修补] ${game.builtinKey} 已生成 ${cleanName}`);
-        } else if (existingClean) {
-          try { fs.unlinkSync(existingClean); } catch { /* ignore */ }
-          game.startCover = '';
-          changed = true;
-          console.log(`[背景修补] ${game.builtinKey} 去字放弃，清除旧 clean3 回退原图`);
-        }
-      } catch (error) {
-        console.warn(`[背景修补] ${game.builtinKey} 失败：`, error.message);
-      }
+      const before = String(game.startCover || '');
+      if (!/-clean3\./.test(before)) continue;
+      dropErasedStartCover(game);
+      changed = true;
+      console.log(`[背景修补] ${game.builtinKey} 下线去字图 ${before}，改用官方原图`);
     }
     if (changed) {
       await store.saveNow();
@@ -2686,7 +2588,9 @@ function ensureAnimatedStartBackgrounds(options = {}) {
     for (const game of store.data.games) {
       if (!game.builtinKey) continue;
       if (only && game.builtinKey !== only) continue;
-      if (game.startCover && !/-(?:clean2|clean3)\./.test(game.startCover)) game.startCover = '';
+      // 去字链（clean3）已下线：官方原图（official-genshin.webp 之类，不带 -clean3 后缀）
+      // 现在也是合法封面，只有那张模糊过的 -clean3 要清掉。
+      if (game.startCover && /-clean3\./.test(game.startCover)) game.startCover = '';
       // 2.4.0 合并：customCover 判定换成 isCustomCover —— 明日方舟 / 崩坏3 的
       // 钉住封面（PINNED_BUILTIN_COVERS）不算「用户自定义」，启动页背景照常跟官方走。
       const pinnedCover = PINNED_BUILTIN_COVERS.test(game.cover || '');
@@ -2978,8 +2882,13 @@ async function syncOfficialGame(game, backgrounds) {
   }
 
   const background = latestBackground(backgrounds, game.builtinKey);
-  // 去字缓存版本是 -clean3（v2 算法），失效的路径直接清掉
-  if (game.startCover && !/-(?:clean2|clean3)\./.test(game.startCover)) game.startCover = '';
+  // 去字图（clean3）已下线：指向它的引用一律清掉并删文件；只保留 clean2
+  // （崩坏3 / 明日方舟官方自带的去文字图）
+  if (game.startCover && /-clean3\./.test(game.startCover)) {
+    dropErasedStartCover(game);
+  } else if (game.startCover && !/-clean2\./.test(game.startCover)) {
+    game.startCover = '';
+  }
   // 2.4.0 合并：customCover 判定换成 isCustomCover（保护明日方舟 / 崩坏3 钉住的封面）
   const customCover = isCustomCover(game);
   const versionArtwork = customCover ? { image: '', video: '' } : await fetchVersionArtwork(game.builtinKey);
@@ -2996,29 +2905,34 @@ async function syncOfficialGame(game, backgrounds) {
   } else if (versionArtwork.video) {
     game.backgroundVideo = versionArtwork.video;
   }
-  // 版本图复用规则：
-  //   - 同一张图（对比 URL）且文件还在 -> 不重复下载
-  //   - 游戏版本号变了 -> 强制重新取，保证「到下一个版本才换图」
+  // 版本图复用规则（2026-12-05 改）：
+  //   - 同一个版本号 -> 直接复用，哪怕官方中途把接口里的图轮换成卡池图也不换。
+  //     用户明确要求「新版本的图一直用到下个版本，中间轮换的卡池图就不要了」。
+  //   - 版本号变了 -> 重新取，保证「到下一个版本才换图」。
+  //   - 没有版本号可比（老数据 / 取版本失败）-> 退回按 URL 判断
   const versionChanged = Boolean(version && game.artVersion && version !== game.artVersion);
+  // 取图规则版本：规则本身变了（这次加了「版本主视觉」判据），老数据必须重选一次，
+  // 否则 artVersion 早就等于当前版本、永远复用当年按日期挑错的卡池图。
+  // 升级到老规则做过的数据 -> artRule 缺失 -> 判为不合法 -> 重下一次，之后一直复用。
+  const ART_RULE_VERSION = 2;
+  const artRuleOk = (Number(game.artRule) || 0) >= ART_RULE_VERSION;
   const artFile =
     game.cover && /^covers\/official-/.test(game.cover)
       ? path.join(app.getPath('userData'), game.cover)
       : '';
+  const artUsable = Boolean(artFile && fs.existsSync(artFile));
+  const sameVersionArt =
+    Boolean(version) && Boolean(game.artVersion) && version === game.artVersion;
   const reuseArt = Boolean(
-    imageUrl &&
-      game.artUrl === imageUrl &&
-      artFile &&
-      fs.existsSync(artFile) &&
-      !versionChanged
+    artUsable &&
+      artRuleOk &&
+      (sameVersionArt || (!versionChanged && imageUrl && game.artUrl === imageUrl))
   );
   if (reuseArt) {
     result.cover = true;
     result.coverReused = true;
-    // 去字缓存可能被清掉过；复用原图时顺手补一次，别让启动页退回带字的版本
-    if ((!game.startCover || !game.startCover.includes('-clean3.')) && fromVersionArt) {
-      const cleanName = await ensureErasedCover(game.builtinKey, artFile).catch(() => null);
-      if (cleanName) game.startCover = `covers/${cleanName}`;
-    }
+    // 去字图（clean3）已下线：启动页直接用官方原图，历史遗留引用在这里清掉
+    dropErasedStartCover(game);
   } else if (imageUrl && !customCover) {
     try {
       const imageResponse = await fetch(imageUrl, {
@@ -3051,19 +2965,13 @@ async function syncOfficialGame(game, backgrounds) {
           game.cover = `covers/${fileName}`;
           game.artUrl = imageUrl;
           game.artVersion = version || game.version || '';
+          game.artRule = ART_RULE_VERSION;
           result.cover = true;
-          // 官方图常带烧录标题；生成一张去掉文字的版本给启动页用，
-          // 游戏库封面仍用原图，避免影响卡片视觉。
-          // 只有来源是官方版本图时才做去字；分享图/宣传图直接不进启动页
-          const cleaned = fromVersionArt
-            ? await ensureErasedCover(game.builtinKey, path.join(dir, fileName)).catch(() => null)
-            : null;
-          if (cleaned) {
-            game.startCover = `covers/${cleaned}`;
-            result.coverCleaned = true;
-          } else {
-            game.startCover = '';
-          }
+          // 去字（clean3）已下线：启动页直接用这张官方原图。
+          // 原图左上角烧录的版本标题由启动页的 .start-shade 压暗遮罩盖住；
+          // 不做模糊处理（用户明确不要糊图）。
+          game.startCover = '';
+          dropErasedStartCover(game);
         }
       }
     } catch (error) {
@@ -3299,13 +3207,14 @@ function findWeGameDownloadRoots() {
       'HKCU\\Software\\Tencent\\WeGame',
     ]) {
       try {
-        const out = require('node:child_process').execSync(
-          `reg query "${key}" /v InstallPath`,
-          { encoding: 'utf8', timeout: 4000 }
+        const out = require('node:child_process').execFileSync(
+          'reg',
+          ['query', key, '/v', 'InstallPath'],
+          { encoding: 'utf8', timeout: 4000, windowsHide: true }
         );
-        const m = String(out).match(/InstallPath\s+REG_SZ\s+(\S+)/i);
+        const m = String(out).match(/InstallPath\s+REG_SZ\s+([^\r\n]+)/i);
         if (m) {
-          const install = m[1];
+          const install = m[1].trim();
           push(path.join(install, 'WeGameApps', 'downloading'));
           push(path.join(path.dirname(install), 'WeGameApps', 'downloading'));
         }
@@ -6723,7 +6632,26 @@ async function discoverBuiltinServers() {
        * 这一条和 detectBuiltins 里的同名判断是配套的两道闸：一个管注册表/模板探测，
        * 一个管全盘扫描；少任何一道，用户都会看到「清了又回来」。
        */
-      if (!server.path && server.pathClearedByUser) continue;
+      if (!server.path && server.pathClearedByUser) {
+        /*
+         * 「清除路径」是用户主动操作，扫描默认尊重它，不把 exe 写回来。
+         * 但米哈游四款我们自己生成的独立运行时（VelaRuntimes\<game>\<channel>）
+         * 是花筱灵创建的完整客户端，不是用户想「清除」的第三方残留：
+         * 用户清掉记录后一键生成/修复/重装留下的真实目录还在磁盘上，
+         * 这时死守标记会让这一行永远「缺独立目录」（2026-12-06 报障）。
+         * 条件收得很窄：目录必须是 VelaRuntimes 布局 + 渠道自证匹配 +
+         * exe 真实存在，才把标记视为过期并自愈回填。
+         */
+        const exeDir = path.dirname(exePath);
+        const selfHealedRuntime =
+          MIHOYO_RUNTIME_KEYS.includes(game.builtinKey) &&
+          isMihoyoRuntimeDir(exeDir, game.builtinKey) &&
+          (clientChannel.resolveChannelFromRoot(exeDir).channel === channel ||
+            clientChannel.pathChannelHint(exePath) === channel) &&
+          targetExists(exePath);
+        if (!selfHealedRuntime) continue;
+        server.pathClearedByUser = false;
+      }
       const exeDir = path.dirname(exePath);
       // B3：B1 把 VelaRuntimes 四款精确子目录纳入自动扫描后，给「官服 exe 被静默
       // 写进 B服/国际服行」上一道护栏。detectionChannel 对米哈游四款本来就优先
@@ -10493,21 +10421,44 @@ function installArtProtocol() {
        * 内置素材已转 WebP（2026-11-26），对外仍用 .png 名字。
        * resolveAsset 内部已带同名 .webp 回落；这里补上 ?builtin=1 的直接回落。
        */
-      if (target && !fs.existsSync(target) && /\.(png|jpe?g)$/i.test(target)) {
+      const canReadFile = async (candidate) => {
+        if (!candidate) return false;
+        try {
+          const st = await fsp.stat(candidate);
+          return st.isFile();
+        } catch {
+          return false;
+        }
+      };
+      let exists = await canReadFile(target);
+      if (!exists && target && /\.(png|jpe?g)$/i.test(target)) {
         const alt = target.replace(/\.(png|jpe?g)$/i, '.webp');
-        if (fs.existsSync(alt)) target = alt;
+        if (await canReadFile(alt)) {
+          target = alt;
+          exists = true;
+        }
       }
-      if (!target || !fs.existsSync(target)) return new Response('not found', { status: 404 });
+      if (!exists) return new Response('not found', { status: 404 });
       /*
        * 主题包素材同名不同内容（每个包里都叫 char-cool.png / sparkle-mask.png）。
        * 直接透传 net.fetch 的响应会被 Chromium 当普通文件缓存，换包后仍是上一套图。
        * 这里强制 no-store：文件名带 ?v=<包 id> 时每次换包都重新读盘（2026-11-22）。
        */
-      const fetched = await net.fetch(pathToFileURL(target).toString());
-      return new Response(await fetched.arrayBuffer(), {
-        status: fetched.status,
+      const body = await fsp.readFile(target);
+      const ext = path.extname(target).toLowerCase();
+      const ART_MIME = {
+        '.png': 'image/png',
+        '.webp': 'image/webp',
+        '.jpg': 'image/jpeg',
+        '.jpeg': 'image/jpeg',
+        '.gif': 'image/gif',
+        '.svg': 'image/svg+xml',
+        '.ico': 'image/x-icon',
+      };
+      return new Response(body, {
+        status: 200,
         headers: {
-          'content-type': fetched.headers.get('content-type') || 'image/png',
+          'content-type': ART_MIME[ext] || 'image/png',
           'cache-control': 'no-store, max-age=0',
         },
       });
@@ -10565,11 +10516,17 @@ function installAppProtocol() {
 
       let target = '';
       let relCheck = '..';
+      let foundFile = false;
       for (const candidate of candidates) {
         const abs = path.resolve(appRoot, candidate);
         const rc = path.relative(appRoot, abs);
         if (rc === '' || (!rc.startsWith('..') && !path.isAbsolute(rc))) {
-          if (fs.existsSync(abs) && fs.statSync(abs).isFile()) { target = abs; relCheck = rc; break; }
+          try {
+            const st = await fsp.stat(abs);
+            if (st.isFile()) { target = abs; relCheck = rc; foundFile = true; break; }
+          } catch {
+            /* 候选不存在，试下一个 */
+          }
           if (!target) { target = abs; relCheck = rc; }   // 留作 404 判定
         }
       }
@@ -10578,30 +10535,44 @@ function installAppProtocol() {
       const inside = relCheck === '' || (!relCheck.startsWith('..') && !path.isAbsolute(relCheck));
       if (!inside) return new Response('forbidden', { status: 403 });
 
-      if (!fs.existsSync(target) || !fs.statSync(target).isFile()) {
+      if (!foundFile) {
         return new Response('not found', { status: 404 });
       }
 
-      const fetched = await net.fetch(pathToFileURL(target).toString());
+      const body = await fsp.readFile(target);
       /*
        * 强制正确的 content-type：Chrome 对 .js 的 MIME 检查很严，
        * 类型不对会直接拒绝当模块执行（报 "strict MIME type checking"）。
-       * net.fetch 读 file:// 一般能带对，但 asar 里不一定，这里兜住。
+       * 这里直接异步读盘返回 Buffer：省掉同步 statSync 探测和 net.fetch 的二次拷贝，
+       * 每次请求少一次主线程阻塞。MIME 自己给全，不再依赖 file:// 的推断结果。
        */
       const ext = path.extname(target).toLowerCase();
-      const mime =
-        ext === '.js' || ext === '.mjs'
-          ? 'text/javascript; charset=utf-8'
-          : ext === '.html'
-            ? 'text/html; charset=utf-8'
-            : ext === '.css'
-              ? 'text/css; charset=utf-8'
-              : ext === '.json'
-                ? 'application/json; charset=utf-8'
-                : fetched.headers.get('content-type') || 'application/octet-stream';
+      const MIME_MAP = {
+        '.js': 'text/javascript; charset=utf-8',
+        '.mjs': 'text/javascript; charset=utf-8',
+        '.html': 'text/html; charset=utf-8',
+        '.css': 'text/css; charset=utf-8',
+        '.json': 'application/json; charset=utf-8',
+        '.svg': 'image/svg+xml',
+        '.png': 'image/png',
+        '.jpg': 'image/jpeg',
+        '.jpeg': 'image/jpeg',
+        '.webp': 'image/webp',
+        '.gif': 'image/gif',
+        '.ico': 'image/x-icon',
+        '.woff2': 'font/woff2',
+        '.woff': 'font/woff',
+        '.ttf': 'font/ttf',
+        '.wasm': 'application/wasm',
+        '.mp3': 'audio/mpeg',
+        '.wav': 'audio/wav',
+        '.mp4': 'video/mp4',
+        '.webm': 'video/webm',
+      };
+      const mime = MIME_MAP[ext] || 'application/octet-stream';
 
-      return new Response(await fetched.arrayBuffer(), {
-        status: fetched.status,
+      return new Response(body, {
+        status: 200,
         headers: { 'content-type': mime, 'cache-control': 'no-store, max-age=0' },
       });
     } catch (error) {
@@ -11867,6 +11838,20 @@ globalThis.__hxlNeteaseWarmup = () => startNeteaseService(normalizeNeteaseBase()
        *   · 没有清单 → 至少把已知的渠道关键文件单独处理
        */
       let channelFiles = null;
+      /*
+       * 国际服（C500）没对齐完必须中止，绝不能当成功。
+       *
+       * 2026-12-06 用户报「国际服硬链接卡在清理官服文件那里、30 多 G 差异也没下」。
+       * 卡死的根因在 azur-channel-files.js（下载没有超时），这里补的是第二个坑：
+       * 原来无论 ok 与否都继续往下走，最后 return { ok: true } 把游戏路径写进配置。
+       * 结果是界面报「完成」，用户点启动才发现进不去 —— 缺 8430 个文件、31 GB。
+       *
+       * 致命错误不能在这个 try 里直接 throw：下面的 catch 只为「自愈失败不拦启动」
+       * （B服 少几个渠道件照样能开），当场抛会被它吞掉，然后照样往下写配置。
+       * 所以统一收集到 azurFatal，等 catch 之后再抛。
+       */
+      let azurFatal = null;
+      const azurIsGlobal = /^(global|国际服|c500)$/i.test(String(channel || '').trim());
       try {
         const azurChannelFiles = require('./azur-channel-files');
         channelFiles = await azurChannelFiles.ensureChannelRuntime({
@@ -11879,15 +11864,27 @@ globalThis.__hxlNeteaseWarmup = () => startNeteaseService(normalizeNeteaseBase()
         if (!channelFiles.ok && channelFiles.errors && channelFiles.errors.length) {
           writeLaunchLog(`[azur] 渠道文件自愈未全部成功：${channelFiles.errors.slice(0, 3).join('；')}`);
         }
+        if ((channelFiles.code === 'C500' || azurIsGlobal) && !channelFiles.ok) {
+          if (channelFiles.cancelled) {
+            azurFatal = new Error('已取消：蓝色星原国际服运行时还没对齐完，下次点启动会从中断处继续。');
+          } else {
+            const first = (channelFiles.errors && channelFiles.errors[0]) || '未知原因';
+            azurFatal = new Error(`蓝色星原国际服运行时没有对齐完，已中止：${first}`);
+          }
+        }
       } catch (error) {
         writeLaunchLog(`[azur] 渠道文件自愈失败：${error.message}`);
+        /* 国际服这条链路本身抛异常，等于没对齐完，同样必须中止 */
+        if (azurIsGlobal && !azurFatal) azurFatal = error;
       }
+      if (azurFatal) throw azurFatal;
       if (channelFiles) {
         result.channelFiles = channelFiles;
+        const azurErrors = channelFiles.errors || [];
         writeLaunchLog(
-          `[azur] 渠道差异文件：独立 ${channelFiles.replaced} 个` +
+          `[azur] 渠道差异文件：独立 ${channelFiles.replaced || 0} 个` +
             (channelFiles.downloaded ? ` / 下载 ${channelFiles.downloaded} 个` : '') +
-            (channelFiles.errors.length ? ` / 失败 ${channelFiles.errors.length} 个` : '')
+            (azurErrors.length ? ` / 失败 ${azurErrors.length} 个` : '')
         );
       }
 
@@ -14938,6 +14935,12 @@ app.whenReady().then(async () => {
     console.error('[game-file-db] 打开失败（不影响启动）：', error && error.message);
   }
   /*
+   * 启动期落盘合并：音源迁移 / 主题包校准 / 渠道包开关迁移都只改内存里的 settings，
+   * 等 detectBuiltins 之前统一 saveNow 一次。原来每处都 await saveNow()，
+   * 冷启动要连写 3~4 次 launcher-data.json（每次几十 KB 全量），纯属白耗。
+   */
+  let bootStoreDirty = false;
+  /*
    * 音源开关一次性迁移。
    *
    * 旧版本把「网易云 + 咪咕」这组默认值写进了用户配置，可这两个现在都出不来声音
@@ -14949,7 +14952,7 @@ app.whenReady().then(async () => {
     const migrated = migrateLegacySourceFlags(store.data.settings.musicSources);
     if (migrated) {
       store.data.settings.musicSources = migrated;
-      await store.saveNow();
+      bootStoreDirty = true;
       console.log('[音源] 已把老默认的开关组合升级为当前默认（新增酷我）');
     }
   }
@@ -14963,7 +14966,7 @@ app.whenReady().then(async () => {
     const themeResult = syncActiveThemePack(store, app.getPath('userData'));
     if (themeResult.changed) {
       if (themeResult.dropped) console.log('[主题包] 目录已不存在，回落到内置：' + themeResult.dropped);
-      await store.saveNow();
+      bootStoreDirty = true;
     }
   }
   /*
@@ -15027,7 +15030,7 @@ app.whenReady().then(async () => {
     if (!store.data.settings.hasSwitchedServer && store.data.settings.autoUpdateEndfieldPacks === true) {
       store.data.settings.autoUpdateEndfieldPacks = null;
     }
-    await store.saveNow().catch(() => {});
+    bootStoreDirty = true;
   }
   // 启动时补一次自动探测：用户换了机器、装了 XelLauncher / Starward 都能直接被认出来
   if (!store.data.settings.endfieldPackRoot || !fs.existsSync(store.data.settings.endfieldPackRoot)) {
@@ -15131,15 +15134,18 @@ app.whenReady().then(async () => {
     process.env.HX_CAPTURE !== '1' &&
     process.env.HX_SMOKE !== '1'
   ) {
+    // 提权重启会换进程，脏数据必须先落盘，否则这一轮迁移等于白做
+    if (bootStoreDirty) await store.saveNow().catch(() => {});
     if (await relaunchElevated()) return;
   }
   applyNativeTheme(store.data.settings.theme);
   applyUiScale(store.data.settings.uiScale);
-  await store.saveNow();
-  if (ensureAllServers()) await store.saveNow();
+  ensureAllServers();
   await detectBuiltins(true);
   // 崩坏3 卡片封面自愈：占位 SVG → 已缓存的官方主视觉（没有官方图就保持原样）
-  if (promoteBh3Cover()) await store.saveNow();
+  promoteBh3Cover();
+  // 启动期攒下来的内存改动，到这里一次性落盘
+  await store.saveNow();
 
   downloads = new DownloadManager({
     store,

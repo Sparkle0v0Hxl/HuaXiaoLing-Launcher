@@ -831,7 +831,7 @@ function syncStartNavPinBtn(pushValue) {
  * 窗口尺寸 / 界面缩放变化后重新对齐浮层键。
  * 函数在模块求值时注册，用 window 上的标记保证不会重复挂监听。
  */
-if (!window.__hxlStartNavPinResizeBound) {
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function' && !window.__hxlStartNavPinResizeBound) {
   window.__hxlStartNavPinResizeBound = true;
   window.addEventListener('resize', () => {
     if (document.body.classList.contains('start-nav-open')) positionStartNavPinBtn();

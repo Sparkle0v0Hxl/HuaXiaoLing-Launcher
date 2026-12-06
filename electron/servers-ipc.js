@@ -171,6 +171,15 @@ function installServersIpc(ctx) {
       const prevRoot = server.root;
       server.name = String(input?.name || '').trim().slice(0, 40) || server.name;
       const serverPath = String(input?.path || '').trim();
+      /*
+       * 2026-12-07 修：warning 必须声明在 if (serverPath) 块**外面**。
+       * 原来它用 `let` 声明在块内，而函数末尾 `return { ...publicGame(game), warning }`
+       * 在块外引用 —— 块级作用域导致 ReferenceError: warning is not defined。
+       * 要命的是存盘（saveNow）在 return 之前已经执行完，所以数据是存进去的，
+       * 但 IPC 抛错让前端 catch 弹出红字，用户以为「保存失败」，点取消后发现
+       * 其实早存好了 —— 正是用户报的那个诡异现象（识别好了、提示没修）。
+       */
+      let warning = '';
       if (serverPath) {
         if (!targetExists(serverPath)) throw new Error('这个启动程序不存在');
         /*
@@ -185,7 +194,6 @@ function installServersIpc(ctx) {
          * 渠道体检 / repairServerChannels 不要再来「纠正」它；再给调用方一条
          * 警告（warning 字段，不抛错），前端可以提示「这个目录看起来是 xx 服」。
          */
-        let warning = '';
         if (server.channel && server.channel !== 'custom') {
           const resolved = clientChannel.resolveChannelFromRoot(path.dirname(serverPath));
           if (resolved.channel && resolved.channel !== server.channel) {

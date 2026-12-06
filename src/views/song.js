@@ -139,7 +139,7 @@ function flushSongs() {
  * 只注册一次，重复加载脚本也不会挂两遍。
  */
 function bindSongsSaveFlush() {
-  if (typeof window === 'undefined' || typeof document === 'undefined') return;
+  if (typeof window === 'undefined' || typeof window.addEventListener !== 'function' || typeof document === 'undefined' || typeof document.addEventListener !== 'function') return;
   if (window.__songsSaveFlushBound) return;
   window.__songsSaveFlushBound = true;
   window.addEventListener('beforeunload', flushSongs);

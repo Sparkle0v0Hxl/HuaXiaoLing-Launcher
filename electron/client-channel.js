@@ -136,6 +136,9 @@ function hasBilibiliChannelSdk(root) {
       const dataDir = path.join(dir, item.name);
       const plugins = path.join(dataDir, 'Plugins');
       if (!fs.existsSync(plugins)) continue;
+      // 原神的渠道件直接在 Plugins\BLPlatform64（没有 x86_64 那一层），
+      // 绝区零 / 星铁才在 Plugins\<arch>\BLPlatform64。两种布局都要认。
+      if (fs.existsSync(path.join(plugins, 'BLPlatform64'))) return true;
       let archDirs = [];
       try {
         archDirs = fs.readdirSync(plugins, { withFileTypes: true });

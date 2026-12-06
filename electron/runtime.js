@@ -722,6 +722,67 @@ function shouldSkipLink(rel, skipPrefixes, skipSuffixes) {
   return false;
 }
 
+/**
+ * 补齐源端存在、但目标端缺失的**空目录**。
+ *
+ * 为什么需要：walkFiles() 只收集文件，递归进空目录发现没文件就什么都不产生，
+ * 于是 hardlinkTree 建出来的目标树里，这些空目录就丢了。
+ *
+ * 实测（原神 2026-12-05）：官服 `YuanShen_Data\Persistent\AudioAssets` 与
+ * `VideoAssets` 是 0 文件 / 0 MB 的空壳目录（真正的资源在 StreamingAssets 下，
+ * 分别是 39.9 GB / 43.9 GB），硬链接到 B 服后这两个目录不存在，
+ * 用户能看到的是「B服缺独立目录」。用户明确说「别的用户也这样」，是通用缺陷。
+ *
+ * 判准从严，避免误建：
+ *   · 只补「递归下去一个文件都没有」的目录 —— 有文件的目录本来就会被文件放置带出来；
+ *   · 跳过 shouldSkipDir 排除的目录名（与 walkFiles 口径一致）；
+ *   · 跳过符号链接；
+ *   · 目标端已存在的目录不重复建（mkdir recursive 本身幂等，这里先判一下省 IO）。
+ */
+async function ensureEmptyDirs(sourceRoot, targetRoot, signal) {
+  const created = [];
+  async function walk(dir, relative) {
+    if (signal && signal.cancelled) return true;
+    let entries;
+    try {
+      entries = await fsp.readdir(dir, { withFileTypes: true });
+    } catch {
+      return false;
+    }
+    let hasFile = false;
+    for (const entry of entries) {
+      if (signal && signal.cancelled) return false;
+      if (entry.isSymbolicLink()) continue;
+      if (entry.isFile()) { hasFile = true; continue; }
+      if (!entry.isDirectory()) continue;
+      if (shouldSkipDir(entry.name)) continue;
+      const rel = relative ? path.join(relative, entry.name) : entry.name;
+      const childHasFile = await walk(path.join(dir, entry.name), rel);
+      if (childHasFile) hasFile = true;
+    }
+    /* 整棵子树没有文件 → 这是一个「纯空目录链」，在目标端照建 */
+    if (!hasFile && relative) {
+      const dst = path.join(targetRoot, relative);
+      try {
+        const exists = await fsp.stat(dst).then((s) => s.isDirectory()).catch(() => false);
+        if (!exists) {
+          await fsp.mkdir(dst, { recursive: true });
+          created.push(relative);
+        }
+      } catch {
+        /* 建不出来就算了，不影响主流程 */
+      }
+    }
+    return hasFile;
+  }
+  try {
+    await walk(sourceRoot, '');
+  } catch {
+    /* 整个补齐过程失败不影响已经放好的文件 */
+  }
+  return created;
+}
+
 async function hardlinkTree({
   sourceRoot,
   targetRoot,
@@ -991,8 +1052,21 @@ async function hardlinkTree({
       );
     }
   }
+  /*
+   * 补齐空目录（2026-12-05）：
+   * walkFiles 只收文件，源端的空壳目录（原神 Persistent\AudioAssets、VideoAssets）
+   * 在目标端会丢，表现为「B服缺独立目录」。这里在文件全部放好之后补一轮 mkdir。
+   * 失败不影响已放好的文件，只在结果里带上 createdEmptyDirs 便于排查。
+   */
+  let createdEmptyDirs = [];
+  try {
+    createdEmptyDirs = await ensureEmptyDirs(sourceRoot, targetRoot, signal);
+  } catch {
+    createdEmptyDirs = [];
+  }
   // 记账落盘由调用方在最终路径确定后调 recordPlacedFiles 负责，这里不再处理。
   const out = { total: effective.length, processed, linked, copied, linkFailed, reused, reusedBytes, totalBytes, skipped, skippedBytes };
+  if (createdEmptyDirs.length) out.createdEmptyDirs = createdEmptyDirs;
   if (placedFiles) out.placedFiles = placedFiles;
   return out;
 }
@@ -1287,6 +1361,9 @@ async function prepareLinkedRuntime({ baseRoot, packRoot, targetRoot, onProgress
  *
  * 渠道包是长期缓存，往运行时里铺的时候必须复制：用硬链接的话，用户哪天在设置里
  * 「清理渠道包」就等于把游戏文件一起删了。
+ *
+ * 空目录同样要补（2026-12-05）：walkFiles 只收文件，源端空壳目录会丢，
+ * 与 hardlinkTree 是同一个坑，所以这里也调 ensureEmptyDirs。
  */
 async function copyTree(sourceRoot, targetRoot) {
   const files = await walkFiles(sourceRoot);
@@ -1294,6 +1371,11 @@ async function copyTree(sourceRoot, targetRoot) {
     const target = path.join(targetRoot, file.rel);
     await fsp.mkdir(path.dirname(target), { recursive: true });
     await fsp.copyFile(file.full, target);
+  }
+  try {
+    await ensureEmptyDirs(sourceRoot, targetRoot, null);
+  } catch {
+    /* 补空目录失败不影响已复制的文件 */
   }
 }
 
@@ -1385,4 +1467,6 @@ module.exports = {
   isMutableIndexFile,
   // 闪断更新前修复老树：Persistent 下仍共享 inode 的非 .chk 状态文件断链。
   breakSharedPersistentState,
+  // 补源端存在、目标端缺失的空目录（原神 Persistent\AudioAssets / VideoAssets）。
+  ensureEmptyDirs,
 };
