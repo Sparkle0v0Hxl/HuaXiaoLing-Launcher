@@ -4,7 +4,7 @@
 
 <h1 align="center">花筱灵启动器</h1>
 
-<p align="center">一个完全便携的 Windows 游戏启动器 —— 把原神、星穹铁道、绝区零、鸣潮、异环、终末地、明日方舟、崩坏3、蓝色星原收进同一个舞台。</p>
+<p align="center">一个完全便携的 Windows 游戏启动器 —— 把原神、星穹铁道、绝区零、鸣潮、异环、星布谷地、终末地、明日方舟、崩坏3、蓝色星原收进同一个舞台。</p>
 <p align="center">
   <a href="https://github.com/Sparkle0v0Hxl"><img src="https://img.shields.io/badge/作者-Sparkle0v0Hxl-e2435a?style=flat-square&logo=github&logoColor=white" alt="作者" /></a>
   <a href="https://github.com/Sparkle0v0Hxl/HuaXiaoLing-Launcher/releases/latest"><img src="https://img.shields.io/badge/版本-v2.15.1-ffb454?style=flat-square" alt="版本" /></a>
@@ -32,7 +32,7 @@
 
 **当前版本：v2.15.1**（正式版）
 
-一个**完全便携**的 Windows 游戏启动器。把《原神》《崩坏：星穹铁道》《绝区零》《鸣潮》《异环》《明日方舟：终末地》《明日方舟》《崩坏3》《蓝色星原：旅谣》收进同一个舞台，支持多服务器客户端共存与一键切换，顺便把抽卡记录、音乐播放和官方公告也一起做了。
+一个**完全便携**的 Windows 游戏启动器。把《原神》《崩坏：星穹铁道》《绝区零》《鸣潮》《异环》《星布谷地》《明日方舟：终末地》《明日方舟》《崩坏3》《蓝色星原：旅谣》收进同一个舞台，支持多服务器客户端共存与一键切换，顺便把抽卡记录、音乐播放和官方公告也一起做了。
 
 > 原创实现，与米哈游 / HoYoverse、鹰角 / Hypergryph、完美世界、库洛游戏均无隶属关系。界面与代码为原创，内置的装饰图与角色立绘为程序化生成的自制素材；主题包功能允许用户自行放入喜欢的素材，其中涉及的官方立绘、光锥图或同人二创版权归各游戏官方 / 原作者所有，仅限本机自用。封面与动态背景在联网时从官方页面获取并缓存到本机。
 
