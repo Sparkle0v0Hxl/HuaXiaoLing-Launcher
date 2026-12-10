@@ -356,12 +356,27 @@ const ARKNIGHTS_OFFICIAL_PROFILE = {
  * 有没有 Arknights.exe 再决定动不动手。
  */
 async function verifyArknightsSource(profile = ARKNIGHTS_BILIBILI_PROFILE) {
-  try {
-    const remote = await loadRemoteManifest(profile, true);
-    return remote.files.some((file) => /(^|\/)arknights\.exe$/i.test(file.path));
-  } catch {
-    return false;
+  /*
+   * ★ 2026-12-10 加重试：原来只试一次，鹰角接口偶尔抖动 / 超时就返回 false，
+   *   ensureArknightsPack 直接放弃下载渠道包 → 切服时报「取不到渠道文件」。
+   *   这是纯网络验证，重试没有副作用（清单有 5 分钟内存缓存），
+   *   所以给它 3 次机会 + 短退避，覆盖瞬时抖动。
+   *   连续 3 次都失败才是真的取不到（profile 配错 / 接口改版），此时才该报错。
+   */
+  let lastError = null;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    try {
+      const remote = await loadRemoteManifest(profile, true);
+      return remote.files.some((file) => /(^|\/)arknights\.exe$/i.test(file.path));
+    } catch (error) {
+      lastError = error;
+      if (attempt < 2) await new Promise((r) => setTimeout(r, 400 * (attempt + 1)));
+    }
   }
+  if (lastError) {
+    console.warn(`[endfield-packs] verifyArknightsSource 三次都失败（${profile.iconName}）：`, lastError.message || lastError);
+  }
+  return false;
 }
 
 const UA =

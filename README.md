@@ -7,7 +7,7 @@
 <p align="center">一个完全便携的 Windows 游戏启动器 —— 把原神、星穹铁道、绝区零、鸣潮、异环、星布谷地、终末地、明日方舟、崩坏3、蓝色星原收进同一个舞台。</p>
 <p align="center">
   <a href="https://github.com/Sparkle0v0Hxl"><img src="https://img.shields.io/badge/作者-Sparkle0v0Hxl-e2435a?style=flat-square&logo=github&logoColor=white" alt="作者" /></a>
-  <a href="https://github.com/Sparkle0v0Hxl/HuaXiaoLing-Launcher/releases/latest"><img src="https://img.shields.io/badge/版本-v2.15.1-ffb454?style=flat-square" alt="版本" /></a>
+  <a href="https://github.com/Sparkle0v0Hxl/HuaXiaoLing-Launcher/releases/latest"><img src="https://img.shields.io/badge/版本-v2.15.2-ffb454?style=flat-square" alt="版本" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-3ddc97?style=flat-square" alt="License" /></a>
   <a href="https://github.com/Sparkle0v0Hxl/HuaXiaoLing-Launcher/releases/latest"><img src="https://img.shields.io/badge/platform-Windows%2010%20%2F%2011-0078d6?style=flat-square&logo=windows&logoColor=white" alt="Platform" /></a>
   <a href="https://github.com/Sparkle0v0Hxl/HuaXiaoLing-Launcher/releases/latest"><img src="https://img.shields.io/badge/便携版-解压即用-ffb454?style=flat-square" alt="便携版" /></a>
@@ -30,7 +30,7 @@
 > 必须带上：**启动器版本 · 系统版本 · 复现步骤 · `data\crash.log` 日志 · 问题截图或录屏**。
 > 只写「打不开」「闪退了」、不带日志和截图的一律会被要求补齐后再处理。
 
-**当前版本：v2.15.1**（正式版）
+**当前版本：v2.15.2**（正式版）
 
 一个**完全便携**的 Windows 游戏启动器。把《原神》《崩坏：星穹铁道》《绝区零》《鸣潮》《异环》《星布谷地》《明日方舟：终末地》《明日方舟》《崩坏3》《蓝色星原：旅谣》收进同一个舞台，支持多服务器客户端共存与一键切换，顺便把抽卡记录、音乐播放和官方公告也一起做了。
 
@@ -142,7 +142,7 @@
 
 ## 上手
 
-1. 解压 `HuaXiaoLing-2.15.1-Portable.zip`，整个文件夹放哪儿都行（建议非系统盘）；
+1. 解压 `HuaXiaoLing-2.15.2-Portable.zip`，整个文件夹放哪儿都行（建议非系统盘）；
 2. 双击 `花筱灵启动器.exe`；
 3. 内置游戏会自动扫描注册表和常见安装目录，没找到就在「启动页 → 齿轮 → 自动检测」或手动指定 exe；
 4. 想加别的游戏，主页点「添加游戏」。
@@ -220,7 +220,37 @@ pnpm pack
 每次功能更新都会写进启动器内的「动态」页，最新条目排在最前面，欢迎指南仍然保留在其后。
 
 <details>
-<summary><b>展开版本历史</b>（v2.15.1 → v1.0.0）</summary>
+<summary><b>展开版本历史</b>（v2.15.2 → v1.0.0）</summary>
+
+
+<details>
+<summary><b>v2.15.2</b></summary>
+
+新版游戏页、三款游戏的图鉴与养成页上线；修好方舟切B服、蓝原国际服下载、画质页卡顿、图鉴缓存与硬链接目录搬家。
+
+
+**全新游戏页**
+
+- 游戏页把每款游戏能做的事收在一处：概览、每日便笺、能力矩阵、插件与资料站。便笺支持米游社和森空岛，没登录或凭据过期会如实提示，不会糊成「暂无数据」。侧栏顺序调整为：主页 / 启动页 / 游戏 / 抽卡 / 画质 / 音乐 / 动态 / 下载 / 设置。
+
+**角色图鉴（原神 / 星铁 / 绝区零）**
+
+- 图鉴与「我的角色」合并成一页：有的角色亮起，没有的变暗；收藏的角色置顶，五星四星分组排列。角色详情一屏放下，米游社官方面板、武器、圣遗物、命座、天赋与配队都能看到。数据源改走米游社官方，登录后自动读取自己的账号。
+
+**养成页**
+
+- 把「该练什么」集中到一页：星魂、技能加点顺序、光锥、遗器、主副词条与配队推荐。技能按官方攻略的顺序和图标展示，光锥与遗器附推荐理由，配队按你实际拥有的角色补位。
+
+**修复与改进**
+
+- · 明日方舟：切 B 服识别不到官服目录；渠道包取不到时不再静默用官服件冒充，重试后仍失败会明确报错。
+- · 蓝色星原：国际服中断后续跑卡住、明明下完却报连不上节点；下载改为 16 路并发并支持代理隧道，实测 8430 个差异文件全部完成。
+- · 画质页：切换游戏卡顿、没装的游戏每次都全表扫注册表；修正异环被误认成《杀手3》的问题。
+- · 图鉴：缓存每次进入都失效导致重复读取，改为版本优先、7 天 TTL 兜底。
+- · 硬链接：运行时目录被改名或移动后，更新路径不再跟随的，会在同盘自动找回（渠道不符或多个候选时宁可不改）。
+- · 工具页收窄为画质配置页；插件并入游戏页；顺带修好一条一直没生效的动态背景放大规则。
+
+</details>
 
 
 <details>

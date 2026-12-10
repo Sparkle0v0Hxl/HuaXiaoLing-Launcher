@@ -2260,15 +2260,48 @@ body.sidebar-collapsed .sidebar-scroll > .nav {
     opacity: 0;
   }
 }
+/*
+ * 弹窗骨架：纵向 flex，**头部与底部固定、只有正文滚动**。
+ *
+ * 以前这里是 `overflow: auto` 让整块弹窗自己滚。后果是内容一超屏，
+ * 用户往下滚看内容时，右上角的 ✕ 会跟着滚出视口 —— 2026-12-07 用户报的
+ * 「下载游戏窗口太大、右上角关闭点不了、只能点下面的按钮」就是这个：
+ * 他不是没看见 ✕，是滚到下面以后 ✕ 已经跑到屏幕外了（实测滚到底时
+ * ✕ 的 y = -104）。
+ *
+ * display:grid 的自定义弹窗（.modal.acct-modal）在后面用自己的规则覆盖，
+ * 不受影响；.modal.narrow / .modal.article 只改宽度，也照常。
+ */
 .modal {
   width: min(760px, 100%);
   max-height: calc(100vh - 52px);
-  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
   border: 1px solid var(--line-strong);
   border-radius: 18px;
   background: var(--surface);
   box-shadow: var(--shadow);
   animation: modalIn 0.24s cubic-bezier(0.22, 0.8, 0.3, 1) both;
+}
+
+/* 头尾不参与收缩：内容再长也钉在原位 */
+.modal > .modal-head,
+.modal > .modal-foot {
+  flex: 0 0 auto;
+}
+
+/*
+ * 正文接管滚动。
+ *
+ * min-height:0 是必须的：flex 子项默认 min-height:auto，
+ * 不写这一条内容会把它撑高、滚动条落到弹窗外面去，等于没改。
+ */
+.modal > .modal-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 .modal.narrow {
   width: min(460px, 100%);
@@ -7658,8 +7691,13 @@ body.start-mode .view {
 
 /* 终末地官方动态背景是带黑边的片子，放大到填满画面（黑边自然被裁掉）。
    注意：<video> 的 poster 属性也会被这个放大作用到，所以 home.js 里不再给
-   它设 poster —— 播放前由同图的 <img>（contain + 模糊铺底，见文件末尾）兜着，
-   .start-art.start-art-cinema video {
+   它设 poster —— 播放前由同图的 <img>（contain + 模糊铺底，见文件末尾）兜着。
+   ★ 2026-12-08：上面这段注释原来**没闭合**，把下一条选择器整个吞掉了 ——
+   `.start-art.start-art-cinema video {` 当时写在注释里，于是这条规则从未生效，
+   它后面的 `}` 成了文件里多出来的一个花括号（长期让配平检查报 −1）。
+   也就是说「终末地动态背景放大到裁黑边」这个 12-06 的修复**一直没生效过**。
+   现在把注释补齐、选择器挪到注释外，两者都修。 */
+.start-art.start-art-cinema video {
   /* 2026-12-06 花屏修复。
    * 原来用 transform: scale(1.34) 把带黑边的片子放大到裁掉黑边。问题是 transform 缩放
    * 会让合成器对视频纹理做 1.34 倍采样，元素同时溢出视口（CDP 实测 1876×1182 @ -238,-150，
@@ -8972,6 +9010,37 @@ select {
   flex-direction: column;
   gap: 8px;
   margin: 4px 0 2px;
+}
+
+/*
+ * 下载弹窗里的渠道选择改成「横排小卡」。
+ *
+ * 原来三渠道竖排、每张 44px 高再带一行小字副标题，光这一块就吃掉 242px，
+ * 是整个弹窗里最占高度的东西（正文 693px 里它占三分之一强）。
+ * 而下载弹窗的渠道按钮最多也就 3～5 个短名字（官服 / B服 / 国际服），
+ * 竖排纯属浪费纵向空间，全塞进一行完全放得下。
+ *
+ * 只作用在 .modal-download 内：其它地方（服务器管理那些）继续用竖排大卡。
+ */
+.modal-download .dl-channels {
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.modal-download .dl-channel {
+  flex: 0 1 auto;
+  padding: 7px 11px;
+  gap: 8px;
+}
+
+.modal-download .dl-channel-copy strong {
+  font-size: 13px;
+}
+
+/* 副标题（official / bilibili 这种渠道 id）横排时点一下就行，不必再占一行 */
+.modal-download .dl-channel-copy small {
+  display: none;
 }
 
 .dl-channel {
@@ -21647,7 +21716,22 @@ body.sidebar-collapsed .brand {
   z-index: 6;
   overflow: hidden;
   display: none;
+  /*
+   * ★ 2026-12-07：装饰必须让开内容区，而不是让内容躲装饰。
+   *
+   * 原来挂件用 right:12px / right:3.5% 贴到窗口右边缘，而 .view 的内容
+   * 右内边距只有 32px —— 于是挂件正好压进内容区最右一列（实测在游戏页
+   * 压住了便笺卡片的「去登录」按钮，看着像按钮被盖了一半）。
+   *
+   * 修法：把「内容区右边界」算成一个 CSS 变量，挂件一律相对它定位。
+   *   · .view 的左右内边距分别是 32px（见 .view { padding: 8px 32px 54px }）；
+   *   · .page 有 max-width:1280px + margin:0 auto，宽屏时内容还会更靠中间。
+   * 所以安全边距取「视口 - 侧栏 - 两侧内边距 - page 居中留白」，
+   * 这里用 clamp 给一个稳妥值：窄窗靠内边距，宽窗再多留一点。
+   */
+  --deco-safe-right: clamp(32px, calc((100vw - var(--sidebar-w, 238px) - 1280px) / 2 + 44px), 260px);
 }
+
 /* 除启动页外容器常驻；挂饰 / 背景各自再由独立开关决定 */
 body:not(.start-mode) .page-deco { display: block; }
 
@@ -21694,9 +21778,12 @@ body.charms-on .page-deco-charm { display: block; }
 /* 主题包现在用内联 SVG 元素挂饰（怀表 / 面具 / 罗盘 / 兔耳），
    透明图直接按 contain 完整显示，不再裁剪角色立绘。 */
 /* 两只挂饰不再压左右下角：改挂到窗口右侧边缘中部，像从窗框垂下来的小坠子。
-   右下角留给迷你播放器，左下角留给内容与侧栏，互不打扰。 */
-.page-deco-charm--sparkle { top: 34%; right: 12px; bottom: auto; animation-duration: 5.8s; }
-.page-deco-charm--sparxie { top: 46%; right: 14px; bottom: auto; width: 48px; height: 48px; animation-duration: 4.8s; animation-direction: reverse; }
+   右下角留给迷你播放器，左下角留给内容与侧栏，互不打扰。
+   ★ 2026-12-07：right 从写死的 12/14px 改成「相对内容区安全边界」——
+   原来贴窗口边缘时正好压进内容区最右一列（游戏页压住了便笺的「去登录」）。
+   现在挂件挂在内容区**外面**的留白里，既不挡字，又还在画面里。 */
+.page-deco-charm--sparkle { top: 34%; right: max(10px, calc(var(--deco-safe-right) * 0.34)); bottom: auto; animation-duration: 5.8s; }
+.page-deco-charm--sparxie { top: 46%; right: max(12px, calc(var(--deco-safe-right) * 0.22)); bottom: auto; width: 48px; height: 48px; animation-duration: 4.8s; animation-direction: reverse; }
 
 /* 漂浮小精灵：烟花（花火）/ 火元素（火花）/ 星空，淡光漂浮，不挡视线 */
 .page-deco-sprite {
@@ -21714,7 +21801,8 @@ body.charms-on .page-deco-sprite { display: block; }
 }
 .page-deco-sprite--fireworks { top: 30%; left: 1.4%; width: 52px; animation-duration: 8.5s; }
 .page-deco-sprite--fireworks img { opacity: 0.4; filter: drop-shadow(0 0 10px rgba(232, 67, 90, 0.32)); }
-.page-deco-sprite--flame { top: 42%; right: 3.5%; width: 42px; animation-duration: 6.5s; animation-delay: -2s; }
+/* 同上：右侧小精灵也让开内容区（原来 right:3.5% 会飘到内容区里） */
+.page-deco-sprite--flame { top: 42%; right: max(8px, calc(var(--deco-safe-right) * 0.14)); width: 42px; animation-duration: 6.5s; animation-delay: -2s; }
 .page-deco-sprite--flame img { filter: drop-shadow(0 0 12px rgba(232, 67, 90, 0.45)); animation-delay: -1.2s; }
 .page-deco-sprite--stars { bottom: 25%; left: 4.5%; width: 52px; animation-duration: 9.5s; animation-delay: -3.5s; }
 .page-deco-sprite--stars img { filter: drop-shadow(0 0 10px rgba(240, 198, 116, 0.5)); animation-delay: -2.4s; }
@@ -23751,6 +23839,96 @@ body.charms-on .page-deco-sprite { display: block; }
 }
 
 /* ---- B2. 结论卡：装哪个版本 / 能复用多少 / 盘够不够 ---- */
+/*
+ * 一键下载弹窗（启动页「下载游戏」）。
+ *
+ * 用户 2026-12-07 的原话是「窗口不好看，太大了」。
+ * 之前它套的是通用 .modal（760px 宽 / 几乎顶满屏高），而这个弹窗实际内容
+ * 只有：一句说明 + 渠道单选 + 一个目录输入 + 四行空间估算 + 五步阶段条。
+ * 760 宽让每行文字都拉得过长、看着空；高度顶满之后内容必然超屏，
+ * 用户就得滚 —— 一滚就够不着右上角了。
+ *
+ * 这里把它收窄到 620、并把行距压紧，让默认窗口下**不需要滚动**就能看全。
+ * 真装到窗口很小时仍然会滚，但那时头尾是固定的（见 .modal 的骨架规则），
+ * ✕ 永远在视野里。
+ */
+.modal.modal-download {
+  width: min(620px, 100%);
+}
+
+.modal.modal-download .modal-head {
+  padding: 18px 20px 14px;
+}
+
+.modal.modal-download .modal-head h2 {
+  font-size: 19px;
+}
+
+.modal.modal-download .modal-head p {
+  font-size: 12.5px;
+}
+
+.modal.modal-download .modal-body {
+  padding: 16px 20px 18px;
+}
+
+.modal.modal-download .modal-foot {
+  padding: 12px 20px;
+}
+
+/* 估算表 / 阶段条之间本来靠 margin 撑，收窄后要跟着压一点 */
+.modal.modal-download .sw-sum {
+  margin-bottom: 10px;
+}
+
+/*
+ * 估算表在下载弹窗里压紧：四行数据 + 一行说明原本占 180px。
+ * 这里把每行内边距从 7px 收到 5px、说明行收小，整体省下约 30px，
+ * 让默认窗口下正文不再溢出。
+ */
+.modal.modal-download .sw-sum-row {
+  padding: 5px 0;
+}
+
+.modal.modal-download .sw-sum-hint {
+  padding: 5px 0 6px;
+  font-size: 10.5px;
+}
+
+.modal.modal-download .sw-stages {
+  margin-bottom: 10px;
+}
+
+/*
+ * 下载失败时折叠起来的「技术细节」。
+ * 只给用户看人话，原始错误收进 <details>：默认不占地方，
+ * 但截图反馈时一眼能找到，不用再去翻日志。
+ */
+.dl-error-detail {
+  margin-top: 8px;
+  font-size: 11.5px;
+  opacity: 0.78;
+}
+
+.dl-error-detail summary {
+  cursor: pointer;
+  user-select: none;
+}
+
+.dl-error-detail code {
+  display: block;
+  margin-top: 6px;
+  padding: 7px 9px;
+  border-radius: 7px;
+  background: var(--surface-3);
+  color: var(--text-2);
+  font-family: var(--font-mono, ui-monospace, Consolas, monospace);
+  font-size: 11px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
 .sw-sum {
   margin: 0 0 12px;
   padding: 4px 12px;

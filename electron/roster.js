@@ -127,6 +127,58 @@ const GENSHIN_PROP_CN = {
   44: '风元素伤害加成',
   45: '岩元素伤害加成',
   46: '冰元素伤害加成',
+  /*
+   * ★ 2000 系列（2026-12-08 实测补充）。
+   *   官方 selected_properties 用的是这套 id，不是 1~9：
+   *     2000 生命值 / 2001 攻击力 / 2002 防御力
+   *   之前只写了小号，导致面板十行全是空标签，只有数字。
+   */
+  2000: '生命值',
+  2001: '攻击力',
+  2002: '防御力',
+  2003: '元素精通',
+  2004: '暴击率',
+  2005: '暴击伤害',
+  2006: '元素充能效率',
+  2007: '治疗加成',
+  2008: '受治疗加成',
+  2009: '物理伤害加成',
+  2010: '火元素伤害加成',
+  2011: '雷元素伤害加成',
+  2012: '水元素伤害加成',
+  2013: '草元素伤害加成',
+  2014: '风元素伤害加成',
+  2015: '岩元素伤害加成',
+  2016: '冰元素伤害加成',
+};
+
+/*
+ * 星铁命途 → 中文。
+ *
+ * 官方 `base_type` 是**数字**（实测白露 = 7，白露是丰饶），
+ * 不是 Warrior/Rogue 这种英文名 —— 一开始按英文写表，结果 pathName 变成 "7"。
+ * 键一律用数字，另留英文键做兼容（别的渠道偶尔给英文）。
+ */
+const STARRAIL_PATH_CN = {
+  1: '毁灭',
+  2: '巡猎',
+  3: '智识',
+  4: '同谐',
+  5: '虚无',
+  6: '存护',
+  7: '丰饶',
+  8: '记忆',
+  /* ★ 2026-12-08 补：9 = Elation（欢愉）。漏了这一条，火花/银枝这类角色
+   *   的 pathName 会原样显示成「9」，界面上就出现「火花 · 9」这种怪值。 */
+  9: '欢愉',
+  Warrior: '毁灭',
+  Rogue: '巡猎',
+  Mage: '智识',
+  Shaman: '同谐',
+  Warlock: '虚无',
+  Knight: '存护',
+  Priest: '丰饶',
+  Memory: '记忆',
 };
 
 /* 星铁的遗器部位 1..6（内圈两个是位面球 / 连结绳，跟外圈四件不是一套说法） */
@@ -145,6 +197,27 @@ const RANK_LABEL = {
   starrail: '星魂',
   zzz: '影画',
 };
+
+/*
+ * 剥掉官方描述里的富文本标记。
+ *
+ * 米游社的 desc / effect 里混着三种东西：
+ *   <color=#FFD780FF>普通攻击</color>   行内高亮
+ *   {LINK#123456}某些名词{/LINK}       术语跳转
+ *   字面量反斜杠 + n                     换行
+ * 直接塞进 title 属性会看到一堆尖括号，所以统一清掉。
+ */
+function stripRichText(text) {
+  return String(text || '')
+    .replace(/<color=[^>]*>/gi, '')
+    .replace(/<\/color>/gi, '')
+    .replace(/\{LINK#[^}]*\}/gi, '')
+    .replace(/\{\/LINK\}/gi, '')
+    .replace(/<[^>]+>/g, '')
+    .replace(/\n/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
 
 function cachePath(userData) {
   return path.join(userData, CACHE_FILE);
@@ -230,13 +303,43 @@ function normGenshin(item) {
       })),
     })),
     properties: (item.selected_properties || []).map((prop) => ({
-      name: prop.property_name || '',
+      /*
+       * ★ 2026-12-08 修：原来只读 prop.property_name，
+       *   但米游社这个接口**根本不返回 property_name**（实测全是空串），
+       *   真实字段是 property_type（数字），要查 GENSHIN_PROP_CN 翻译。
+       *   表现为面板十行全是空白标签，只有右边一串数字。
+       */
+      type: prop.property_type,
+      name: prop.property_name || GENSHIN_PROP_CN[prop.property_type] || '',
       value: prop.final || '',
+      /* 官方给了 基础/加成/最终 三段，照抄给前端做「基础 + 加成」 */
+      base: prop.base || '',
+      add: prop.add || '',
     })),
+    /*
+     * ★ 2026-12-08：技能 / 命座 / 突破材料改从**官方 character/detail** 取。
+     *
+     * 之前这三样走 yatta（gi.yatta.moe），但实测该接口的 avatar/{id} 已经
+     * 只剩基础字段（id/rank/name/element/weaponType/region/.../upgrade/items），
+     * **talent 和 constellation 两个字段整个被去掉了** ——
+     * 所以详情页永远没有技能和命座，只剩一行突破材料，右侧一大片空白。
+     *
+     * 官方详情本身就带 skills[]（含 icon/level/name/desc）
+     * 和 constellations[]（含 id/name/icon/effect），字段还更权威。
+     */
     skills: (item.skills || []).map((skill) => ({
-      name: skill.skill_name || '',
-      level: skill.level || 0,
+      id: String(skill.skill_id || ''),
+      name: skill.name || '',
+      level: Number(skill.level) || 0,
       icon: skill.icon || '',
+      desc: stripRichText(skill.desc || ''),
+      unlocked: skill.is_unlock !== false,
+    })),
+    constellations: (item.constellations || []).map((c, i) => ({
+      level: i + 1,
+      name: c.name || '',
+      icon: c.icon || '',
+      desc: stripRichText(c.effect || ''),
     })),
     hasDetail: Array.isArray(item.relics) && item.relics.length > 0,
   };
@@ -254,6 +357,12 @@ function normStarrail(item, propMap) {
     level: item.level || 0,
     element: item.element || '',
     elementName: ELEMENT_CN[item.element] || item.element || '',
+    /*
+     * 命途 / 定位。星铁的 avatar 带 base_type（存护/丰饶/巡猎/毁灭/智识/同谐/虚无/记忆），
+     * 这是**官方字段**，不是我们推的。配队推荐要用它做「输出 / 生存 / 辅助」归类，
+     * 所以必须原样透出去，不能让前端瞎猜。
+     */
+    pathName: STARRAIL_PATH_CN[item.base_type] || String(item.base_type || ''),
     rank: item.rank || 0,
     fetter: 0,
     weapon: equip
@@ -290,15 +399,51 @@ function normStarrail(item, propMap) {
         value: prop.value,
       })),
     })),
+    /*
+     * ★ 2026-12-08 修：星铁的 properties 里**没有 property_name**，
+     *   只有 property_type（数字）。上一版直接读 property_name，
+     *   结果面板十行全是「空标签 + 数字」，详情页看起来像没做完。
+     *   真名在同一个响应顶层的 property_info（56 条词条字典）里，
+     *   fetchList 已经把它翻成 propMap 传进来了，这里查表即可。
+     */
     properties: (item.properties || []).map((prop) => ({
-      name: prop.property_name || '',
+      type: prop.property_type,
+      name: nameOf(prop.property_type),
       value: prop.final || '',
+      base: prop.base || '',
+      add: prop.add || '',
     })),
-    skills: (item.skills || []).map((skill) => ({
-      name: skill.name || '',
-      level: skill.level || 0,
-      icon: skill.icon || '',
-    })),
+    /*
+     * 星铁技能同理：
+     *   - 名字是 skill_stages[0].name（技能名），不在 skill.name
+     *   - 图标是 item_url，不在 skill.icon
+     *   - unit 是「普攻 / 战技 / 终结技 / 天赋 / 秘技」这类分类，在 remake
+     */
+    skills: (item.skills || []).map((skill) => {
+      const stage = Array.isArray(skill.skill_stages) ? skill.skill_stages[0] || {} : {};
+      return {
+        id: String(skill.point_id || ''),
+        name: stage.name || skill.remake || '',
+        level: Number(skill.level) || 0,
+        icon: skill.item_url || stage.item_url || '',
+        desc: stripRichText(stage.desc || ''),
+        category: skill.remake || '',
+        unlocked: skill.is_activated !== false,
+      };
+    }),
+    /*
+     * 星铁星魂（命座）：接口的 ranks 是 { id: {name, desc, icon, rank} }。
+     * 之前完全没输出，所以详情页那行「命座」一直不出现。
+     */
+    constellations: Object.values(item.ranks || {})
+      .filter((r) => r && r.name)
+      .map((r, i) => ({
+        level: Number(r.rank) || i + 1,
+        name: r.name || '',
+        icon: r.icon || '',
+        desc: stripRichText(r.desc || ''),
+      }))
+      .sort((a, b) => a.level - b.level),
     hasDetail: true,
   };
 }

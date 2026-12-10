@@ -106,6 +106,14 @@ function installSettingsIpc(ctx) {
         // 主题包（2026-11-20）：id + 这个包自带的配色（由 theme-pack-ipc 写入）
         'themePack',
         'themePackColors',
+        /*
+         * 游戏页 / 图鉴开关（2026-12-07 P0）。
+         *
+         * 设计文档 §11.1 第 1 条要求「codex.enabled 默认 false，关着时入口不渲染」——
+         * 所以这个键**必须**进白名单，否则设置页写下去会被快照回推抹掉，
+         * 表现为「打开了又自己关回去」（白名单里 charBg / skin 那几条注释记的就是这个坑）。
+         */
+        'codex',
       ];
       for (const key of allowed) {
         if (!(key in patch)) continue;
@@ -136,6 +144,81 @@ function installSettingsIpc(ctx) {
             }
           }
           settings.themePackColors = next;
+        } else if (key === 'codex') {
+          /*
+           * 游戏页配置（设计文档 §9.9）。
+           *
+           * 只做**形状归一**，不做存在性校验：这里存的是开关与少量偏好，
+           * 不指向磁盘上的资源，所以不用担心「写进去的东西不存在」。
+           *
+           * 每个字段都给死默认值 —— 前端读 `state.settings.codex` 时
+           * 不能因为老配置缺字段就崩（老用户的 launcher-data.json 里没有这个键）。
+           */
+          const raw = patch.codex;
+          const prev = settings.codex && typeof settings.codex === 'object' ? settings.codex : {};
+          const next = { ...prev };
+          if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+            if ('enabled' in raw) next.enabled = raw.enabled === true;
+            if ('game' in raw) next.game = String(raw.game || '').slice(0, 40);
+            if ('dataVersion' in raw) next.dataVersion = String(raw.dataVersion || '').slice(0, 40);
+            if ('rankingVersion' in raw) next.rankingVersion = String(raw.rankingVersion || '').slice(0, 40);
+            if ('autoUpdateRanking' in raw) next.autoUpdateRanking = raw.autoUpdateRanking !== false;
+            if ('mediaCacheLimitMB' in raw) {
+              const mb = Number(raw.mediaCacheLimitMB);
+              next.mediaCacheLimitMB = Number.isFinite(mb) ? Math.max(50, Math.min(4096, Math.round(mb))) : 300;
+            }
+            if ('cardLayout' in raw) {
+              const layout = String(raw.cardLayout || '');
+              next.cardLayout = ['data', 'art', 'mini'].includes(layout) ? layout : 'data';
+            }
+            if ('profileSourceOrder' in raw && Array.isArray(raw.profileSourceOrder)) {
+              const order = raw.profileSourceOrder.filter((s) => ['enka', 'mys', 'preset'].includes(s));
+              next.profileSourceOrder = order.length ? order : ['enka', 'mys', 'preset'];
+            }
+            /*
+             * UID（2026-12-08 加）：读「我的角色面板 / 我拥有哪些角色」要用。
+             *
+             * 存的是**按游戏分开**的 { genshin: '100...', starrail: '101...' }，
+             * 因为原神 UID 是 9 位、星铁是 9 位但号段不同，混用会拉到别人的数据。
+             * 只做格式校验（纯数字、6~12 位）——这里不联网验证，
+             * 因为设置页保存时不该卡在网络上（用户可能还没开图鉴就先填了）。
+             */
+            if ('uid' in raw && raw.uid && typeof raw.uid === 'object' && !Array.isArray(raw.uid)) {
+              const uids = {};
+              for (const g of ['genshin', 'starrail', 'zzz']) {
+                const v = String(raw.uid[g] || '').trim();
+                if (/^\d{6,12}$/.test(v)) uids[g] = v;
+              }
+              next.uid = uids;
+            }
+            /*
+             * 收藏（2026-12-08 加）：用户点星星置顶的角色。
+             *
+             * 存**完整 key**（`genshin:10000046`）而不是纯 id ——
+             * 三款游戏的 id 号段有重叠，只存 id 会串台。
+             * 上限 200 条，防止 localStorage / 配置文件被撑爆。
+             */
+            if ('favorites' in raw && Array.isArray(raw.favorites)) {
+              next.favorites = raw.favorites
+                .filter((k) => typeof k === 'string' && /^(genshin|starrail|zzz):[\w-]+$/.test(k))
+                .slice(0, 200);
+            }
+          }
+          // 补齐缺失的默认值（老配置第一次被写时走这条）
+          if (next.enabled === undefined) next.enabled = false;
+          if (!next.game) next.game = 'genshin';
+          if (!next.dataVersion) next.dataVersion = '';
+          if (!next.rankingVersion) next.rankingVersion = '';
+          if (next.autoUpdateRanking === undefined) next.autoUpdateRanking = true;
+          if (!next.mediaCacheLimitMB) next.mediaCacheLimitMB = 300;
+          if (!next.cardLayout) next.cardLayout = 'data';
+          if (!Array.isArray(next.profileSourceOrder) || !next.profileSourceOrder.length) {
+            next.profileSourceOrder = ['enka', 'mys', 'preset'];
+          }
+          // UID 与收藏（2026-12-08）：老配置里没有这两个键，补齐空壳
+          if (!next.uid || typeof next.uid !== 'object' || Array.isArray(next.uid)) next.uid = {};
+          if (!Array.isArray(next.favorites)) next.favorites = [];
+          settings.codex = next;
         } else if (key === 'accent') {
           if (['spark', 'gold', 'sakura', 'cyan', 'rose', 'jade', 'violet', 'amber'].includes(patch.accent)) {
             settings.accent = patch.accent;

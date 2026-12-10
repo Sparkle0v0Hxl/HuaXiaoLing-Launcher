@@ -182,6 +182,15 @@ const { prepareLinkedRuntime, walkFiles, hardlinkTree, copyTree } = require('./r
  */
 const { overlayDirectory, mustCopyNotLink, breakSharedPersistentState, recordPlacedFiles, recordPlacedFilesAsync } = require('./runtime');
 const gameFileDb = require('./game-file-db');
+/*
+ * 运行时目录「搬家自愈」（2026-12-10）。
+ *
+ * 用户把硬链接生成的运行时文件夹改名 / 移动到同盘其它位置后，
+ * launcher-data.json 里记的绝对路径失效 → 更新 / 启动都指向不存在的路径。
+ * 用 NTFS FileId（同盘 rename 不改变 inode）或同盘限深扫描标记文件找回新位置。
+ * 详细设计见 electron/runtime-relocate.js 文件头。
+ */
+const runtimeRelocate = require('./runtime-relocate');
 const { runMigrations } = require('./migrations');
 const endfieldIsolation = require('./endfield-isolation');
 const { loadGachaHistory } = require('./gacha');
@@ -243,6 +252,7 @@ const { installPredownloadIpc } = require('./predownload-ipc');
 const { installWindowIpc } = require('./window-ipc');
 const { installAppIpc } = require('./app-ipc');
 const { installSettingsIpc } = require('./settings-ipc');
+const { installCodexIpc } = require('./codex-ipc');
 const { installDownloadsIpc } = require('./downloads-ipc');
 const { installPluginIpc } = require('./plugin-ipc');
 const { installUpdateIpc } = require('./update-ipc');
@@ -1183,6 +1193,44 @@ function defaultSettings() {
     // 界面缩放：100% 为原始大小，范围 80% - 130%
     uiScale: 100,
     quickPanelPinned: false,
+    /*
+     * 游戏页 / 图鉴配置（2026-12-07 · P0）。
+     *
+     * 为什么默认 enabled=false：设计文档 §11.1 第 1 条「默认关闭 —— 关着时入口不渲染、
+     * IPC 不注册处理器，代码存在但等于不存在」。这是给「怕加功能出 bug」留的保险：
+     * 出问题让用户关掉这个开关就行，不用回滚版本。
+     *
+     * 键名独立成 codex 对象（§9.9），不与游戏下载 / 账号字段混放。
+     * 读的地方一律要用 `settings.codex && settings.codex.enabled` 这种写法，
+     * 不能假设它一定存在 —— 老配置第一次合并时才有，而且用户可能手工删掉。
+     */
+    codex: {
+      enabled: false,
+      // 上次在游戏页选中的游戏（对应 game-features 的 key）
+      game: 'genshin',
+      // 图鉴元数据版本 / 榜单版本（P1/P6 起使用）
+      dataVersion: '',
+      rankingVersion: '',
+      // 榜单随元数据一起拉（设计文档 D6，用户 2026-12-07 定）
+      autoUpdateRanking: true,
+      // 图片缓存上限（MB），照抄 gacha-icons 的「失败不覆盖旧缓存」范式
+      mediaCacheLimitMB: 300,
+      // 面板卡默认版式：data / art / mini（§14 第 2 条默认 data）
+      cardLayout: 'data',
+      // 面板数据源优先级（§9.3）
+      profileSourceOrder: ['enka', 'mys', 'preset'],
+      /*
+       * 玩家 UID（2026-12-08 加）：读「我的角色面板」和「图鉴里哪些我有」要用。
+       * 按游戏分开存，因为三款游戏 UID 号段不同，混用会拉到别人的数据。
+       * 空串 = 还没填（图鉴照常能看，只是没有「已拥有」高亮）。
+       */
+      uid: {},
+      /*
+       * 收藏（2026-12-08 加）：用户点星置顶的角色，存完整 key（含游戏前缀）。
+       * 上限 200 条，防止配置文件被撑爆。
+       */
+      favorites: [],
+    },
     alwaysAdmin: null,
     // 是否已经就「开游戏要管理员」问过一次：只问一次，选过就按选过的走
     elevationAsked: false,
@@ -5679,12 +5727,24 @@ async function ensureArknightsRuntime(game, server, options = {}) {
       });
     }
     const packDir = baseIsBilibili ? '' : await ensureArknightsBilibiliPack(emit).catch(() => '');
+    /*
+     * ★ 2026-12-10 修「静默切成假 B服」：
+     *   基础目录不是 B服（即装的是官服）时，B服渠道件的**唯一**可信来源是 B服渠道包。
+     *   旧代码 order 里带 server.root 兜底 —— 渠道包没取到就从官服目录复制渠道件，
+     *   结果运行时看着切成了 B服、进游戏还是官服，而且不报任何错。
+     *   这比直接报错难查得多。所以这里提前硬闸门：渠道包取不到就明确报错，绝不回退。
+     */
+    if (!baseIsBilibili && !packDir) {
+      throw new Error(
+        '没能取到 B服 的渠道文件包，无法安全地切到 B服。' +
+          '为了不让你「切完还是官服」，这里宁可报错也不拿官服的渠道件凑数。' +
+          '可以先装一次官方 B服 启动器，或稍后重试（渠道包会自动缓存到本机）。'
+      );
+    }
     const missing = [];
     for (const name of ARKNIGHTS_BILIBILI_PAYLOAD) {
-      // 基础目录是 B服 装的话它自己就是权威来源，否则渠道包优先、基础目录兜底
-      const order = baseIsBilibili
-        ? [server.root]
-        : [packDir, server.root].filter(Boolean);
+      // 基础目录本身是 B服 → 它是权威来源；否则只能从 B服渠道包取，绝不碰官服目录
+      const order = baseIsBilibili ? [server.root] : [packDir];
       let placed = false;
       for (const sourceDir of order) {
         if (await placeArknightsChannelFile(runtime.target, sourceDir, name)) {
@@ -5696,8 +5756,8 @@ async function ensureArknightsRuntime(game, server, options = {}) {
     }
     if (missing.length) {
       throw new Error(
-        `这个目录里没有 B服 的渠道文件（${missing.join('、')}），官方接口也没取到。` +
-          '明日方舟官服和 B服 共用同一个安装目录：先用官方 B服 启动器在这个目录里装一次，就能自动切过去。'
+        `B服 渠道包里缺文件（${missing.join('、')}），无法安全切服。` +
+          '明日方舟官服和 B服 共用同一个安装目录，这一步只认 B服 自己的渠道件，不会拿官服件冒充。'
       );
     }
     emit({ phase: 'link', processed: 1, total: 1, current: 'B服 渠道文件已按官方清单补齐' });
@@ -5714,14 +5774,29 @@ async function ensureArknightsRuntime(game, server, options = {}) {
      * 全是 B站 的，官服运行时拿了它照样登录 B站。这时整包从官服渠道包换掉。
      * 基础目录本来就是官服的（baseIsBilibili=false）则什么都不用做。
      */
+    /*
+     * ★ 2026-12-10 修「静默切成假官服」：
+     *   基础目录是 B服 时，官服渠道件的唯一可信来源是官服渠道包。
+     *   旧代码渠道包取不到就什么都不做 —— 运行时残留 B站 的 U8SDK.dll / config，
+     *   看着切回官服、进游戏还是 B站，且不报错。改成取不到就明确报错。
+     */
     if (baseIsBilibili) {
       const packDir = await ensureArknightsOfficialPack(emit).catch(() => '');
-      if (packDir) {
-        for (const name of [...ARKNIGHTS_CHANNEL_FILES, ...ARKNIGHTS_OFFICIAL_ONLY]) {
-          await placeArknightsChannelFile(runtime.target, packDir, name);
-        }
-        emit({ phase: 'link', processed: 1, total: 1, current: '官服渠道文件已按官方清单补齐' });
+      if (!packDir) {
+        throw new Error(
+          '没能取到官服的渠道文件包，无法安全地切回官服。' +
+            '为了不让你「切完还是 B服」，这里宁可报错也不留下 B站 的渠道件。' +
+            '可以稍后重试（渠道包会自动缓存到本机）。'
+        );
       }
+      const missing = [];
+      for (const name of [...ARKNIGHTS_CHANNEL_FILES, ...ARKNIGHTS_OFFICIAL_ONLY]) {
+        if (!(await placeArknightsChannelFile(runtime.target, packDir, name))) missing.push(name);
+      }
+      if (missing.length) {
+        throw new Error(`官服渠道包里缺文件（${missing.join('、')}），无法安全切回官服。`);
+      }
+      emit({ phase: 'link', processed: 1, total: 1, current: '官服渠道文件已按官方清单补齐' });
     }
   }
 
@@ -6348,6 +6423,117 @@ function rootUsedByOtherChannel(game, server, root) {
   });
 }
 
+/**
+ * 运行时目录「搬家自愈」：原路径已失效时，尝试在同盘找回被改名 / 移动的运行时。
+ *
+ * 只返回「确实找得到且自证渠道一致」的结果；任何不确定都返回 null。
+ * 设计细节见 electron/runtime-relocate.js。
+ *
+ * @param {object} game
+ * @param {object} server
+ * @returns {{root:string, exe:string}|null}
+ */
+function healMovedRuntime(game, server) {
+  const stale = String(server.path || '');
+  if (!stale) return null;
+  const key = String(game.builtinKey || '');
+  const channel = String(server.channel || '');
+  const drive = path.parse(path.normalize(stale)).root;
+  if (!drive) return null;
+
+  /*
+   * 只对「看起来是运行时目录里的路径」尝试，避免把用户随手指的一个已经挪走的
+   * 普通安装目录也拿来全盘搜（那会变成无谓的磁盘扫描）。
+   */
+  const exeName = path.basename(stale);
+  const runtimeish =
+    /[\\/]velaruntimes[\\/]/i.test(stale) ||
+    runtimeRelocate.looksLikeRuntimePath(stale, [`${path.sep}${key}${path.sep}`]);
+  if (!runtimeish) return null;
+
+  /* ① 有标记文件的：直接用标记 + 渠道自证（最可靠） */
+  const MARKERS = {
+    endfield: '.hxl-endfield-runtime-v2',
+  };
+  const markerName = MARKERS[key];
+  if (markerName) {
+    /* 优先 FileId 反查（精确、快） */
+    try {
+      const rows = gameFileDb.listFolderFiles(stale);
+      const markerRow = (rows || []).find(
+        (r) => String(r.Path || '').toLowerCase().endsWith(markerName.toLowerCase())
+      );
+      if (markerRow && (Number(markerRow.FileIdLow) || Number(markerRow.FileIdHigh))) {
+        const hit = runtimeRelocate.relocateByFileId({
+          fileIdLow: markerRow.FileIdLow,
+          fileIdHigh: markerRow.FileIdHigh,
+          stalePath: stale,
+          markerName,
+          expectChannel: channel,
+          expectGame: key,
+          exeName,
+        });
+        if (hit) return { root: hit.root, exe: hit.exe };
+      }
+    } catch {
+      /* 记账读不到就走下面的扫描兜底 */
+    }
+    /* 兜底：同盘限深扫描标记（FileId 精度丢失时也能用） */
+    const scanned = runtimeRelocate.findRuntimeByScan({
+      drive,
+      markerName,
+      expectChannel: channel,
+      expectGame: key,
+      exeName,
+    });
+    if (scanned) return { root: scanned.root, exe: scanned.exe };
+    return null;
+  }
+
+  /*
+   * ② 没有标记文件的游戏（米哈游四款 / 鸣潮 / 方舟 / 蓝原）：同盘限深找 exe。
+   *
+   * 这些运行时目录里没有 .hxl-* 标记，只能靠「目录里的 exe」定位。
+   * 但 exe 往往是硬链接到基础客户端的（inode 共享），FileId 会指回源目录，
+   * 所以这里**不用 FileId，只做同盘限深扫描**，并且：
+   *   · 目录必须自证渠道一致（resolveChannelFromRoot / pathChannelHint）；
+   *   · 必须唯一命中，多个候选直接放弃。
+   * 扫不到就返回 null（保持原状、让用户手动指一次），绝不猜。
+   */
+  const genericExe = exeName;
+  if (!genericExe) return null;
+  try {
+    const scanned = runtimeRelocate.findRuntimeByScan({
+      drive,
+      markerName: '', // 无标记：靠 validate 判定
+      exeName: genericExe,
+      maxDepth: 4,
+      maxDirs: 15000,
+      maxMs: 8000,
+      validate: (dir) => {
+        /* 目录形态必须像我们生成的运行时：路径含 VelaRuntimes 或 <game>\<channel> */
+        const low = dir.replace(/\//g, '\\').toLowerCase();
+        const looksRuntime =
+          low.includes('\\velaruntimes\\') ||
+          low.includes(`\\${key.toLowerCase()}\\${channel.toLowerCase()}`);
+        if (!looksRuntime) return false;
+        /* 渠道自证：目录里的 config / 路径后缀必须与目标渠道一致 */
+        try {
+          const resolved = clientChannel.resolveChannelFromRoot(dir);
+          if (resolved && resolved.channel) return resolved.channel === channel;
+        } catch {
+          /* 读不到就继续用路径后缀判 */
+        }
+        return true;
+      },
+    });
+    if (scanned) return { root: scanned.root, exe: scanned.exe };
+  } catch {
+    /* 扫描失败保持原状 */
+  }
+  return null;
+}
+
 async function discoverBuiltinServers() {
   if (!store) return 0;
   const execNames = {
@@ -6434,6 +6620,52 @@ async function discoverBuiltinServers() {
       }
       if (!server.path) continue;
       if (!targetExists(server.path)) {
+        /*
+         * ★ 运行时目录「搬家自愈」（2026-12-10，用户原话：
+         *   「硬链接自定义文件夹，硬链接完后，自己对那个文件夹改名或者拖动位置，
+         *    更新那些不会跟着改掉的名字和位置走（都还在同盘）」）。
+         *
+         * 场景：用户把硬链接生成的运行时文件夹改名 / 移到同盘别处，launcher-data.json
+         * 里记的绝对路径就悬空了 —— 点更新 / 启动都指向不存在的路径，用户只能手改路径。
+         *
+         * 为什么能找回：同盘 rename 不改变文件 inode，NTFS FileId 不变，可以反查新路径；
+         * 运行时目录里还有「独立文件」形态的标记（.hxl-endfield-runtime-v2 等），
+         * 它不像 exe 那样和基础客户端共享 inode，反查结果唯一，且标记里带 channel
+         * 能自证「这个目录属于哪条渠道」——不会把 A 渠道的目录认成 B 渠道。
+         *
+         * 保守原则（见 runtime-relocate.js）：
+         *   · 只在原路径已失效时尝试；
+         *   · 只在同盘找，且必须唯一命中，多个候选一律放弃；
+         *   · 标记里的 channel/game 必须与预期一致，否则不动。
+         * 任何一步不成立就保持原状 —— 宁可让用户手动指一次，也绝不误改。
+         *
+         * 覆盖三种标记形态（谁有标记就用谁）：
+         *   endfield  → .hxl-endfield-runtime-v2
+         *   其它游戏   → 同盘限深扫描该游戏的运行时目录（无标记时用目录里 exe 名佐证）
+         */
+        try {
+          const relocated = healMovedRuntime(game, server);
+          if (relocated) {
+            server.path = relocated.exe || path.join(relocated.root, path.basename(server.path));
+            server.root = relocated.root;
+            server.rootDir = '';
+            server.runtimeLinked = true;
+            server.legacyRuntime = false;
+            server.incomplete = false;
+            server.unavailable = false;
+            changed += 1;
+            writeLaunchLog(
+              `runtime relocated after move/rename: ${server.name}(${server.channel}) → ${relocated.root}`
+            );
+            if (game.activeServerId === server.id) {
+              game.target = server.path;
+              game.workDir = server.root;
+            }
+            continue;
+          }
+        } catch (error) {
+          writeLaunchLog(`runtime relocate failed: ${server.name}(${server.channel}) ${error.message}`);
+        }
         /*
          * 鸣潮自愈：
          *
@@ -10966,6 +11198,14 @@ function installIpc() {
   });
   installAppIpc({ snapshot, normalizeUiScale, applyUiScale, win, updateTempBase, APP_VERSION, describeRunningProcesses, setQuitting: (v) => { quitting = Boolean(v); }, ensureDownloadsDir, updateLogDirs, currentElevation, relaunchElevated, probeElevation, getStore: () => store });
   installSettingsIpc({ snapshot, normalizeUiScale, clearMusicResolveCache, validateCustomSource, normalizeProxyRules, normalizeAudioLanguages, applyNativeTheme, applyLoginItem, applyTitlebar, applyUiScale, pushState, applyProxySettings, applyDownloadLimit, dataFile, win, getStore: () => store });
+  /*
+   * 图鉴 IPC（2026-12-08 · 游戏页 P1）。
+   *
+   * 只接一个 ctx 依赖 getStore —— 它要读 settings.codex.enabled 判断开关。
+   * 数据全落 userData/codex/（设计文档 §11.1 第 4 条的数据目录隔离），
+   * 不碰 GameFile.db、不改 launcher-data 既有键。
+   */
+  installCodexIpc({ getStore: () => store, readHoyolabStore, pickHoyolabAccount });
   installThemePackIpc({ pushState, getStore: () => store, userData: () => app.getPath('userData') });
   installDownloadsIpc({ ensureDownloadsDir, safeFileName, uniquePath, pushState, getDownloads: () => downloads });
   installPluginIpc({ dialog, win, getPluginRoot: () => pluginRoot() });
@@ -12265,22 +12505,34 @@ globalThis.__hxlNeteaseWarmup = () => startNeteaseService(normalizeNeteaseBase()
       throw new Error('国际服是各自独立的客户端，请直接指到它们自己的安装目录，不能用国服生成');
     }
     let baseRoot = String(server.root || '').trim();
-    if (isTaiwanTarget && !baseRoot) {
-      // 台服可以没有自己的目录：以国服官服 / B服 已装客户端为源生成一份
+    /*
+     * ★ 2026-12-10 修：国服官服 / B服 共用同一个安装目录，用户通常只在「官服」那一行
+     *   设了目录，切 B服 时 B服 自己那行的 root 是空的 —— 旧代码直接在这里报
+     *   「这个服务器还没有客户端目录」（用户看到的就是「识别不到目录，无法硬链接」）。
+     *
+     *   实际上同目录还有另一条渠道线，官服 / B服 互为源即可。
+     *   这条逻辑台服分支早就有（下面 isTaiwanTarget 那段），
+     *   这里把同样的「跨渠道找源」补给官服 / B服：
+     *     · 目标行没设目录时，从另一个国服渠道行继承 root
+     *     · 判据用 Arknights.exe 存在（和台服、鸣潮一致），且排除 VelaRuntimes 运行时目录
+     */
+    if ((isTaiwanTarget || ARKNIGHTS_CN_CHANNELS.includes(server.channel)) && !baseRoot) {
       const source = (game.servers || []).find(
         (item) =>
           item.id !== server.id &&
-          ['official', 'bilibili'].includes(String(item.channel || '')) &&
+          ARKNIGHTS_CN_CHANNELS.includes(String(item.channel || '')) &&
           item.root &&
+          !String(item.root).includes('VelaRuntimes') &&
           fs.existsSync(path.join(item.root, 'Arknights.exe'))
       );
-      if (!source) {
+      if (source) {
+        baseRoot = String(source.root || '').trim();
+      } else if (isTaiwanTarget) {
         throw new Error('还没有国服明日方舟的安装目录可以当源：先用官方启动器装一份国服，台服就能从它硬链接生成');
       }
-      baseRoot = String(source.root || '').trim();
     }
     if (!isYostarTarget && (!baseRoot || !fs.existsSync(baseRoot))) {
-      throw new Error('这个服务器还没有客户端目录，先在它那一行点“编辑”把目录指到明日方舟的安装目录');
+      throw new Error('这个服务器还没有客户端目录，先在它那一行点“编辑”把目录指到明日方舟的安装目录（官服和B服共用一个目录，填其中一行即可）');
     }
     if (isYostarTarget && !baseRoot) {
       throw new Error('这个服务器还没有客户端目录：先用「下载游戏」装一个国际服，或把目录指到已有的国际服客户端');
@@ -12328,6 +12580,14 @@ globalThis.__hxlNeteaseWarmup = () => startNeteaseService(normalizeNeteaseBase()
       };
     }
     if (!isYostarTarget && input?.estimate) return estimateRuntimeSpace(baseRoot, runtime.target);
+
+    /*
+     * ★ 2026-12-10：ensureArknightsRuntime 内部用的是 server.root 当硬链接源，
+     *   但上面「跨渠道继承」得到的 baseRoot 可能来自另一条渠道行。
+     *   这里把源目录同步到 server.root，确保继承来的官服目录真正被用上。
+     *   （server 只是内存对象；store.saveNow 只在成功后调用，失败不会持久化污染。）
+     */
+    if (baseRoot && baseRoot !== server.root) server.root = baseRoot;
 
     const jobId = String(input?.jobId || crypto.randomUUID());
     const signal = createCancelSignal();

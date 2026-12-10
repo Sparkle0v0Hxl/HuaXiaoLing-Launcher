@@ -297,6 +297,28 @@ contextBridge.exposeInMainWorld('launcher', {
     weGameConvert: (input) => ipcRenderer.invoke('wegame:wuwa-convert', input),
   },
 
+  /*
+   * 图鉴（2026-12-08 · 游戏页 P1）。
+   *
+   * 四个通道对应设计文档 §8.7 的契约（codex:index / codex:detail /
+   * codex:update / codex:ranking；ranking 本期没做，榜单等 P6）。
+   * 统一返回 { ok, ... }，异常已在主进程消化成 ok:false + 可展示文案，
+   * 所以这里**不需要 try/catch**，调用方只看 ok。
+   *
+   * 开关（settings.codex.enabled）为 false 时，主进程返回
+   * { ok:false, error:'游戏页还没开启' } —— 界面按普通错误态显示即可。
+   */
+  codex: {
+    index: (input) => ipcRenderer.invoke('codex:index', input),
+    detail: (input) => ipcRenderer.invoke('codex:detail', input),
+    /* 养成建议（光锥/遗器/技能加点），养成页专用 */
+    growth: (input) => ipcRenderer.invoke('codex:growth', input),
+    update: (input) => ipcRenderer.invoke('codex:update', input),
+    clear: (input) => ipcRenderer.invoke('codex:clear', input),
+    // 玩家账号数据（角色面板 + 我拥有哪些角色），2026-12-08 加
+    player: (input) => ipcRenderer.invoke('codex:player', input),
+  },
+
   pick: {
     executable: () => ipcRenderer.invoke('dialog:pick-executable'),
     image: () => ipcRenderer.invoke('dialog:pick-image'),

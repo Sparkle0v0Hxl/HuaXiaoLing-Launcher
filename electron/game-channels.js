@@ -184,6 +184,13 @@ const GAME_CHANNEL_CAPS = {
      *   · download 放行 —— 走「硬链接生成」这条（和 link 同一入口），
      *     不是从官方 CDN 拉增量包（那条只有 publish_ob / publish_ob_B）
      *   · predownload 只放官服/B服（官方 CDN 只有两套前缀）
+     *
+     * ⚠ 注意这里的 download 语义容易误读（2026-12-07 全链路回归时核对过）：
+     *   它表示「这个渠道能用启动器的生成能力铺出客户端」，**不等于**「能一键下载」。
+     *   真正的「一键下载」判据是 main.js 的 DOWNLOADABLE_KEYS，那里没有 neverness ——
+     *   所以启动页点「下载游戏」会被 modals.js 的 DOWNLOAD_GAME_ENGINES 拦下，
+     *   弹「暂不支持自动下载」并给官网入口，这是**正确行为**，不是 bug。
+     *   别因为看到 caps.download=true 就以为异环能在启动器里下本体。
      */
     link: CH_NTE,
     download: CH_NTE,

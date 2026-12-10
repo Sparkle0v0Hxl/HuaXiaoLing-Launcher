@@ -61,14 +61,18 @@ function decodeBuffer(buf) {
  * 两点必须留神：
  * - 中文值名的项偶尔会让 reg.exe 卡住十几秒，超时后 execFileSync 直接抛，
  *   以前这里把所有异常静默吞成空串，表现成「这一项 0 个值」，探测结果时有时无。
- *   现在超时就重试一次（超时放宽到 60 秒），并且把失败原因记下来，方便排查。
- * - 只有 reg.exe 明确失败（不存在 / 拒绝访问）才返回 null；超时返回 null 并标记
- *   `timedOut`，调用方据此决定要不要把这轮结果写进缓存（避免把超时缓存成「没有」）。
+ *   现在超时就重试一次，并且把失败原因记下来，方便排查。
+ * - 超时从 60 秒下调到 10 秒：60 秒 × 2 次 = 单个卡死的中文项最坏占 120 秒，
+ *   实测星铁一轮探测要 27 秒，用户点一下标签以为程序死了。降到 10 秒后
+ *   单个卡死项最坏 20 秒，配合 detectUncached 的总预算早停，整体可控。
+ * - 只有 reg.exe 明确失败（不存在 / 拒绝访问）才返回空串（真的没有）；
+ *   超时重试耗尽也返回空串并标记 `timedOut`，调用方据此决定要不要把这轮结果
+ *   写进缓存（避免把超时缓存成「没有」）。
  */
 let lastRegFailed = false;
 let lastRegTimedOut = false;
 
-async function reg(args, timeout = 60000) {
+async function reg(args, timeout = 10000) {
   for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
       const { stdout } = await execReg(args, {
@@ -104,9 +108,15 @@ async function subKeys(key) {
   return kids;
 }
 
-/** 读一项的所有值名（值名可以带空格）。 */
+/**
+ * 读一项的所有值名（值名可以带空格）。
+ *
+ * 用较长超时：已经锁定为候选的项（比如星铁 `miHoYo\崩坏：星穹铁道` 有 1077 个值）
+ * 必须读到，短超时会把它误判成"没有画质配置"——实测踩过回归。
+ * 遍历厂商目录（subKeys）仍走默认 10 秒短超时，两者分开。
+ */
 async function valueNames(key) {
-  const out = await reg(['query', key]);
+  const out = await reg(['query', key], 30000);
   const names = [];
   for (const line of out.split(/\r?\n/)) {
     const m = line.match(/^\s{2,}(.+?)\s+(REG_(?:SZ|DWORD|QWORD|BINARY|EXPAND_SZ|MULTI_SZ|NONE))(?:\s|$)/);
@@ -232,11 +242,18 @@ const CHINESE_ALIAS = {
   明日方舟终末地: ['endfield'],
   终末地: ['endfield'],
   明日方舟: ['arknights'],
-  异环: ['neverness', 'nte'],
+  异环: ['neverness'],
 };
 
 function aliasesOf(token) {
-  return CHINESE_ALIAS[token] || null;
+  const list = CHINESE_ALIAS[token];
+  if (!list) return null;
+  /*
+   * 3 字母及以下的拉丁别名不参与匹配：正则不分词边界，
+   * `nte` 会命中 `IO Interactive\HITMAN3` 里的 "In·te·ractive"（实测踩过，
+   * 表现为把杀手3的画质当成异环的来改）。中文别名不受此限。
+   */
+  return list.filter((a) => /[\u4e00-\u9fa5]/.test(a) || a.length >= 4);
 }
 
 /* ------------------------------------------------------------------ */
@@ -277,9 +294,15 @@ async function cachedSubKeys(key) {
 /**
  * 探测结果缓存：同一款游戏反复进画质页时不用再扫一遍注册表。
  * 30 分钟内连 detect() 都不扫，直接复用上一次的结论。
+ *
+ * ★ 失败结论也缓存，但用短 TTL：以前失败不缓存，点一款没装的游戏每次都
+ * 全表扫 183 个厂商十几秒才报"没找到"，用户连点几下就像卡死（实测踩过）。
+ * 现在失败也记一条 `_negative:true` 的结论，45 秒内直接复用，不再重复扫。
  */
 const detectCache = new Map();
 const DETECT_TTL = CACHE_TTL;
+/** 失败结论的短缓存时长：够吃掉"连点几下"，又不至于游戏装好后迟迟探测不到。 */
+const NEGATIVE_TTL = 45 * 1000;
 
 function cacheKeyOf(game) {
   return [game?.key, game?.name, game?.path, game?.exe].map((v) => String(v || '')).join('|');
@@ -354,8 +377,12 @@ async function detect(game) {
   if (process.platform !== 'win32') return { ok: false, reason: '只有 Windows 能读注册表' };
   const cacheKey = cacheKeyOf(game);
   const cached = detectCache.get(cacheKey);
-  if (cached && Date.now() - cached.at < DETECT_TTL) return cached.result;
+  if (cached) {
+    const ttl = cached.result && cached.result.ok ? DETECT_TTL : NEGATIVE_TTL;
+    if (Date.now() - cached.at < ttl) return cached.result;
+  }
   const result = await detectUncached(game);
+  // 失败也写缓存（短 TTL），避免没装的游戏每次进来都全表扫一遍
   detectCache.set(cacheKey, { at: Date.now(), result });
   return result;
 }
@@ -366,14 +393,17 @@ async function detect(game) {
  * 为什么 main.js 还要这个：画质页每次读取都会发一次 IPC，用户在标签之间来回点
  * 很容易连发两次；两次都赶在 detectCache 还没写回时进来，就会各自扫一遍注册表，
  * 表现为「点了没反应，过 3 秒才出来」。这里把同款游戏的并发请求合成一次。
- * 注意只缓存成功结论 —— 失败一般是「游戏还没启动过」，下次进来要能重新试。
+ *
+ * 成功结论用 30 分钟 TTL；失败结论也认（但只用 45 秒短 TTL，见 NEGATIVE_TTL）——
+ * 这样没装的游戏连点几下不会每次都全表扫，游戏装好后 45 秒又能重新探测到。
  */
 function probe(game) {
   if (process.platform !== 'win32') return Promise.resolve({ ok: false, reason: '只有 Windows 能读注册表' });
   const cacheKey = cacheKeyOf(game);
   const cached = detectCache.get(cacheKey);
-  if (cached && Date.now() - cached.at < DETECT_TTL && cached.result && cached.result.ok) {
-    return Promise.resolve(cached.result);
+  if (cached) {
+    const ttl = cached.result && cached.result.ok ? DETECT_TTL : NEGATIVE_TTL;
+    if (Date.now() - cached.at < ttl) return Promise.resolve(cached.result);
   }
   const running = pendingProbes.get(cacheKey);
   if (running) return running;
@@ -388,7 +418,11 @@ function probe(game) {
   return task;
 }
 
+/** 单轮探测总预算：超过就用已找到的结果返回，绝不无限扫下去（实测星铁曾要 27 秒）。 */
+const DETECT_BUDGET = 20000;
+
 async function detectUncached(game) {
+  const deadline = Date.now() + DETECT_BUDGET;
   const tokens = guessKeys(game);
   if (!tokens.length) return { ok: false, reason: '这个游戏没有可执行的路径信息，没法定位配置' };
 
@@ -423,6 +457,8 @@ async function detectUncached(game) {
   const seen = new Set();
   const candidates = [];
   for (const vendor of vendors) {
+    // 总预算：183 个厂商逐个 reg query 也很慢，超时就停止收集
+    if (Date.now() > deadline) break;
     if (IGNORE_KEY.test(vendor)) continue;
     for (const kid of await cachedSubKeys(vendor)) {
       if (IGNORE_KEY.test(kid) || seen.has(kid)) continue;
@@ -459,6 +495,7 @@ async function detectUncached(game) {
     if (vendorHint && aliasWords.length) {
       const aliasPattern = new RegExp(aliasWords.map(escape).join('|'), 'i');
       for (const vendor of vendors) {
+        if (Date.now() > deadline) break;
         if (!vendorHint.test(vendor)) continue;
         for (const kid of await cachedSubKeys(vendor)) {
           if (IGNORE_KEY.test(kid) || seen.has(kid)) continue;
@@ -485,16 +522,18 @@ async function detectUncached(game) {
     return a.key.length - b.key.length;
   });
 
+  /*
+   * 读值名的候选数量上限：valueNames 每次都是一次 reg query，全部读完
+   * 星铁实测 27 秒。排序后强匹配 + 短名优先，真答案几乎都在前几个，
+   * 只读前 N 个足够，再往后是噪音。
+   */
+  const READ_LIMIT = 16;
   let best = null;
+  let read = 0;
   for (const candidate of candidates) {
-    /*
-     * 只给「像画质项」的候选读值名。valueNames 每次都是一次 reg query，
-     * 每个候选都读的话，原神要 20 秒（它匹配到几十个 miHoYo* 项）。
-     * 所以先按「命中强度 + 名字长度」排队，强匹配的排前面、短名字靠前
-     * （真游戏项通常很短：`原神`、`Star Rail`；SDK 那种又长又杂），
-     * 读到第一个够格的候选就停 —— 宁可少读几个，也不要让用户等 20 秒。
-     */
+    if (read >= READ_LIMIT || Date.now() > deadline) break;
     const nameList = await valueNames(candidate.key);
+    read += 1;
     if (!nameList.length) continue;
     const scored = scoreKey(candidate.key, nameList);
     if (scored.score < 4) continue;
@@ -511,10 +550,13 @@ async function detectUncached(game) {
       (entry.strong === best.strong && entry.score === best.score && entry.values > best.values);
     if (better) best = entry;
     /*
-     * 早停：强匹配且画质证据已经够硬（有 Screenmanager 一组值 + 至少 4 个画质信号）
-     * 就没必要再往后读了，后面只会是更弱的候选。
+     * 早停（放宽）：
+     *   · 强匹配 + 画质证据够硬（Screenmanager 一组 + 至少 4 个信号）—— 原逻辑
+     *   · 弱匹配但证据很硬（score>=12 且 values>=20）—— 新增，覆盖星铁中文项名
+     *     `miHoYo\崩坏：星穹铁道`（1077 值、weak），不让它拖到 27 秒
      */
-    if (best && best.strong && best.unities >= 4 && best.signals >= 4) break;
+    const hardEnough = best && (best.unities >= 4 && best.signals >= 4);
+    if (best && ((best.strong && hardEnough) || (!best.strong && best.score >= 12 && best.values >= 20))) break;
   }
 
   if (!best) return { ok: false, reason: `找到了 ${game?.name || ''} 的注册表项，但里面没有画质配置`, tokens };

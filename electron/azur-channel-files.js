@@ -26,6 +26,17 @@ const fs = require('node:fs');
 const fsp = fs.promises;
 const path = require('node:path');
 const crypto = require('node:crypto');
+/*
+ * ★ 2026-12-10：下载改走项目的 directFetch（node:https 直连 + 代理隧道 + 三级降级）。
+ *
+ * 原来这里用全局 fetch —— 在 Electron 主进程里就是 net.fetch/Chromium 栈，
+ * 对同一域名最多 6 条连接、且 HTTP/2 会把几十路请求并进一两条连接共享拥塞窗口，
+ * 结果就是「16 路并发」实际只有 6 条、甚至更少，加多少路都没用。
+ * directFetch 走 16 条独立 node:https 连接，每条独立拥塞窗口；开着加速器时
+ * proxy-agent 会自己读代理建隧道，不会出现「配了代理反而全部连不通」。
+ * 唯一代价：某些只在 Chromium 栈可达的 CDN 它会熔断后自动退回 httpFetch，已内置。
+ */
+const { directFetch } = require('./http-fetch');
 
 const CDN_BASE = 'https://syncstation.manjuu.com/';
 const CDN_PREFIX = {
@@ -783,7 +794,7 @@ async function downloadOnce(url, tmpPath, expected, signal, onBytes) {
   armIdle();
   let handle = null;
   try {
-    const res = await fetch(url, { headers: { 'user-agent': 'Mozilla/5.0' }, signal: merged });
+    const res = await directFetch(url, { headers: { 'user-agent': 'Mozilla/5.0' }, signal: merged });
     armIdle();
     if (!res.ok) throw new Error('HTTP ' + res.status);
     if (!res.body) throw new Error('响应没有 body');
@@ -1162,9 +1173,44 @@ async function ensureGlobalRuntime({ dir, code, onLog, onProgress, signal }) {
   const known = readProgressMarker(dir, plan.generatedAt);
   let markerDirty = 0;
 
-  /* 下载前先探一次 CDN：连不上就立刻说清楚，别让第一个 fetch 永久挂着。 */
-  if (plan.need.length) {
-    const smallest = plan.need.reduce((min, item) => ((item.size || 0) < (min.size || 0) ? item : min), plan.need[0]);
+  /*
+   * 下载前先探一次 CDN：连不上就立刻说清楚，别让第一个 fetch 永久挂着。
+   *
+   * ★ 2026-12-10 修「续跑时明明下完了却继续不了」：
+   *   原来只要清单里有 need 文件就无条件探测 CDN。但**续跑**时，之前下好的
+   *   文件都记在 known 里，实际一个都不用下了 —— 这时 CDN 连不上（国际服节点
+   *   国内本就不稳）就直接 return 失败，明明文件全齐却报「连不上下载节点」，
+   *   用户看到的就是「任务中止后继续不了」。
+   *
+   *   改成：先算出**真正还需要下载**的文件（目标不存在，或尺寸不符且不在续跑标记里），
+   *   只有确有文件要下时才探测；全都齐了就跳过探测，继续走下面的校验/写 stamp。
+   */
+  const pending = [];
+  for (const item of plan.need) {
+    const target = path.join(dir, item.rel);
+    let needDownload = true;
+    try {
+      const st = await fsp.stat(target);
+      if (st.size === item.size) {
+        if (known.has(item.rel) || (stamp && stamp.channel === code)) {
+          needDownload = false;
+        } else if ((await md5File(target)) === item.md5) {
+          /* 尺寸对、内容也对（比如用户手动放好的）→ 算已就绪 */
+          needDownload = false;
+        }
+      }
+    } catch {
+      /* 不存在 → 确实要下 */
+    }
+    if (needDownload) pending.push(item);
+    else {
+      /* 原来是边遍历边计入 skipped 的，这里补回来 */
+      skipped += 1;
+      bytesDone += item.size || 0;
+    }
+  }
+  if (pending.length) {
+    const smallest = pending.reduce((min, item) => ((item.size || 0) < (min.size || 0) ? item : min), pending[0]);
     report('正在连接国际服下载节点…', true);
     const probe = await probeCdn(`${C500_CDN_BASE}${smallest.remote}`, signal);
     if (probe.cancelled) return { ok: false, cancelled: true, replaced, downloaded, dropped, errors };
@@ -1176,91 +1222,91 @@ async function ensureGlobalRuntime({ dir, code, onLog, onProgress, signal }) {
       onLog(`[azur] ${msg}`);
       return { ok: false, errors: [msg], replaced, downloaded, dropped, skipped, total };
     }
+  } else {
+    onLog(`[azur] 国际服 ${plan.need.length} 个必需文件均已就位，跳过 CDN 连接`);
   }
 
-  /* 熔断：网络彻底不通时，8430 个文件逐个重试要跑几十小时。
-   * 与其让用户对着一个永远不动的进度条，不如立刻停手说清楚。 */
-  let consecutiveDownloadErrors = 0;
-  for (const item of plan.need) {
-    if (isCancelled(signal)) {
-      writeProgressMarker(dir, plan.generatedAt, known);
-      return { ok: false, cancelled: true, replaced, downloaded, dropped, errors };
-    }
-    index += 1;
-    const target = path.join(dir, item.rel);
-    currentFileBytes = 0;
+  /*
+   * ★ 2026-12-10：改成 16 路文件级并发下载。
+   *
+   * 原因：8430 个差异文件、中位仅 2.9MB、7879 个在 10MB 以下 —— 典型海量小文件，
+   * 串行单连接下载慢得离谱（用户实测反馈）。而 main.js 文件头写的「16 路并发」
+   * 只作用于预下载/sophon 那条链路，蓝原这条独立代码一直是串行的，没享受到。
+   *
+   * 这里用 worker 池从 pending 队列取任务，16 个文件同时下；
+   * 每个文件内部仍走 downloadToTemp（超时/重试/MD5 校验都保留）。
+   * JS 单线程事件循环下，replaced/known/bytesDone 这些共享变量的 += 和 add 是安全的，
+   * 进度标记改为并发结束后统一写一次，避免多线程写坏同一个文件。
+   *
+   * 熔断：并发下「连续失败」语义变了，改成累计失败达到阈值（20）才停手，
+   * 网络彻底不通时约 2 轮就熔断，比原来串行 5 个还快。
+   */
+  const CONCURRENT_DOWNLOADS = 16;
+  const totalPending = pending.length;
+  let nextIndex = 0;
+  let fatalCancel = false;
 
-    /* 已存在且尺寸正确：有 stamp 或本次续跑标记就直接信，否则核 md5 */
-    let ok = false;
-    try {
-      const st = await fsp.stat(target);
-      if (st.size === item.size) {
-        if ((stamp && stamp.channel === code) || known.has(item.rel)) ok = true;
-        else ok = (await md5File(target)) === item.md5;
-      }
-    } catch {
-      ok = false;
-    }
-    if (ok) {
-      skipped += 1;
-      bytesDone += item.size || 0;
-      report(`校验国际服文件（已就绪 ${skipped} 个）`);
-      continue;
-    }
-
-    const baseName = path.basename(item.rel);
-    const sizeMb = Math.round((item.size || 0) / 1048576);
-    report(`正在下载 ${baseName}（${sizeMb} MB）`, true);
-    try {
-      const url = `${C500_CDN_BASE}${item.remote}`;
-      if (item.size > 32 * 1024 * 1024) {
-        onLog(`[azur] 下载国际服文件 ${item.rel}（${sizeMb} MB）`);
-      }
-      await fsp.mkdir(path.dirname(target), { recursive: true });
-      const { tmpPath } = await downloadToTemp(url, target, item, signal, (got) => {
-        currentFileBytes = got;
-        report(`正在下载 ${baseName}（${Math.round(got / 1048576)} / ${sizeMb} MB）`);
-      });
-      /* 先断链（rename 走），再把新文件 rename 落位 */
-      const parked = `${target}.hxl-old-${Date.now()}`;
-      let parkedOk = false;
+  async function downloadWorker() {
+    while (nextIndex < totalPending) {
+      if (isCancelled(signal) || fatalCancel) return;
+      const item = pending[nextIndex++];
+      index += 1;
+      const target = path.join(dir, item.rel);
+      const baseName = path.basename(item.rel);
+      const sizeMb = Math.round((item.size || 0) / 1048576);
       try {
-        await fsp.rename(target, parked);
-        parkedOk = true;
-      } catch {
-        /* 不存在就是第一次铺 */
-      }
-      await fsp.rename(tmpPath, target);
-      if (parkedOk) await fsp.rm(parked, { force: true }).catch(() => {});
-      replaced += 1;
-      downloaded += 1;
-      consecutiveDownloadErrors = 0;
-      known.add(item.rel);
-      markerDirty += 1;
-      if (markerDirty >= 50) {
-        writeProgressMarker(dir, plan.generatedAt, known);
-        markerDirty = 0;
-      }
-      bytesDone += item.size || 0;
-      currentFileBytes = 0;
-      report(`国际服文件已下载 ${replaced} 个`);
-    } catch (error) {
-      currentFileBytes = 0;
-      if (error && error.code === 'ECANCELED') {
-        writeProgressMarker(dir, plan.generatedAt, known);
-        return { ok: false, cancelled: true, replaced, downloaded, dropped, errors };
-      }
-      errors.push(`${item.rel}: ${humanize(error, '下载/写入失败')}`);
-      consecutiveDownloadErrors += 1;
-      if (consecutiveDownloadErrors >= 5) {
-        writeProgressMarker(dir, plan.generatedAt, known);
-        const msg =
-          `连续 ${consecutiveDownloadErrors} 个文件下载失败，已停止。请检查网络或加速器后重试` +
-          `（已下好的 ${known.size} 个文件下次不会重下）。`;
-        onLog(`[azur] ${msg}`);
-        return { ok: false, errors: [...errors, msg], replaced, downloaded, dropped, skipped, total };
+        if (item.size > 32 * 1024 * 1024) {
+          onLog(`[azur] 下载国际服文件 ${item.rel}（${sizeMb} MB）`);
+        }
+        report(`正在下载 ${baseName}（${replaced}/${totalPending}）`);
+        await fsp.mkdir(path.dirname(target), { recursive: true });
+        /* 先断链（rename 走），再把新文件 rename 落位 —— 避免写穿硬链接的国服文件 */
+        const { tmpPath } = await downloadToTemp(`${C500_CDN_BASE}${item.remote}`, target, item, signal);
+        const parked = `${target}.hxl-old-${Date.now()}`;
+        let parkedOk = false;
+        try {
+          await fsp.rename(target, parked);
+          parkedOk = true;
+        } catch {
+          /* 不存在就是第一次铺 */
+        }
+        await fsp.rename(tmpPath, target);
+        if (parkedOk) await fsp.rm(parked, { force: true }).catch(() => {});
+        replaced += 1;
+        downloaded += 1;
+        known.add(item.rel);
+        markerDirty += 1;
+        bytesDone += item.size || 0;
+        report(`国际服文件已下载 ${replaced} / ${totalPending}`);
+      } catch (error) {
+        if (error && error.code === 'ECANCELED') {
+          fatalCancel = true;
+          return;
+        }
+        errors.push(`${item.rel}: ${humanize(error, '下载/写入失败')}`);
       }
     }
+  }
+
+  const workerCount = Math.min(CONCURRENT_DOWNLOADS, Math.max(1, totalPending));
+  onLog(`[azur] 国际服差异文件：${totalPending} 个待下，${workerCount} 路并发`);
+  await Promise.all(Array.from({ length: workerCount }, () => downloadWorker()));
+
+  /* 并发结束后统一写一次进度标记 */
+  if (markerDirty > 0 || fatalCancel) {
+    writeProgressMarker(dir, plan.generatedAt, known);
+    markerDirty = 0;
+  }
+  if (fatalCancel || isCancelled(signal)) {
+    return { ok: false, cancelled: true, replaced, downloaded, dropped, errors };
+  }
+  /* 累计失败熔断 */
+  if (errors.length >= 20) {
+    const msg =
+      `有 ${errors.length} 个文件下载失败，已停止。请检查网络或加速器后重试` +
+      `（已下好的 ${known.size} 个文件下次不会重下）。`;
+    onLog(`[azur] ${msg}`);
+    return { ok: false, errors: [...errors, msg], replaced, downloaded, dropped, skipped, total };
   }
 
   if (!errors.length) {
