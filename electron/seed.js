@@ -18,7 +18,7 @@ const { app } = require('electron');
 //      必须升版本：ensureSeedData 开头有 `seedVersion >= SEED_VERSION 就 return` 的闸门，
 //      不升的话老存档永远走不到「补齐缺失内置游戏」那一段 —— 表现就是「代码明明接入了，
 //      界面上却完全没有这款游戏」（实测老存档 seedVersion=11、games 里 9 款、缺 hyg）。
-const SEED_VERSION = 12;
+const SEED_VERSION = 14; // 14：2026-12-13 白银之城加 B服 / 国际服渠道
 
 const GENSHIN = `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="800" viewBox="0 0 600 800">
   <defs>
@@ -371,6 +371,7 @@ const HYG = `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="800" vi
   </g>
 </svg>`;
 
+
 const COVERS = {
   'builtin-genshin.svg': GENSHIN,
   'builtin-starrail.svg': STARRAIL,
@@ -680,6 +681,43 @@ const BUILTIN_GAMES = [
     launchCount: 0,
     playSeconds: 0,
   },
+  {
+    /*
+     * 白银之城 / Silver Palace（2026-12-12 接入）。
+     *
+     * 发行 Happy Elements（乐元素），UE5 + ACE 反作弊。本机实测结构：
+     *   J:\SilverPalaceGames\Silver Palace\SilverPalace\Binaries\Win64\SilverPalaceClient-Win64-Shipping.exe
+     *   SilverPalace\Saved\Version\Version.txt          → 1.0.0.17（热更版本）
+     *   SDKGamedata\Version\game.conf.dat                → gamePackageVersion 1.0.0.0 / cn_release
+     *   SilverPalace\Saved\BasePakState\basepaks.txt      → 每个 pak 的大小 + md5（本地台账）
+     *
+     * 官方启动器是 Qt 原生程序（不是 Electron），更新接口是加密握手
+     * （Lys-Service / Lys-Sign / Lys-Client-Pub + base64 密文体），没有免签清单可复用，
+     * 所以「更新 / 预下载」只做引导，版本显示读本地 Version.txt。
+     * 详见 docs/接入-白银之城-20261212.md。
+     */
+    id: 'builtin-silverpalace',
+    builtinKey: 'silverpalace',
+    builtin: true,
+    name: '白银之城',
+    subtitle: 'Silver Palace',
+    description: '在白银之城的高塔与街巷之间追寻真相，UE5 打造的开放世界冒险。启动器会自动寻找已经安装的游戏。',
+    version: '',
+    tags: ['开放世界', '冒险', '幻想'],
+    target: '',
+    args: '',
+    workDir: '',
+    cover: 'covers/official-silverpalace-launcher.jpg',
+    startCover: 'covers/official-silverpalace-launcher.jpg',
+    accent: '#b9c6e6',
+    favorite: false,
+    demo: false,
+    siteUrl: 'https://www.silverpalace.cn/',
+    createdAt: new Date(Date.now() - 1000 * 60 * 60 * 24).toISOString(),
+    lastPlayed: null,
+    launchCount: 0,
+    playSeconds: 0,
+  },
 ];
 
 const SERVER_CHANNELS = [
@@ -734,6 +772,29 @@ const NTE_CHANNELS = [
  *
  * 所以这里不能照抄 SERVER_CHANNELS（那会多出一行永远扫不到、也下不了的 B服）。
  */
+/**
+ * 白银之城的服务器谱系（2026-12-12 接入）：官方只发国服一条线
+ * （SDKGamedata\Version\game.conf.dat 里 region=cn_release、platform=official）。
+ * 注册表只有 HKLM\SOFTWARE\Happyelements\SilverPalaceLauncherCN（DeviceUDID / installKey），
+ * 没有多渠道路径 —— 所以这里只建一行；将来开国际服往数组里加一行即可。
+ */
+/*
+ * 白银之城的服务器谱系（2026-12-13 加 B服 / 国际服）。
+ *
+ *   · 官服（official）—— 乐元素自发行，客户端 + 启动器都在 happyelements.cn；
+ *   · B服（bilibili）—— B 站渠道包，官方页面明确写「官B同服」（数据在同一个服），
+ *     所以它更像「换一个下载/登录渠道」，而不是独立服务器；
+ *   · 国际服（global）—— Elementa 自发行，独立启动器 + 独立 CDN，
+ *     开服时四个区域服（Americas / Asia / Europe / HK-MO-TW）。
+ *
+ * 三个渠道的客户端都是 UE5 同一套结构（SilverPalace/Binaries/Win64/...），
+ * 所以检测规则共用一份，只有下载入口和公告来源按渠道分。
+ */
+const SILVERPALACE_CHANNELS = [
+  ['official', '官服'],
+  ['bilibili', 'B服'],
+  ['global', '国际服'],
+];
 const HYG_CHANNELS = [
   ['official', '官服'],
   ['global', '国际服'],
@@ -776,6 +837,7 @@ function channelsFor(game) {
   if (game.builtinKey === 'wutheringwaves') return KURO_CHANNELS;
   if (game.builtinKey === 'azurpromilia') return AZUR_CHANNELS;
   if (game.builtinKey === 'hyg') return HYG_CHANNELS;
+  if (game.builtinKey === 'silverpalace') return SILVERPALACE_CHANNELS;
   return SERVER_CHANNELS;
 }
 
@@ -1052,6 +1114,140 @@ async function ensureSeedData(store, userData) {
     }
   }
   if (azurCoverFixed) await store.saveNow();
+
+  /*
+   * 白银之城封面 / 官网修正（2026-12-12）。
+   *
+   * 2026-12-13 又换成**官方启动器自己的背景图**（2560x1440，template/localization/zh_CN/assets/启动器配图.png），
+   * 落成 official-silverpalace-launcher.jpg；原来那张官网主视觉改名为
+   * official-silverpalace-web.jpg 留作备份。
+   *
+   * 接入当天先用了自绘占位图 builtin-silverpalace.svg，随后换成官方主视觉
+   * （官网 Nuxt 包里那张 1920x1080，落成 official-silverpalace.jpg），占位图已删。
+   * 但老存档里 cover / startCover 仍指向那个已不存在的 SVG —— 图片直接 404，
+   * 卡片和启动页都是空白。这里把旧引用搬过去。
+   *
+   * 同时修 siteUrl：接入时手误写成 https://www.happy elements.com/（带空格），
+   * 正确是官网 https://www.silverpalace.cn/。
+   *
+   * 幂等：只认旧值，用户自己换过封面 / 填过官网就不动。
+   */
+  const SILVER_COVER = 'covers/official-silverpalace-launcher.jpg';
+  const SILVER_LEGACY_COVERS = new Set([
+    'covers/builtin-silverpalace.svg',
+    'covers/official-silverpalace.jpg',
+    'covers/official-silverpalace-launcher.jpg',
+  ]);
+  const SILVER_SITE = 'https://www.silverpalace.cn/';
+  const SILVER_LEGACY_SITES = new Set([
+    'https://www.happy elements.com/',
+    '',
+  ]);
+  let silverFixed = false;
+  for (const game of Array.isArray(store.data.games) ? store.data.games : []) {
+    if (game.builtinKey !== 'silverpalace') continue;
+    const cover = String(game.cover || '');
+    const startCover = String(game.startCover || '');
+    if (SILVER_LEGACY_COVERS.has(cover) && cover !== SILVER_COVER) {
+      game.cover = SILVER_COVER;
+      silverFixed = true;
+    }
+    if (SILVER_LEGACY_COVERS.has(startCover) && startCover !== SILVER_COVER) {
+      game.startCover = SILVER_COVER;
+      silverFixed = true;
+    }
+    const site = String(game.siteUrl || '');
+    if (SILVER_LEGACY_SITES.has(site) && site !== SILVER_SITE) {
+      game.siteUrl = SILVER_SITE;
+      silverFixed = true;
+    }
+    /*
+     * 2026-12-13：B服 / 国际服 —— 存量存档补上缺的渠道行。
+     *
+     * 官方页面写「官B同服」（B服与官服数据在同一个服），国际服则是 Elementa
+     * 独立发行的另一套客户端 + CDN。三个渠道的客户端目录结构相同，所以检测规则共用。
+     * 这里只补渠道行（让用户能在「切换服务器」里看到并指定路径），
+     * 不碰已有渠道的 path / root —— 幂等：已有该渠道就跳过。
+     */
+    /*
+     * 2026-12-13：启动目标从 Shipping 换成**游戏根的 UE 引导器**。
+     *
+     * 老存档里 game.target / server.path 存的是三层深的
+     * `SilverPalace\Binaries\Win64\SilverPalaceClient-Win64-Shipping.exe`。
+     * 官方启动器启动的是同目录上层的 `SilverPalaceClient.exe`
+     * （UE BootstrapPackagedGame，318KB），由它拉起 Shipping 并交接环境。
+     * 直启 Shipping 会在 ACE 起来后仍几十秒退出。
+     *
+     * 幂等：已经是引导器就跳过；引导器不存在也不动（路径可能已失效，交给检测）。
+     */
+    const bootFrom = (value, root) => {
+      const raw = String(value || '').trim();
+      if (!/-Win64-Shipping\.exe$/i.test(raw)) return '';
+      const dirs = [];
+      if (root) dirs.push(String(root));
+      /* <根>\SilverPalace\Binaries\Win64\x.exe 上四层 = <根> */
+      dirs.push(path.dirname(path.dirname(path.dirname(path.dirname(raw)))));
+      for (const dir of dirs) {
+        const candidate = path.join(dir, 'SilverPalaceClient.exe');
+        try {
+          if (fs.statSync(candidate).isFile()) return candidate;
+        } catch {
+          /* 试下一个 */
+        }
+      }
+      return '';
+    };
+    for (const srv of Array.isArray(game.servers) ? game.servers : []) {
+      const fixed = bootFrom(srv.path, srv.root);
+      if (fixed) {
+        srv.path = fixed;
+        srv.root = path.dirname(fixed);
+        silverFixed = true;
+      }
+    }
+    const targetFixed = bootFrom(game.target, game.workDir);
+    if (targetFixed) {
+      game.target = targetFixed;
+      game.workDir = path.dirname(targetFixed);
+      silverFixed = true;
+    }
+    const haveChannels = new Set((Array.isArray(game.servers) ? game.servers : []).map((srv) => String(srv.channel || '')));
+    for (const [channel, name] of SILVERPALACE_CHANNELS) {
+      if (haveChannels.has(channel)) continue;
+      if (!Array.isArray(game.servers)) game.servers = [];
+      game.servers.push({
+        id: `${game.id}-${channel}`,
+        name,
+        channel,
+        path: '',
+        root: '',
+        addedAt: new Date().toISOString(),
+      });
+      silverFixed = true;
+    }
+    /*
+     * B服 / 国际服的客户端不在盘符扫描的那几个固定目录里：它们在各自启动器的
+     *   <启动器安装根>\Game\<渠道自己的目录名>\SilverPalaceClient.exe
+     * 所以从卸载注册表反推启动器根，再用 game.conf.dat 的
+     * gamePackagePlatform / gamePackageRegion 认渠道（B服实测 platform=bilibili）。
+     * 只填「用户没指过」的空行，手动指定的路径一律不动。
+     */
+    try {
+      const { detectSilverClients } = require('./silver-detect');
+      for (const client of detectSilverClients()) {
+        const srv = (Array.isArray(game.servers) ? game.servers : []).find(
+          (item) => String(item.channel || '') === client.channel
+        );
+        if (!srv || srv.root) continue;
+        srv.root = client.root;
+        srv.path = client.exe;
+        silverFixed = true;
+      }
+    } catch {
+      /* 注册表读不到就跳过，交给用户手动指定客户端路径 */
+    }
+  }
+  if (silverFixed) await store.saveNow();
 
   if ((store.data.seedVersion || 0) >= SEED_VERSION) return;
 

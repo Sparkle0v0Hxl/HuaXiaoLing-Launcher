@@ -38,6 +38,10 @@ const kuroPredownload = require('./kuro-predownload');
 // 不要在下面 SUPPORT 里再写死渠道。
 const gameChannels = require('./game-channels');
 const clientChannel = require('./client-channel');
+// 蓝色星原：自实现清单预下载（官方 CDN 免签，清单密钥在 azur-packages.js 里）
+const azurPredownload = require('./azur-predownload');
+// 白银之城：自实现免签清单修复（清单密钥在 silver-packages.js 里）
+const silverPackages = require('./silver-packages');
 
 /** 各游戏的预下载能力表。 */
 const SUPPORT = {
@@ -71,6 +75,40 @@ const SUPPORT = {
     supported: false,
     kind: 'none',
     reason: '明日方舟官方当前未开放预下载分支（协议本身有 pre_patch 字段，只是这一刻没放包），版本更新由官方客户端自己完成',
+  },
+  /*
+   * 蓝色星原（AzurPromilia）—— 2026-12-12 接入，**自实现**，不借官方启动器下载。
+   *
+   * 逆向结论见 docs/逆向-蓝原更新链-20261212.md：
+   *   · 官方启动器把版本配置（versionCode + 两份清单地址）写进它自己的 Chromium 缓存，
+   *     我们只读缓存拿「最新是谁」，不碰它的账号、不改它任何文件；
+   *   · 清单是 AES-192-CBC（key/iv 写在官方 main.js 里，已移植到 azur-packages.js），
+   *     解密后逐文件给 size / md5 / CDN 相对路径；
+   *   · 文件直连 syncstation.manjuu.com，**不需要签名、不需要 token**。
+   * 实现见 electron/azur-predownload.js（check / download / apply 三段）。
+   */
+  azurpromilia: {
+    supported: true,
+    kind: 'azur',
+    note: '蓝色星原自实现清单预下载（官方 CDN 免签；版本号读官方启动器缓存）',
+  },
+  /*
+   * 白银之城（Silver Palace，Happy Elements / UE5）—— 2026-12-13 接入 repair。
+   *
+   * 能做：拿各渠道自己的免签清单 → 逐文件 size+md5 比对 → 不一致的从该渠道 CDN 重下
+   *      （多节点轮换 + Range 续传 + 下完校验 md5 + 覆盖前备份到 _hxl_backup/）。
+   *      官服 / B服 / 国际服 三份快照分开存（见 silver-packages.js 的 CHANNEL_SNAPSHOTS），
+   *      各用各的 build 与清单序号，绝不拿官服的 build 去拼渠道地址。
+   * 不能做：发现新版本。getGameDataV7 的请求体是 ECDH 派生的 AES-GCM，
+   *      没攻破；清单 URL 里的构建批次 <build> 只能从它拿。
+   *      快照过期时 checkUpstream 返回 state='stale'，让用户走对应渠道的官方启动器。
+   * 预下载：官方没有预下载分支（diffManifest 恒 null），caps.predownload 为空，
+   *      这里只做 check / repair 两条。
+   */
+  silverpalace: {
+    supported: true,
+    kind: 'silver',
+    note: '白银之城自实现清单检查/修复（官服 / B服 / 国际服 各用各的清单快照）',
   },
   neverness: {
     supported: true,
@@ -118,8 +156,12 @@ function describe(gameKey, channel = '') {
    *      不能被这里覆盖成通用文案；
    *   3. kind !== 'nte' —— 异环的「预下载」其实是启动器侧资源检测 + 引导官方启动器，
    *      走的是 neverness-predownload 自己那套渠道判定，本轮明确不动。
+   *   4. kind !== 'silver' —— 白银之城更特殊：它有免签清单可以做「修复」，但官方没有
+   *      预下载分支（diffManifest 恒为 null）。所以它是「check / repair 可用、
+   *      predownload 不可用」的组合，不能拿 predownload 能力表把整个 check 一起否掉。
+   *      界面上预下载按钮本来就看 caps.predownload（空），不需要这里再拦一次。
    */
-  if (channel && entry.supported && entry.kind !== 'nte') {
+  if (channel && entry.supported && entry.kind !== 'nte' && entry.kind !== 'silver') {
     const key = String(gameKey || '');
     if (!gameChannels.can(key, channel, 'predownload')) {
       // 文案里的游戏名 / 渠道名都从表里取，避免每个游戏再写一份中文对照。
@@ -396,6 +438,12 @@ async function check({
   if (info.kind === 'nte') {
     return neverness.checkUpdate({ installRoot, channel, signal: null });
   }
+  if (info.kind === 'azur') {
+    return azurPredownload.checkUpstream({ channel, installRoot });
+  }
+  if (info.kind === 'silver') {
+    return silverPackages.checkUpstream({ channel, installRoot, deep: !!verify });
+  }
   return { supported: false, state: 'unsupported' };
 }
 
@@ -403,6 +451,11 @@ async function start(options) {
   const { gameKey, channel } = options;
   const info = describe(gameKey, channel);
   if (!info.supported) throw new Error(info.reason || '这个游戏不支持预下载');
+  // 白银之城：官方没有预下载分支（diffManifest 恒为 null），文件级修复走 repair()。
+  // 界面上预下载按钮本来就不显示（caps.predownload 为空），这里只是把话说清楚。
+  if (info.kind === 'silver') {
+    throw new Error('白银之城官方没有预下载分支，预下载这一步不适用；文件级修复请用「修复游戏」');
+  }
   if (info.kind === 'hoyo') return hoyo.startHoyoPredownload(options);
   if (info.kind === 'endfield') return endfield.startEndfieldPredownload(options);
   if (info.kind === 'kuro') {
@@ -420,6 +473,16 @@ async function start(options) {
     return { ok: true, ...result, kind: 'kuro', gameKey };
   }
   if (info.kind === 'nte') return neverness.updateLauncherFiles(options);
+  if (info.kind === 'azur') {
+    const result = await azurPredownload.downloadUpstream({
+      channel,
+      installRoot: options.installRoot,
+      signal: options.signal,
+      onProgress: options.onProgress,
+    });
+    if (!result || !result.ok) throw new Error((result && result.reason) || '蓝色星原预下载失败');
+    return { ...result, kind: 'azur', gameKey };
+  }
   throw new Error('这个游戏不支持预下载');
 }
 
@@ -490,6 +553,19 @@ async function apply(options) {
   }
   // 异环没有「预下载缓存」这一层，检测到更新后直接把启动器侧资源补齐
   if (info.kind === 'nte') return neverness.updateLauncherFiles(options);
+  if (info.kind === 'silver') {
+    throw new Error('白银之城官方没有独立的预下载分支（diffManifest 恒为 null），预下载这一步不适用；文件级修复请用「修复游戏」');
+  }
+  if (info.kind === 'azur') {
+    const result = await azurPredownload.applyUpstream({
+      channel,
+      installRoot: options.installRoot,
+      signal: options.signal,
+      onProgress: options.onProgress,
+    });
+    if (!result || !result.ok) throw new Error((result && result.reason) || '蓝色星原应用更新失败');
+    return { ...result, kind: 'azur', gameKey };
+  }
   throw new Error('这个游戏不支持预下载');
 }
 
@@ -561,6 +637,10 @@ function hasCache({ gameKey, channel, installRoot }) {
       const kstate = kuroStateSync(installRoot);
       return Boolean(kstate && kstate.completed && !kstate.applied);
     }
+    if (info.kind === 'azur') {
+      return azurPredownload.hasCache({ channel, installRoot });
+    }
+    if (info.kind === 'silver') return false;
   } catch {
     return false;
   }
@@ -607,14 +687,31 @@ function hasPatchCache({ gameKey, channel, installRoot }) {
   }
 }
 
-async function clear({ gameKey, installRoot }) {
+async function clear({ gameKey, installRoot, channel }) {
   const info = describe(gameKey);
   if (info.kind === 'hoyo') return hoyo.clearHoyoPredownload({ installRoot });
   if (info.kind === 'endfield') return endfield.clearEndfieldPredownload({ installRoot });
   if (info.kind === 'kuro') return kuroPredownload.clearPredownload(installRoot);
+  if (info.kind === 'azur') return azurPredownload.clearUpstream({ installRoot, channel });
+  if (info.kind === 'silver') return silverPackages.clearUpstream({ installRoot });
   return { ok: true, installRoot, skipped: true };
 }
 
+/**
+ * 修复：按官方清单逐文件 md5 校验，坏的从 CDN 重下到原位。
+ * 目前只有蓝色星原走这条路（其它游戏各有自己的修复实现，在 games-ipc 里直接分发）。
+ */
+async function repair({ gameKey, channel, installRoot, signal, onProgress }) {
+  const info = describe(gameKey, channel);
+  if (!info.supported) throw new Error(info.reason || '这个游戏不支持修复');
+  if (info.kind === 'azur') {
+    return azurPredownload.repairUpstream({ channel, installRoot, signal, onProgress });
+  }
+  if (info.kind === 'silver') {
+    return silverPackages.repairUpstream({ channel, installRoot, signal, onProgress });
+  }
+  throw new Error('这个游戏没有接入清单级修复');
+}
 module.exports = {
   SUPPORT,
   describe,
@@ -624,6 +721,7 @@ module.exports = {
   start,
   apply,
   clear,
+  repair,
   hasCache,
   hasPatchCache,
   kuroPendingState,

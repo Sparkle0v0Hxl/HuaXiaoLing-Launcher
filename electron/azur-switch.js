@@ -117,10 +117,9 @@ function resolveLauncher(settings = {}, channel = '') {
   const manual = String(settings.azurLauncherExe || '').trim() ||
     (dir ? path.join(dir, 'launcher.exe') : '');
   /*
-   * 给了 channel 就按渠道号挑：国际服 C500 与国服 C000/C001 是两套完全不同的
-   * 启动器程序（asar 内嵌接口域分别是 jimi-global / manjuu.com），只看
-   * res/app_config.dat 会挑到「同一台机器上先被发现的那套」，把国际服配置
-   * 写进国服启动器后启动必然报「初始化失败，请检查网络」。
+   * 2026-12-14：用户实测国际服也能用国服启动器，因此 C000/C001/C500
+   * 都按“同一个可写配置的 launcher.exe”处理。渠道差异由
+   * applyChannelToLauncher 整份写入 res/app_config.dat，不再按程序族排除。
    */
   const code = channel ? channelToCode(channel) : '';
   return require('./azur-launcher').findLauncherForChannel(code, manual);
@@ -128,6 +127,29 @@ function resolveLauncher(settings = {}, channel = '') {
 
 function pickLauncherDir() {
   return resolveLauncher().dir || '';
+}
+
+/*
+ * publicGame 会随每次状态快照调用。resolveLauncher 要查卸载注册表、读启动器
+ * asar 特征和 app_config.dat，不能在每次界面刷新时同步跑一遍。
+ * 只给“按钮是否就绪”的展示查询用缓存；真正切服 / 启动仍调 resolveLauncher
+ * 现查，避免拿旧的 channelCode 跳过写 config。
+ */
+const resolvedLauncherCache = new Map();
+const RESOLVED_LAUNCHER_CACHE_MS = 15000;
+
+function resolveLauncherCached(settings = {}, channel = '') {
+  const manual = String(settings.azurLauncherExe || settings.azurLauncherDir || '');
+  const key = `${String(channel || '')}|${manual}`;
+  const hit = resolvedLauncherCache.get(key);
+  if (hit && Date.now() - hit.at < RESOLVED_LAUNCHER_CACHE_MS) return hit.value;
+  const value = resolveLauncher(settings, channel);
+  resolvedLauncherCache.set(key, { at: Date.now(), value });
+  return value;
+}
+
+function clearResolvedLauncherCache() {
+  resolvedLauncherCache.clear();
 }
 
 /** 读当前启动器是哪个渠道（给界面显示用）。 */
@@ -184,6 +206,8 @@ module.exports = {
   channelToCode,
   pickLauncherDir,
   resolveLauncher,
+  resolveLauncherCached,
+  clearResolvedLauncherCache,
   currentLauncherChannel,
   listLaunchers,
   LAUNCHER_ROOTS,

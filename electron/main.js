@@ -151,6 +151,7 @@ const crypto = require('node:crypto');
 
 const { JsonStore } = require('./store');
 const clientChannel = require('./client-channel');
+const silverDetect = require('./silver-detect');
 /*
  * 渠道能力表：某一款游戏的某个渠道「能不能硬链接 / 下载 / 修复 / 更新 / 预下载」
  * 的唯一权威来源。以前这些白名单散在前端 home.js、servers.js 和后端
@@ -254,6 +255,8 @@ const { installAppIpc } = require('./app-ipc');
 const { installSettingsIpc } = require('./settings-ipc');
 const { installCodexIpc } = require('./codex-ipc');
 const { installDownloadsIpc } = require('./downloads-ipc');
+// 白银之城（2026-12-13）：官方安装包分发（官服 / B服 / 国际服三渠道）
+const { installSilverIpc } = require('./silver-ipc');
 const { installPluginIpc } = require('./plugin-ipc');
 const { installUpdateIpc } = require('./update-ipc');
 const { installDialogIpc } = require('./dialog-ipc');
@@ -1868,6 +1871,44 @@ const GAME_DETECTION = {  genshin: {
     // 第三层递归扫盘的独有标志文件（见 discoverGameByMarkers）
     markers: ['pkg_version'],
   },
+  /*
+   * 白银之城 / Silver Palace（2026-12-12 接入）。
+   *
+   * 主程序在 SilverPalace\Binaries\Win64\SilverPalaceClient-Win64-Shipping.exe（UE5 Shipping 版）；
+   * 根目录还有一个 318 KB 的 SilverPalaceClient.exe 引导器。
+   * 注册表只有 HKLM\SOFTWARE\Happyelements\SilverPalaceLauncherCN
+   * （DeviceUDID / installKey，不含路径），安装路径来自卸载项 InstallLocation。
+   * 所以这里主要靠 paths / 递归扫盘辨认。
+   */
+  silverpalace: {
+    /*
+     * 2026-12-13 修正：安装位置与启动目标都落在**游戏根**的 UE 引导器上。
+     *
+     * 以前这里写的是三层深的主程序
+     * `SilverPalace\Binaries\Win64\SilverPalaceClient-Win64-Shipping.exe`。
+     * 那个是 UE 的 Shipping 体，**不能直接 spawn** —— 官方启动器启动的是
+     * 同目录上层的 `SilverPalaceClient.exe`（UE BootstrapPackagedGame，318KB），
+     * 由它拉起 Shipping 并交接环境/命令行。
+     *
+     * 所以把 exe 指向引导器：检测到的路径就是 `...\Silver Palace\SilverPalaceClient.exe`，
+     * 与用户认知的「游戏装在哪」一致，启动时也不用再猜上一层。
+     */
+    exe: 'SilverPalaceClient.exe',
+    registry: [
+      'HKLM\\SOFTWARE\\Happyelements\\SilverPalaceLauncherCN',
+      'HKCU\\SOFTWARE\\happyelements\\SilverPalaceLauncherCN',
+    ],
+    paths: [
+      'SilverPalaceGames\\Silver Palace\\SilverPalaceClient.exe',
+      'Silver Palace\\SilverPalaceClient.exe',
+      'Games\\Silver Palace\\SilverPalaceClient.exe',
+      /* 老布局兼容：万一机器上只剩 Shipping 能当线索，仍能定位到游戏根 */
+      'SilverPalaceGames\\Silver Palace\\SilverPalace\\Binaries\\Win64\\SilverPalaceClient-Win64-Shipping.exe',
+    ],
+    relative: ['SilverPalaceClient.exe', 'SilverPalace\\Binaries\\Win64\\SilverPalaceClient-Win64-Shipping.exe'],
+    // 第三层递归扫盘的独有标志文件（见 discoverGameByMarkers）
+    markers: ['SilverPalaceClient-Win64-ShippingBase.dll'],
+  },
 };
 
 
@@ -1886,6 +1927,8 @@ const OFFICIAL_SITES = {
   // 星布谷地（2026-12-02 接入）。米游社专区是 www.miyoushe.com/planet/（公告链接实测落在这里），
   // 但「打开官网」按惯例给游戏官网本身。
   hyg: 'https://hyg.mihoyo.com/',
+  // 白银之城（乐元素，2026-12-13 接入）
+  silverpalace: 'https://www.silverpalace.cn/',
 };
 
 
@@ -2126,7 +2169,14 @@ async function pickKuroStartVideo() {
 async function fetchAllGameNotices(force = false) {
   const keys = [...new Set([...NOTICE_GAME_KEYS, ...store.data.games.map((game) => game.builtinKey).filter(Boolean)])];
   const entries = await Promise.all(
-    keys.map(async (key) => [key, await fetchGameNotices(key, force).catch(() => [])])
+    keys.map(async (key) => {
+      /* 白银之城公告按渠道取源，这里跟「当前服务器行」走，别默认官服 */
+      const game = store.data.games.find((item) => item.builtinKey === key);
+      const servers = game && Array.isArray(game.servers) ? game.servers : [];
+      const active = servers.find((item) => item.id === game.activeServerId) || servers[0] || null;
+      const items = await fetchGameNotices(key, force, { channel: active ? active.channel : 'official' }).catch(() => []);
+      return [key, items];
+    })
   );
   return Object.fromEntries(entries);
 }
@@ -6306,11 +6356,41 @@ function exeCompanyChannel(exePath) {
   });
 }
 
+/**
+ * 白银之城：从引导器或 Shipping 体的位置找回真正的游戏根。
+ * 根目录的标志就是 SilverPalaceClient.exe；用户手选的路径按规定必须是它，
+ * 自动扫描却可能只捡到 Binaries\Win64 下的 Shipping.exe。
+ */
+function silverClientRootOf(exeOrRoot) {
+  const value = String(exeOrRoot || '');
+  if (!value) return '';
+  let dir = path.extname(value).toLowerCase() === '.exe' ? path.dirname(value) : value;
+  for (let depth = 0; depth < 6 && dir; depth += 1) {
+    try {
+      if (fs.existsSync(path.join(dir, 'SilverPalaceClient.exe'))) return dir;
+    } catch {
+      /* ignore */
+    }
+    const parent = path.dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
+  }
+  return path.extname(value).toLowerCase() === '.exe' ? path.dirname(value) : value;
+}
+
 // 检测到的 exe 属于哪个渠道。终末地读不了 config.ini，只能看文件特征。
 async function detectionChannel(game, exePath) {
   if (!exePath) return '';
   const key = String(game?.builtinKey || '');
   if (key === 'endfield') return endfieldChannelOf(path.dirname(exePath));
+  /*
+   * 白银之城只认 ACE-Base64.dll 的渠道指纹，其次才是 game.conf.dat / 目录名。
+   * 不能落到下面的 exe 公司名兜底：三个渠道的签名公司相同，兜底只会把
+   * B服 / 国际服重新写成官服。
+   */
+  if (key === 'silverpalace') {
+    return silverDetect.detectClientChannel(silverClientRootOf(exePath)).channel;
+  }
   /*
    * 异环的渠道不写在游戏目录里，而在官方启动器的 NTELauncher/Config/Config.ini
    * 的 Branch 上（publish_ob → 官服、_b → B服）。项目里本来就有现成的读取实现
@@ -6395,6 +6475,9 @@ function serverForDetected(game, channel) {
     const matched = servers.find((server) => server.channel === channel);
     if (matched) return matched;
   }
+  // 白银之城识别不出渠道时绝不能回落官服：未知版本的 ACE 指纹一旦变化，
+  // 回落官服就会把 B服 / 国际服路径写进官服行。调用方见到 null 会保留原状。
+  if (game?.builtinKey === 'silverpalace') return null;
   return servers.find((server) => server.channel === 'official') || servers[0] || null;
 }
 
@@ -7554,10 +7637,13 @@ async function detectBuiltins(onlyMissing = true) {
        * （本体根\launcherDownloadConfig.json），主程序在本体根\Client\Binaries\Win64，
        * 老数据里 server.root 又常被填成 Client\Binaries\Win64 这一层 ——
        * 拿 exe 目录去比永远不相等，这个检查对鸣潮等于没写。
+       * 白银之城同理：自动扫描捡到 Shipping.exe 时要回到含引导器的游戏根。
        */
       const detectedRootReal = game.builtinKey === 'wutheringwaves'
         ? (wuwaClientRootOf(found) || detectedRoot)
-        : detectedRoot;
+        : game.builtinKey === 'silverpalace'
+          ? silverDetect.resolveClientRoot(found)
+          : detectedRoot;
       /*
        * 非官服渠道不能和别的渠道共用同一个安装目录。
        * 真出现了（老数据里 B服 行指着官服本体）就不写这一行 ——
@@ -7811,6 +7897,41 @@ function ensureAllServers() {
   return changed;
 }
 
+/*
+ * 白银之城：本地版本号。
+ * 游戏把热更版本写在 <根>\SilverPalace\Saved\Version\Version.txt（8 字节，例如 1.0.0.17）。
+ * 官方启动器没有免签版本接口（加密握手），所以只读这个文件；
+ * 从 exe 目录逐级往上找，不假设 server.root 停在哪一层。按 mtime 缓存。
+ */
+const silverVersionCache = new Map();
+function silverPalaceVersionOf(dir) {
+  let cur = String(dir || '');
+  for (let i = 0; i < 6 && cur; i += 1) {
+    const file = path.join(cur, 'SilverPalace', 'Saved', 'Version', 'Version.txt');
+    try {
+      const st = fs.statSync(file);
+      const hit = silverVersionCache.get(file);
+      if (hit && hit.mtime === st.mtimeMs) return hit.value;
+      const value = fs.readFileSync(file, 'utf8').trim();
+      silverVersionCache.set(file, { mtime: st.mtimeMs, value });
+      return value;
+    } catch {
+      /* 继续往上找 */
+    }
+    const parent = path.dirname(cur);
+    if (parent === cur) break;
+    cur = parent;
+  }
+  return '';
+}
+
+/** 白银之城：从当前服务器的 exe / 根目录推出「该往哪找 Version.txt」。 */
+function silverPalaceDirOf(game) {
+  const servers = game.servers || [];
+  const server = servers.find((item) => item.id === game.activeServerId) || servers[0] || {};
+  if (server.path) return path.dirname(server.path);
+  return String(server.root || '');
+}
 function publicGame(game) {
   const hasOfficialCover = /^covers\/official-/.test(game.cover || '');
   const hasCustomCover = game.cover && !/^covers\/(builtin|official)-/.test(game.cover);
@@ -7824,8 +7945,49 @@ function publicGame(game) {
    */
   const endfieldHasBase =
     game.builtinKey === 'endfield' ? Boolean(endfieldBaseServer(game)) : false;
+
+  // 蓝原：国服 C000/B服 C001 共用一套启动器（config 换渠道），国际服 C500 独立程序。
+  let azurLauncherReady = null;
+  let azurLauncherChannel = '';
+  if (game.builtinKey === 'azurpromilia') {
+    const active = (game.servers || []).find((s) => s.id === game.activeServerId) || (game.servers || [])[0];
+    azurLauncherChannel = String((active && active.channel) || 'official').toLowerCase();
+    try {
+      const azurSwitch = require('./azur-switch');
+      const settings = (getStore().data.settings) || {};
+      azurLauncherReady = azurSwitch.resolveLauncherCached(settings, azurLauncherChannel).ok;
+    } catch {
+      azurLauncherReady = null;
+    }
+  }
+
+  // 白银之城：当前渠道有没有可用的官方启动器，决定主按钮是「开始游戏」还是「定位启动器」。
+  let silverLauncherReady = null;
+  let silverLauncherChannel = '';
+  if (game.builtinKey === 'silverpalace') {
+    const active = (game.servers || []).find((s) => s.id === game.activeServerId) || (game.servers || [])[0];
+    silverLauncherChannel = String((active && active.channel) || 'official').toLowerCase();
+    try {
+      const host = require('./silver-official-host');
+      const settings = (getStore().data.settings) || {};
+      let customExe = settings[`silverLauncherExe_${silverLauncherChannel}`] || '';
+      if (silverLauncherChannel === 'official' && !customExe) customExe = settings.silverLauncherExe || '';
+      silverLauncherReady = host.findLauncher(silverLauncherChannel, customExe).ok;
+    } catch {
+      silverLauncherReady = null; // 探测失败按“未知”处理，前端保持原按钮
+    }
+  }
+
   return {
     ...game,
+    azurLauncherReady,
+    azurLauncherChannel,
+    silverLauncherReady,
+    silverLauncherChannel,
+    /* 白银之城：版本号读本地 Version.txt（官方接口加密，拿不到远端版本） */
+    version: game.builtinKey === 'silverpalace'
+      ? (silverPalaceVersionOf(silverPalaceDirOf(game)) || game.version)
+      : game.version,
     backgroundVideo: /^(?:https?:|file:|data:)/i.test(backgroundVideo)
       ? backgroundVideo
       : backgroundVideo
@@ -9240,7 +9402,15 @@ function snapshot() {
        */
       caps: {
         ...gameRegistry.serialize(),
-        predownload: Object.keys(predownload.SUPPORT || {}).filter((key) => predownload.SUPPORT[key].supported),
+        predownload: Object.keys(predownload.SUPPORT || {})
+          .filter((key) => predownload.SUPPORT[key].supported)
+          /*
+           * 白银之城例外：它有免签清单能做文件级修复，但官方没有预下载分支
+           * （getGameDataV7 的 diffManifest 恒为 null）。SUPPORT 里标 supported 是为了
+           * 让 predownload.check / repair 能分发过去，可它不该出现在「预下载」入口列表里，
+           * 否则界面上会出现一个点了只会报错的按钮 —— 项目一贯不做假入口。
+           */
+          .filter((key) => predownload.SUPPORT[key].kind !== 'silver'),
       },
     },
     update: updateStatus,
@@ -11083,6 +11253,7 @@ function installIpc() {
     prepareArknightsRuntimeJob,
     prepareKuroRuntimeJob,
     prepareAzurRuntimeJob,
+    prepareSilverRuntimeJob,
     estimateRuntimeSpace,
     probeUpdateWritable,
     invalidateRuntimesAfterUpdate,
@@ -11208,6 +11379,8 @@ function installIpc() {
   installCodexIpc({ getStore: () => store, readHoyolabStore, pickHoyolabAccount });
   installThemePackIpc({ pushState, getStore: () => store, userData: () => app.getPath('userData') });
   installDownloadsIpc({ ensureDownloadsDir, safeFileName, uniquePath, pushState, getDownloads: () => downloads });
+  /* 白银之城安装包：复用同一套下载队列（续传 / 限速 / 任务面板都在 downloads 里） */
+  installSilverIpc({ ensureDownloadsDir, safeFileName, uniquePath, pushState, getDownloads: () => downloads });
   installPluginIpc({ dialog, win, getPluginRoot: () => pluginRoot() });
   installUpdateIpc({ performUpdateCheck, readSystemProxy, probeProxy, startUpdate, dialog, win, updateBackupInfo, updateTempBase, describeRunningProcesses, setQuitting: (v) => { quitting = Boolean(v); }, getStore: () => store });
   installDialogIpc({ win });
@@ -12367,6 +12540,232 @@ globalThis.__hxlNeteaseWarmup = () => startNeteaseService(normalizeNeteaseBase()
       copied,
       errors: errors.slice(0, 40),
     };
+  }
+
+  /**
+   * 白银之城：以另一个渠道已装的客户端为源，硬链接生成该渠道的独立目录。
+   *
+   * 和蓝原（prepareAzurRuntimeJob）同一套做法，但多一道**构建批次护栏**，
+   * 因为白银之城三个渠道的包体根本不是同一份东西（2026-12-13 实测）：
+   *   · 官服   build 20261209-101353-136，42.8GB 全量包（清单 1337 条）
+   *   · B服    build 20261128-235708-494，1.19GB 精简包（清单 234 条）
+   *   · 国际服 build 20261212-231229-972，独立 CDN（清单 2016 条）
+   *
+   * 如果照蓝原那样「整树硬链接 + 渠道文件覆盖」，官服那 42GB 内容会原样铺进
+   * B服 目录，官方启动器和 ACE 会把多出来的、版本不对的文件判成损坏 ——
+   * 这不是「省空间」，是造一个开不起来的客户端。所以：
+   *   build 相同 → 整树硬链接后按目标渠道清单补齐差异文件（正常路径）；
+   *   build 不同 → 直接拒绝，并说清两个批次号，让用户走对应渠道官方启动器。
+   * 现在三渠道的 build 全都不同，所以这个入口会被护栏拦住，这是正确行为。
+   * 等官方把渠道同步到同一批次，不需要改代码这条路就自动通了。
+   */
+  async function prepareSilverRuntimeJob(game, input = {}) {
+    const server = (game.servers || []).find((item) => item.id === input?.serverId);
+    if (!server) throw new Error('没有找到这个服务器');
+    if (await pruneStaleRunning()) pushState(true);
+    if (running.has(game.id)) throw new Error('游戏正在运行，先结束进程再生成');
+
+    const silverPackages = require('./silver-packages');
+    const channel = String(server.channel || '');
+    const targetSnap = silverPackages.snapshotOf(channel);
+
+    const exeAt = (root) => {
+      if (!root) return '';
+      const exe = path.join(root, 'SilverPalaceClient.exe');
+      return targetExists(exe) ? exe : '';
+    };
+    const candidates = (game.servers || []).filter(
+      (item) =>
+        item.id !== server.id &&
+        String(item.channel || '') !== channel &&
+        item.root &&
+        !String(item.root).includes('VelaRuntimes') &&
+        exeAt(item.root)
+    );
+    if (!candidates.length) {
+      throw new Error(
+        '还没有另一个白银之城渠道的安装目录可以当源。请先装一个别的渠道（官服 / B服 / 国际服 都行），或在服务器管理里把已装的客户端指到对应那一行，再回来生成。'
+      );
+    }
+    /* 官服优先当源：内容最全，复用率最高 */
+    candidates.sort((a, b) => {
+      const rank = (x) => (x.channel === 'official' ? 0 : x.channel === 'bilibili' ? 1 : 2);
+      return rank(a) - rank(b);
+    });
+    const base = candidates[0];
+    const baseRoot = base.root;
+    const baseName = base.name || '另一个渠道';
+    const baseSnap = silverPackages.snapshotOf(base.channel);
+
+    const runtime = runtimePaths(baseRoot, 'silverpalace', channel, input?.runtimeRoot);
+    if (!runtime.sameDrive) {
+      throw new Error(`运行时目录必须和源客户端在同一个磁盘（${runtime.baseDrive}），请在设置里修改「运行时目录」`);
+    }
+    const normDir = (v) => path.resolve(String(v || '')).replace(/[\\/]+$/, '').toLowerCase();
+    const a = normDir(baseRoot);
+    const b = normDir(runtime.target);
+    if (a === b || a.startsWith(b + path.sep) || b.startsWith(a + path.sep)) {
+      throw new Error('运行时目录不能和源客户端是同一个目录，也不能互相嵌套，请换个「运行时目录」再试');
+    }
+
+    const buildSame = String(baseSnap.build) === String(targetSnap.build);
+    /*
+     * 跨批次强制生成（force）。
+     *
+     * 默认路径必须拦住：整树硬链接会把源渠道的文件原样铺进目标目录，官方启动器 / ACE
+     * 会把版本不对的文件判成损坏。但用户明确要求「就拿官服当源给 B服 做一份」时，
+     * 这条路本身是可验证的（硬链接只复用内容一致的文件，剩下的由目标渠道清单补齐），
+     * 所以留一个**显式**入口：只有界面在弹出警告、用户再点一次「仍然强制生成」时
+     * 才会带 force=true 进来。默认按钮永远不带这个字段。
+     */
+    const force = input?.force === true;
+    const blockReason = buildSame
+      ? ''
+      : `不能硬链接生成：${baseSnap.label}的构建批次是 ${baseSnap.build}，${targetSnap.label}是 ${targetSnap.build}，` +
+        `两个渠道不是同一份包体（${baseSnap.label} ${baseSnap.version} / ${targetSnap.label} ${targetSnap.version}）。` +
+        `整树硬链接会把${baseSnap.label}的文件原样铺进${targetSnap.label}目录，官方启动器/ACE 会判文件损坏。` +
+        `请用${targetSnap.label}官方启动器安装或更新到这个批次后再试。`;
+
+    /* ── 估算分支：只读，不动任何文件 ── */
+    if (input?.estimate) {
+      const space = await estimateRuntimeSpace(baseRoot, runtime.target);
+      return {
+        ok: true,
+        estimate: true,
+        drive: space.drive,
+        freeBytes: space.freeBytes,
+        baseBytes: space.baseBytes,
+        copyBytes: 0,
+        copyFiles: 0,
+        partial: space.partial,
+        targetRoot: runtime.target,
+        baseName,
+        sourceChannel: baseSnap.channel,
+        sourceBuild: baseSnap.build,
+        targetBuild: targetSnap.build,
+        canGenerate: buildSame,
+        crossBuild: !buildSame,
+        reason: blockReason,
+        plan: null,
+      };
+    }
+
+    const jobId = String(input?.jobId || crypto.randomUUID());
+    const signal = createCancelSignal();
+    sophonJobs.set(jobId, signal);
+    beginBackgroundTask();
+    try {
+      const emit = (progress) => sendProgress('sophon:progress', jobId, progress);
+      emit({ phase: 'start', processed: 0, total: 0, current: `正在以「${baseName}」为源生成…` });
+
+      if (!buildSame && !force) {
+        throw new Error(blockReason);
+      }
+      if (!buildSame) {
+        writeLaunchLog(
+          `[silver] 强制跨批次生成：${baseSnap.label} ${baseSnap.build} → ${targetSnap.label} ${targetSnap.build}，目标 ${runtime.target}`
+        );
+      }
+
+      /*
+       * 硬链接安全加固：写盘前先确认源目录 / 目标目录没有进程占用。
+       * 和蓝原那条链路用的是同一个守卫（WMI 按 exe 路径前缀 + tasklist 兜底）。
+       */
+      {
+        const hardlinkGuard = require('./hardlink-guard');
+        hardlinkGuard.assertNoGameRunning([baseRoot, runtime.target], '生成白银之城运行时');
+        if (launching.has(game.id)) {
+          throw new Error('这个游戏正在启动中，请等它启动完成或先关闭，再生成硬链接运行时。');
+        }
+      }
+
+      await fsp.mkdir(runtime.target, { recursive: true });
+      const targetEmpty = await fsp.readdir(runtime.target).then((list) => list.length === 0).catch(() => true);
+      let result;
+      if (targetEmpty) {
+        emit({ phase: 'copy', processed: 0, total: 0, current: `正在把「${baseName}」整树硬链接过来…` });
+        result = await mirrorTreeByHardLink({ sourceRoot: baseRoot, targetRoot: runtime.target, signal, onProgress: emit });
+      } else {
+        result = await linkTrees({ sourceRoot: baseRoot, targetRoot: runtime.target, mode: 'full', signal, onProgress: emit });
+      }
+      if (signal.cancelled) return { ok: false, cancelled: true };
+
+      /*
+       * 强制跨批次生成时，先把存档 / 日志目录的硬链接断掉。
+       *
+       * SilverPalace/Saved 里是存档、设置、日志、patch 状态，整树硬链接过来后它和
+       * 源客户端是同一个 inode —— 目标渠道的游戏一写，源渠道的存档就跟着变了。
+       * 这条只删目标目录里的目录项，源客户端那一份不受影响；游戏自己会重建空的 Saved。
+       * 只在校验时被 SKIP_PREFIXES 跳过的这一段，所以不会影响清单校验结果。
+       */
+      if (!buildSame) {
+        const savedDir = path.join(runtime.target, 'SilverPalace', 'Saved');
+        try {
+          await fsp.rm(savedDir, { recursive: true, force: true });
+          writeLaunchLog(`[silver] 已断开与源渠道共用的存档目录：${savedDir}`);
+        } catch (error) {
+          writeLaunchLog(`[silver] 断开存档目录失败：${error.message}`);
+        }
+      }
+
+      /*
+       * 两个渠道 build 相同时，文件集仍然可能有渠道专属件（登录 SDK、渠道配置）。
+       * 用目标渠道自己的清单把「内容/大小不一致、缺失」的文件补齐 —— 复用修复链路，
+       * 下完校验 md5，覆盖前备份。这一步失败不能把已经铺好的目录判死：
+       * 游戏自己也会补，只是要多下一点，所以只记账不抛出。
+       */
+      let fill = null;
+      try {
+        fill = await silverPackages.repairUpstream({
+          channel,
+          installRoot: runtime.target,
+          signal,
+          onProgress: (progress) =>
+            emit({ phase: 'overlay', processed: progress.done || 0, total: progress.total || 0, current: progress.path || '' }),
+        });
+      } catch (error) {
+        writeLaunchLog(`[silver] 渠道差异文件补齐失败：${error.message}`);
+      }
+      if (signal.cancelled) return { ok: false, cancelled: true };
+
+      const exe = exeAt(runtime.target);
+      if (!exe) throw new Error('硬链接生成完成，但目标目录里没有 SilverPalaceClient.exe');
+
+      const files = Number(result.total) || 0;
+      server.path = exe;
+      server.root = runtime.target;
+      server.runtimeLinked = true;
+      server.incomplete = false;
+      server.unavailable = false;
+      server.packPath = '';
+      game.activeServerId = server.id;
+      game.target = exe;
+      game.workDir = runtime.target;
+      ensureServers(game);
+      /*
+       * 这里以前写的是 getStore().saveNow() —— createWindow 这层闭包里根本没有
+       * getStore，只有模块级的 store。护栏每次都在它之前抛错，所以这行从没被执行过；
+       * 放开强制生成之后立刻炸成 ReferenceError：目录已经铺好了，状态却没写回，
+       * 界面拿不到 path，看起来像「生成了但没用」。
+       */
+      await store.saveNow();
+      pushState(true);
+      emit({
+        phase: 'done',
+        processed: files,
+        total: files,
+        linked: result.linked,
+        copied: result.copied,
+        downloaded: fill ? fill.repaired : 0,
+        bytesDone: result.totalBytes,
+        totalBytes: result.totalBytes,
+        current: '完成',
+      });
+      return { ok: true, ...result, channelFiles: fill, kind: 'silver' };
+    } finally {
+      endBackgroundTask();
+      sophonJobs.delete(jobId);
+    }
   }
 
   /**

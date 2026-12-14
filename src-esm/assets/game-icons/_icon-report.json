@@ -1,0 +1,168 @@
+[
+  {
+    "key": "hyg",
+    "exe": "H:\\deepseek-harness\\default-workspace\\PetitPlanet.exe",
+    "available": [
+      "256x256",
+      "128x128",
+      "96x96",
+      "64x64",
+      "48x48",
+      "40x40",
+      "32x32",
+      "24x24",
+      "20x20",
+      "16x16"
+    ],
+    "ok": true,
+    "srcSize": "256x256",
+    "outSize": "256x256",
+    "bytes": 76496,
+    "avgLuma": 180.3,
+    "coverage": 1.0
+  },
+  {
+    "key": "azurpromilia",
+    "exe": "G:\\AzurPromilia_Game\\AzurPromilia.exe",
+    "available": [
+      "256x256",
+      "192x192",
+      "128x128",
+      "96x96",
+      "64x64",
+      "48x48",
+      "32x32",
+      "24x24",
+      "16x16"
+    ],
+    "ok": true,
+    "srcSize": "256x256",
+    "outSize": "256x256",
+    "bytes": 121913,
+    "avgLuma": 177.6,
+    "coverage": 0.979
+  },
+  {
+    "key": "wutheringwaves",
+    "exe": "",
+    "ok": false,
+    "reason": "exe 不存在"
+  },
+  {
+    "key": "genshin",
+    "exe": "G:\\米哈游\\GenshinImpact Game\\YuanShen.exe",
+    "available": [
+      "256x256",
+      "192x192",
+      "128x128",
+      "96x96",
+      "64x64",
+      "48x48",
+      "32x32",
+      "24x24",
+      "16x16"
+    ],
+    "ok": true,
+    "srcSize": "256x256",
+    "outSize": "256x256",
+    "bytes": 77979,
+    "avgLuma": 185.3,
+    "coverage": 1.0
+  },
+  {
+    "key": "starrail",
+    "exe": "G:\\VelaRuntimes\\starrail\\official\\StarRail.exe",
+    "available": [
+      "256x256",
+      "192x192",
+      "128x128",
+      "96x96",
+      "64x64",
+      "48x48",
+      "32x32",
+      "24x24",
+      "16x16"
+    ],
+    "ok": true,
+    "srcSize": "256x256",
+    "outSize": "256x256",
+    "bytes": 86690,
+    "avgLuma": 179.1,
+    "coverage": 1.0
+  },
+  {
+    "key": "zzz",
+    "exe": "G:\\米哈游\\ZenlessZoneZero Game\\ZenlessZoneZero.exe",
+    "available": [
+      "256x256",
+      "192x192",
+      "128x128",
+      "96x96",
+      "64x64",
+      "48x48",
+      "32x32",
+      "24x24",
+      "16x16"
+    ],
+    "ok": true,
+    "srcSize": "256x256",
+    "outSize": "256x256",
+    "bytes": 84017,
+    "avgLuma": 156.8,
+    "coverage": 1.0
+  },
+  {
+    "key": "neverness",
+    "exe": "G:\\Neverness To Everness\\Client\\WindowsNoEditor\\HT\\Binaries\\Win64\\HTGame.exe",
+    "available": [
+      "256x256",
+      "128x128",
+      "48x48",
+      "32x32",
+      "32x32",
+      "32x32",
+      "16x16",
+      "16x16",
+      "16x16"
+    ],
+    "ok": true,
+    "srcSize": "256x256",
+    "outSize": "256x256",
+    "bytes": 92083,
+    "avgLuma": 145.1,
+    "coverage": 0.979
+  },
+  {
+    "key": "endfield",
+    "exe": "G:\\Arknights Endfield\\Endfield.exe",
+    "available": [
+      "256x256",
+      "192x192",
+      "128x128",
+      "96x96",
+      "64x64",
+      "48x48",
+      "32x32",
+      "24x24",
+      "16x16"
+    ],
+    "ok": true,
+    "srcSize": "256x256",
+    "outSize": "256x256",
+    "bytes": 142496,
+    "avgLuma": 169.1,
+    "coverage": 1.0
+  },
+  {
+    "key": "arknights",
+    "exe": "",
+    "ok": false,
+    "reason": "exe 不存在"
+  },
+  {
+    "key": "bh3",
+    "exe": "",
+    "ok": false,
+    "reason": "exe 不存在"
+  }
+]
