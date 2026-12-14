@@ -216,14 +216,79 @@ const GAME_CHANNEL_CAPS = {
      *   · repair —— 同理，没有清单就没法做文件级 hash 校验。
      *   · predownload —— 官方没有预下载分支。
      *
-     * 注意：硬链接生成出来的 B服 / 国际服目录里，游戏本体文件是复用的，
-     * 但渠道 SDK 件（mj_sdk 那一套）必须由各自渠道的安装包提供 ——
-     * 这一点和崩坏3 B服 是同一类情况，调用方要在结果里如实说明。
+     * 2026-12-12 更新：上面这段结论已经被推翻 —— 清单其实拿得到。
+     *   官方启动器的 gameversion/config 需要签名（签名串里有一段拿不到的口令），
+     *   但**版本配置本身会落在它自己的 Chromium 缓存里**，清单文件则是
+     *   base64 + AES-192-CBC（key/iv 在官方 main.js 里，已移植进 azur-packages.js），
+     *   文件实体直连 syncstation 完全免签。所以 update / predownload 现在由我们自己实现
+     *   （electron/azur-predownload.js），三个渠道都放行。
+     *   仍然不放的：
+     *   · download（全新安装）—— 安装包只走官方 installer，我们不做；
+     *   · repair —— 逐文件 md5 校验代价太高（4 万文件 / 79 GiB），等有需要再开。
      */
     link: ['official', 'bilibili', 'global'],
     download: [],
-    repair: [],
-    update: [],
+    /* 2026-12-12：有清单了 → 逐文件 md5 修复（azur-predownload.repairUpstream）三渠道都能用 */
+    repair: ['official', 'bilibili', 'global'],
+    update: ['official', 'bilibili', 'global'],
+    predownload: ['official', 'bilibili', 'global'],
+  },
+  /*
+   * 白银之城 / Silver Palace（2026-12-12 接入，Happy Elements / UE5）。
+   *
+   * 官方启动器是 Qt 原生程序，更新接口是加密握手：
+   *   请求头 Lys-Service / Lys-Sign / Lys-Timestamp / Lys-Nonce / Lys-Client-Pub，
+   *   请求体是 lys-request-base64encoded 的密文；POST 明文会返回
+   *   "Request header is required: Lys-Service"。
+   * 2026-12-13 更新：上面这段结论只对了一半 —— 「请求体加密」确实没攻破，
+   * 但**下载链根本不需要走它**：
+   *   · 清单文件挂在 CDN 上完全免签（接口原文 openCdnAuth:false，实测 GET 200 / Range 206）；
+   *   · 清单内容是 AES-192-CBC + PKCS#7，key='vs0U9Jo1Iz3TpEfnTORHm7Eh'
+   *     iv='1aORFg5tC2AT5MBM'（写在官方启动器里，已移植进 electron/silver-packages.js）；
+   *   · 解出来是 1337 条 {file_path,size,full_md5,url}，逐文件可校验、可重下。
+   * 所以 repair 现在由我们自己实现（silver-packages.repairUpstream：size+md5 比对 →
+   * 多节点轮换 + Range 续传 → 校验 md5 → 覆盖前备份）。
+   *
+   * 仍然不放的：
+   *   · download（全新安装）—— 首装是 42GB 分卷包 + 安装器，我们不做；
+   *   · update / predownload —— 「发现新版本」要靠加密接口拿版本号，目前拿不到。
+   *     清单 URL 里带着构建批次 <build>，这个值只能从 getGameDataV7 得到；
+   *     内置快照一旦过期，checkUpstream 会返回 state='stale' 提示用户走官方启动器。
+   *     （不是不给入口，而是给了也只会点了必然失败，见项目一贯的「不做假入口」约定。）
+   * link（硬链接）按用户要求放到最后再做，届时把 official 加进来即可。
+   */
+  silverpalace: {
+    label: '白银之城',
+    /*
+     * 2026-12-13：三渠道全部按「各自一份快照」接入（清单由 refresh-snapshot.py 实测抓取）。
+     *
+     *   · 官服   official  cn_release / 1.0.0.0 / 20261209-101353-136 / zip_manifest_44（1337 条）
+     *   · B服    bilibili  cn_release / 1.0.0.0 / 20261128-235708-494 / zip_manifest_38（234 条）
+     *   · 国际服 global    glb_release / 1.0.1.0 / 20261212-231229-972 / zip_manifest_61（2016 条）
+     *
+     * 三个渠道的 build 都不一样（B服 比官服旧 11 天，国际服版本更高），所以
+     * 「用官服的 build 去拼渠道清单地址」必然 404 —— 快照必须按渠道分开存
+     * （electron/silver-packages.js 的 CHANNEL_SNAPSHOTS），这是这张表放行的前提。
+     *
+     * link：硬链接本身是纯本地文件操作，所以三渠道都放给「生成一份」入口；
+     *   但真正生成时 prepareSilverRuntimeJob 会先比两个渠道的快照 build ——
+     *   不同构建批次（现在就是）直接拒绝，不会把官服 42GB 内容灌进 B服 目录。
+     *   这条护栏是必须的：B服 是 1.19GB 的精简包、官服是 42.8GB 全量包，
+     *   文件集不是子集关系，蒙着铺过去官方启动器/ACE 会判文件损坏。
+     *
+     * download：三渠道都是「官方安装包下载入口」（silver-installer），不是我们替官方打包。
+     *
+     * repair / update：按渠道各自清单校验（B服 就只校验它自己那 234 条）。
+     *   国际服本机没装本体时，checkUpstream 返回 state='none' + 明确引导，
+     *   不会出现「空进度条假装在修复」。
+     *
+     * predownload 仍然留空：官方没有预下载分支（getGameDataV7 的 diffManifest 恒为 null），
+     * 挂上去只会得到一个点了必报错的入口。文件级修复走 repair。
+     */
+    link: ['official', 'bilibili', 'global'],
+    download: ['official', 'bilibili', 'global'],
+    repair: ['official', 'bilibili', 'global'],
+    update: ['official', 'bilibili', 'global'],
     predownload: [],
   },
   hyg: {

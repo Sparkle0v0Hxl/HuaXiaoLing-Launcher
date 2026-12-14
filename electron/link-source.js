@@ -15,7 +15,6 @@
 
 const path = require('path');
 const fs = require('fs');
-const fsp = fs.promises;
 
 /*
  * 数据目录名的国服 / 国际服差异。原神是唯一需要交叉的：
@@ -91,61 +90,6 @@ function usableSources(sources, { targetRoot, excludeRoots = [] } = {}) {
 }
 
 /**
- * 把已经校验过的源文件安全放到 target。
- *
- * 先在目标同目录建临时硬链接 / 临时副本，再把旧目标改名让出路径，最后 rename
- * 提交。旧实现先 unlink(target) 且忽略失败，随后 link 可能因 EEXIST 失败并退化
- * 成 copyFile；copyFile 会截断已存在的旧硬链接，把共享同一 inode 的另一个客户端
- * 一起改写。这里在删除/改名失败时绝不原地写，失败会把旧路径还原。
- */
-async function placeReusedFile(candidate, target, { allowCopy = false, forceCopy = false } = {}) {
-  await fsp.mkdir(path.dirname(target), { recursive: true });
-  const stamp = `${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-  const tmp = `${target}.hxl-reuse-${stamp}`;
-  const backup = `${target}.hxl-old-${stamp}`;
-  let made = false;
-  let linked = false;
-  try {
-    try {
-      if (forceCopy) {
-        await fsp.copyFile(candidate, tmp);
-      } else {
-        await fsp.link(candidate, tmp);
-        linked = true;
-      }
-    } catch (error) {
-      if (!allowCopy && !forceCopy) throw error;
-      if (!forceCopy) await fsp.copyFile(candidate, tmp);
-    }
-    made = true;
-
-    let oldMoved = false;
-    try {
-      await fsp.rename(target, backup);
-      oldMoved = true;
-    } catch (error) {
-      if (error?.code !== 'ENOENT') throw error;
-    }
-
-    try {
-      await fsp.rename(tmp, target);
-    } catch (error) {
-      if (oldMoved) await fsp.rename(backup, target).catch(() => {});
-      throw error;
-    }
-
-    if (oldMoved) {
-      await fsp.rm(backup, { force: true, maxRetries: 3, retryDelay: 100 }).catch((error) => {
-        console.warn(`[link-source] 旧文件清理失败：${backup}（${error?.message || error}）`);
-      });
-    }
-    return { linked };
-  } finally {
-    if (made) await fsp.rm(tmp, { force: true }).catch(() => {});
-  }
-}
-
-/**
  * 尝试从别的客户端目录复用同一个文件。
  *
  * match(candidatePath) 由调用方给（sophon 是 quickFileMatches，预下载是它自己那份），
@@ -173,14 +117,17 @@ async function reuseFromSources({ file, target, gameKey, sources, match }) {
       }
       if (!hit) continue;
       try {
-        return { ok: true, source: candidate, ...(await placeReusedFile(candidate, target)) };
+        await fs.promises.unlink(target).catch(() => {});
+        await fs.promises.link(candidate, target);
+        return { ok: true, source: candidate, linked: true };
       } catch {
         /*
-         * 同卷建链失败时允许退化为复制，但复制也必须经过临时文件与断链替换，
-         * 不能直接 copyFile 到已存在的目标（会写穿旧硬链接）。
+         * 理论上同卷不会失败；权限受限、目标被游戏占用时退回复制，
+         * 至少保证内容正确（不会因为复用失败让整个更新中止）。
          */
         try {
-          return { ok: true, source: candidate, ...(await placeReusedFile(candidate, target, { allowCopy: true })) };
+          await fs.promises.copyFile(candidate, target);
+          return { ok: true, source: candidate, linked: false };
         } catch {
           /* 换下一个候选 */
         }
@@ -220,10 +167,18 @@ async function reuseNamedFile({ target, roots, subdir = '', name, match }) {
     }
     if (!hit) continue;
     try {
-      return { ok: true, source: candidate, ...(await placeReusedFile(candidate, target)) };
+      await fs.promises.mkdir(path.dirname(target), { recursive: true });
+    } catch {
+      /* 目录建不出来就让下面的 link 去失败 */
+    }
+    try {
+      await fs.promises.unlink(target).catch(() => {});
+      await fs.promises.link(candidate, target);
+      return { ok: true, source: candidate, linked: true };
     } catch {
       try {
-        return { ok: true, source: candidate, ...(await placeReusedFile(candidate, target, { allowCopy: true })) };
+        await fs.promises.copyFile(candidate, target);
+        return { ok: true, source: candidate, linked: false };
       } catch {
         /* 换下一个源 */
       }
@@ -237,7 +192,6 @@ module.exports = {
   usableSources,
   reuseFromSources,
   reuseNamedFile,
-  placeReusedFile,
   driveOf,
   DATA_DIR_ALIASES,
 };

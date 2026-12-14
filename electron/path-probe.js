@@ -337,31 +337,19 @@ function externalLinkSources(game, server, targetRoot) {
    */
   const targetIsYostar = game.builtinKey === 'arknights' && yostarPacks.isYostarChannel(server.channel);
   for (const item of game.servers || []) {
-    if (!item) continue;
+    if (item.id === server.id) continue;
+    if (!item.root || !item.path || !targetExists(item.path)) continue;
     if (game.builtinKey === 'arknights') {
       const itemIsYostar = yostarPacks.isYostarChannel(item.channel);
       if (targetIsYostar || itemIsYostar) continue;
     }
-    /*
-     * 生成成功后 item.root 是运行时，真实安装目录只留在 originalRoot/rootDir。
-     * 本行的记忆源也要允许使用：更新这个运行时时，它正是最可靠的同版本/近版本
-     * 复用来源。是否采用每个文件仍由清单哈希判定，不因目录可信就直接替换。
-     */
-    const roots = [item.originalRoot, item.rootDir, item.root];
-    for (const rawRoot of roots) {
-      if (!rawRoot) continue;
-      const root = path.resolve(rawRoot);
-      const key = root.toLowerCase();
-      if (!key || key === target || seen.has(key)) continue;
-      try {
-        if (!fs.statSync(root).isDirectory()) continue;
-      } catch {
-        continue;
-      }
-      // 官服 / B服 共用同一个目录是正常玩法，同一根目录只当一次源。
-      seen.add(key);
-      out.push(root);
-    }
+    const root = path.resolve(item.root);
+    const key = root.toLowerCase();
+    if (!key || key === target || seen.has(key)) continue;
+    if (!fs.existsSync(root)) continue;
+    // 官服 / B服 共用同一个目录是正常玩法，同一根目录只当一次源
+    seen.add(key);
+    out.push(root);
   }
   return out;
 }

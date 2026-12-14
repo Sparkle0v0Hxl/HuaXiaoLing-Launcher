@@ -77,6 +77,15 @@ function installSettingsIpc(ctx) {
         'endfieldOfficialGamesExe',
         // 蓝色星原官方启动器（launcher.exe）手填路径：自动发现找不到时的兜底
         'azurLauncherExe',
+        /*
+         * 白银之城三渠道启动器路径。键名带渠道后缀，不能只放一个
+         * silverLauncherExe —— 不在白名单里的键会在 settings:update 里
+         * 被静默跳过，界面提示“已设置”，重启后却仍然找不到启动器。
+         */
+        'silverLauncherExe',
+        'silverLauncherExe_official',
+        'silverLauncherExe_bilibili',
+        'silverLauncherExe_global',
         // 终末地启动方式：'full' = 全自动（调试口 + 点按钮）；'manual' = 只拉起启动器让用户自己点
         'endfieldLaunchMode',
         // 自动模式连续失败次数与最近一次失败原因（用于自动退回 manual）
@@ -271,6 +280,30 @@ function installSettingsIpc(ctx) {
           } else if (/^[a-zA-Z]:[\/]/.test(raw) && /launcher\.exe$/i.test(raw)) {
             settings.azurLauncherExe = raw;
           }
+        } else if (/^silverLauncherExe(?:_(?:official|bilibili|global))?$/.test(key)) {
+          /*
+           * 空串 = 恢复自动搜索。非空时同时校验渠道文件名与真实存在：
+           * B服和官服都叫 SilverPalaceLauncherCN.exe，光看文件名分不清，
+           * 但宿主侧 findLauncher 还会按路径里的 bili/global 做优先级过滤；
+           * 这里至少挡住把游戏 exe / 其它程序误存成启动器路径。
+           */
+          const raw = String(patch[key] || '').trim();
+          if (!raw) {
+            settings[key] = '';
+          } else {
+            const channelMatch = key.match(/_(official|bilibili|global)$/);
+            const channel = channelMatch ? channelMatch[1] : 'official';
+            const expected = channel === 'global'
+              ? 'SilverPalaceLauncherGlobal.exe'
+              : 'SilverPalaceLauncherCN.exe';
+            if (
+              /^[a-zA-Z]:[\\/]/.test(raw) &&
+              path.basename(raw).toLowerCase() === expected.toLowerCase() &&
+              fs.existsSync(raw)
+            ) {
+              settings[key] = raw;
+            }
+          }
         } else if (key === 'nevernessUseOfficialLauncher') {
           settings.nevernessUseOfficialLauncher = patch.nevernessUseOfficialLauncher !== false;
         } else if (key === 'closeAction') {
@@ -431,6 +464,12 @@ function installSettingsIpc(ctx) {
       applyLoginItem(settings);
       applyTitlebar();
       applyUiScale(settings.uiScale);
+      if (Object.keys(patch).some((key) => /^silverLauncherExe(?:_|$)/.test(key))) {
+        try { require('./silver-official-host').clearLauncherCache(); } catch { /* ignore */ }
+      }
+      if ('azurLauncherExe' in patch || 'azurLauncherDir' in patch) {
+        try { require('./azur-switch').clearResolvedLauncherCache(); } catch { /* ignore */ }
+      }
       // 先推状态再写盘：渲染进程要的是设置本身，没必要等磁盘 IO。
       // 原来顺序反了，机械盘上点一次主题要等几十毫秒才有反应。
       pushState(true);

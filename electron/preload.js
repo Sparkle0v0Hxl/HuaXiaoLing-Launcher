@@ -282,6 +282,8 @@ contextBridge.exposeInMainWorld('launcher', {
     channelPackPlan: (input) => ipcRenderer.invoke('servers:channel-pack-plan', input),
     prepareSophon: (input) => ipcRenderer.invoke('servers:prepare-sophon', input),
     updateSophon: (input) => ipcRenderer.invoke('servers:update-sophon', input),
+    // 蓝色星原：检查更新 / 预下载 / 更新 —— 由官方启动器自己执行，这里只是触发器
+    azurTask: (input) => ipcRenderer.invoke('servers:azur-task', input),
     // 一键下载：未安装游戏的全新安装（进度仍走 sophon:progress 通道）
     downloadEstimate: (input) => ipcRenderer.invoke('servers:download-estimate', input),
     downloadGame: (input) => ipcRenderer.invoke('servers:download-game', input),
@@ -512,5 +514,17 @@ contextBridge.exposeInMainWorld('launcher', {
     remove: (id) => ipcRenderer.invoke('downloads:remove', id),
     open: (id) => ipcRenderer.invoke('downloads:open', id),
     openFolder: (id) => ipcRenderer.invoke('downloads:open-folder', id),
+  },
+
+  /*
+   * 白银之城官方安装包（官服 / B服 / 国际服）。
+   * 游戏本体由官方启动器私有接口分发（Lys 加密），启动器做不了整包直装，
+   * 能做实的是「把官网那个安装包下下来」，所以这三个口子只围着安装包转。
+   */
+  silver: {
+    installerInfo: (channel, force) => ipcRenderer.invoke('silver:installer-info', channel, force),
+    installerProbe: (channel) => ipcRenderer.invoke('silver:installer-probe', channel),
+    downloadInstaller: (channel) => ipcRenderer.invoke('silver:download-installer', channel),
+    runInstaller: (downloadId) => ipcRenderer.invoke('silver:run-installer', downloadId),
   },
 });

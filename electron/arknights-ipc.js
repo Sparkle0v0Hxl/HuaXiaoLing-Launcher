@@ -90,7 +90,7 @@ function installArknightsIpc(ctx) {
         linkSources: externalLinkSources(game, server, server.root),
         onProgress: (progress) => emit(progress),
       });
-      if (result?.ok && !result?.skipped) invalidateRuntimesAfterUpdate(game, server, server.root);
+      if (result?.ok && !result?.skipped) invalidateRuntimesAfterUpdate(game);
       return result;
     });
 

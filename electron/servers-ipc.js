@@ -15,7 +15,7 @@ const { createCancelSignal } = require('./cancel-signal');
 // 不要在下面各 handler 里再写死渠道数组。
 const gameChannels = require('./game-channels');
 const gameRegistry = require('./game-registry');
-const runtimeState = require('./runtime-state');
+const silverDetect = require('./silver-detect');
 
 /*
  * 渠道体检（2026-11-16 报障）：只有这几款米哈游游戏的客户端目录里带 config.ini
@@ -75,15 +75,16 @@ function installServersIpc(ctx) {
   const {
     fsp, ensureServers, publicGame, pruneStaleRunning, runtimePaths, sophonJobs,
     prepareSophon, prepareBilibiliRuntime, prepareGenshinPackRuntime,
-    yostarPacks, kuroPacks, linkTrees, previewTrees, repairRuntimeLinks,
+    yostarPacks, kuroPacks, linkTrees, previewTrees,
     findSevenZip, downloadAndExtractSplit, updateEndfieldGame,
     // 同一批漏掉的其余依赖
     resetServerState, refreshPredownloadAfterSwitch, resolveLinkRoots,
-    prepareEndfieldRuntimeJob, prepareArknightsRuntimeJob, prepareKuroRuntimeJob, prepareAzurRuntimeJob, estimateRuntimeSpace,
+    prepareEndfieldRuntimeJob, prepareArknightsRuntimeJob, prepareKuroRuntimeJob, prepareAzurRuntimeJob,
+    prepareSilverRuntimeJob, estimateRuntimeSpace,
     probeUpdateWritable, invalidateRuntimesAfterUpdate,
     serverForDownload, engineFor, estimateDownloadBytes,
     driveFreeBytes, assertDirWritable, downloadPackProfile,
-    launching, repairStaleServerLinks,
+    launching,
     // 这两个在 main.js 里声明在 installIpc() 后半段，按值传会踩 TDZ，只能现取
     getDownloadableKeys, getUninstallPlan,
   } = ctx;
@@ -147,6 +148,30 @@ function installServersIpc(ctx) {
         try { rootStat = fs.statSync(serverRoot); } catch {}
         if (!rootStat || !rootStat.isDirectory()) throw new Error('自定义根目录不存在，请重新选择');
       }
+
+      /*
+       * 白银之城新增服务器：不管从哪一行点“添加”，都按 ACE 指纹归位到
+       * 真实渠道行。已有该渠道行时更新它并切过去，绝不新建一个渠道为
+       * custom、实际却是 B服 的重复行。
+       */
+      if (game.builtinKey === 'silverpalace') {
+        const routed = silverDetect.routeSelectedClient({ game, server: null, serverPath });
+        ensureServers(game);
+        await getStore().saveNow();
+        writeLaunchLog(`silver channel add: -> ${routed.channel}, path=${serverPath}`);
+        pushState(true);
+        return {
+          ...publicGame(game),
+          warning: routed.warning,
+          redirected: true,
+          channel: routed.channel,
+          confidence: routed.confidence,
+          created: routed.created,
+          serverId: routed.serverId,
+          fromServerId: routed.fromServerId,
+        };
+      }
+
       const server = {
         id: crypto.randomUUID(),
         name,
@@ -170,6 +195,7 @@ function installServersIpc(ctx) {
       if (!server) throw new Error('没有找到这个服务器');
       const prevPath = server.path;
       const prevRoot = server.root;
+      const prevServerName = server.name;
       server.name = String(input?.name || '').trim().slice(0, 40) || server.name;
       const serverPath = String(input?.path || '').trim();
       /*
@@ -183,6 +209,42 @@ function installServersIpc(ctx) {
       let warning = '';
       if (serverPath) {
         if (!targetExists(serverPath)) throw new Error('这个启动程序不存在');
+
+        /*
+         * 白银之城：选路径时就把「哪个渠道的客户端」认清楚。
+         * 用户在官服行选到 B服目录时，不把 B服路径写进官服行 —— 那会导致串号；
+         * 而是自动写入 B服那一行并切过去。判据优先用 ACE-Base64.dll 的渠道指纹，
+         * game.conf.dat / 目录名只作回退（硬链接运行时的 conf 可能仍写着官服）。
+         */
+        if (game.builtinKey === 'silverpalace') {
+          const routed = silverDetect.routeSelectedClient({ game, server, serverPath, activate: true });
+          if (routed.redirected || routed.switched) {
+            // 名字是在识别前写入当前行的。只有路径归位到另一渠道时，
+            // 这个表单里填的名字才不能顺手把原渠道行改掉；
+            // 同渠道但只是从别的活动行切过来时，名字属于目标行，应保留。
+            if (routed.redirected) server.name = prevServerName;
+            ensureServers(game);
+            await getStore().saveNow();
+            pushState(true);
+            writeLaunchLog(
+              `silver channel redirect: ${server.channel || server.id} -> ${routed.channel}, path=${serverPath}`
+            );
+            return {
+              ...publicGame(game),
+              warning: routed.warning,
+              redirected: routed.redirected,
+              switched: routed.switched,
+              channel: routed.channel,
+              confidence: routed.confidence,
+              created: routed.created,
+              fromServerId: server.id,
+              serverId: routed.serverId,
+            };
+          }
+          // 同一渠道：以 exe 实际位置为准修正 root，再走普通保存流程（允许只改名字）。
+          input = { ...input, root: routed.root };
+        }
+
         /*
          * 2026-11-30：用户手选的启动程序，一律按用户的选择为准，不再拦截。
          *
@@ -195,7 +257,7 @@ function installServersIpc(ctx) {
          * 渠道体检 / repairServerChannels 不要再来「纠正」它；再给调用方一条
          * 警告（warning 字段，不抛错），前端可以提示「这个目录看起来是 xx 服」。
          */
-        if (server.channel && server.channel !== 'custom') {
+        if (server.channel && server.channel !== 'custom' && game.builtinKey !== 'silverpalace') {
           const resolved = clientChannel.resolveChannelFromRoot(path.dirname(serverPath));
           if (resolved.channel && resolved.channel !== server.channel) {
             const other = (game.servers || []).find((item) => item.channel === resolved.channel);
@@ -453,27 +515,6 @@ function installServersIpc(ctx) {
           onProgress: (progress) => send('endfield:progress', { ...progress, serverName: server.name }),
         });
       }
-      if (gameRegistry.supports('sophonRuntime', game.builtinKey)) {
-        try {
-          const repaired = await repairStaleServerLinks(server, (progress) =>
-            send('endfield:progress', { ...progress, serverName: server.name })
-          );
-          if (repaired) {
-            writeLaunchLog(
-              `activate ${game.id}: 链接校验已重连 ${repaired.linked} 个，` +
-                `内容不同保留 ${repaired.different} 个，失败 ${repaired.errors.length} 个`
-            );
-            if (repaired.different > 0) {
-              send('toast', {
-                type: 'info',
-                message: `${server.name || '该渠道'}有 ${repaired.different} 个文件与已更新源版本不同，已保留本渠道版本；如需对齐，请使用该渠道自己的“检查更新 / 修复”。`,
-              });
-            }
-          }
-        } catch (error) {
-          writeLaunchLog(`activate ${game.id}: 更新后链接校验失败：${error.message}`);
-        }
-      }
       /*
        * 版本号跟着当前客户端走。以前它是「一个游戏一个」，官服更到 7.2 再切到还是 7.1
        * 的国际服，启动页仍写着 v7.2 —— 看着像切了个假服。以目标客户端 config.ini
@@ -632,16 +673,10 @@ function installServersIpc(ctx) {
       });
 
       try {
-        const skipFile = input?.sourceRoot || input?.targetRoot
-          ? null
-          : (rel) => {
-              try { return require('./runtime').mustCopyNotLink(rel); } catch { return false; }
-            };
         const result = await linkTrees({
           sourceRoot,
           targetRoot,
           mode: input?.mode === 'fast' ? 'fast' : 'full',
-          skipFile,
           signal,
           onProgress: (progress) => {
             /*
@@ -704,16 +739,10 @@ function installServersIpc(ctx) {
       const sendPreview = (payload) => send('link:preview-progress', { jobId, gameId: game.id, sourceName, targetName, ...payload });
 
       try {
-        const skipFile = input?.sourceRoot || input?.targetRoot
-          ? null
-          : (rel) => {
-              try { return require('./runtime').mustCopyNotLink(rel); } catch { return false; }
-            };
         const result = await previewTrees({
           sourceRoot,
           targetRoot,
           mode: input?.mode === 'fast' ? 'fast' : 'full',
-          skipFile,
           signal,
           onProgress: sendPreview,
         });
@@ -790,6 +819,12 @@ function installServersIpc(ctx) {
        */
       if (game.builtinKey === 'azurpromilia') return prepareAzurRuntimeJob(game, input);
       /*
+       * 白银之城：三渠道各有一份实测快照，但包体不是同一份（官服 12-09 全量 42.8GB /
+       * B服 11-28 精简 1.19GB / 国际服 12-12 独立 CDN），所以走自己的 job，
+       * 由它先比两边 build：相同才整树硬链接 + 按渠道清单补差异，不同直接拒绝并说明原因。
+       */
+      if (game.builtinKey === 'silverpalace') return prepareSilverRuntimeJob(game, input);
+      /*
        * 崩坏3 也要能「生成差异客户端」：用户 2026-11-16 定的规则是崩坏3 的 link（硬链接）
        * 对 official / bilibili / global 三个渠道全开 —— 硬链接只是本地文件操作，
        * 不依赖官方远端清单，所以不必像 download/update 那样限死在官服。
@@ -819,35 +854,21 @@ function installServersIpc(ctx) {
       if (!gameChannels.can(game.builtinKey, server.channel, 'download')) {
         throw new Error('这个渠道暂时不支持生成差异客户端');
       }
-      // 基础客户端优先取本行记住的真实安装目录，再取官服、B服和其它渠道。
-      // 不能只看 item.path：生成成功后该行 root/path 会指向独立运行时，而
-      // originalRoot/rootDir 才是下次生成、更新复用所需的真实源。
-      const remembered = runtimeState.runtimeSourceRoot(server);
-      const orderedRows = [
-        ...game.servers.filter((item) => item.id !== server.id && item.channel === 'official'),
-        ...game.servers.filter((item) => item.id !== server.id && item.channel === 'bilibili'),
-        ...game.servers.filter((item) => item.id !== server.id && !['official', 'bilibili'].includes(item.channel)),
-      ];
-      const roots = [];
-      if (remembered) roots.push(remembered);
-      for (const item of orderedRows) {
-        const source = runtimeState.runtimeSourceRoot(item);
-        if (source) roots.push(source);
-        if (item.root && !/[\\/]velaruntimes[\\/]/i.test(item.root)) roots.push(item.root);
-      }
-      const baseRoot = [...new Set(roots.map((value) => path.resolve(value)))].find((root) => {
-        try {
-          return fs.statSync(root).isDirectory() && fs.readdirSync(root).some((name) => /\.exe$/i.test(name));
-        } catch {
-          return false;
-        }
-      });
-      if (!baseRoot) {
+      // 基础客户端优先取官服、其次 B服（都是国服系，本地分块能复用得最多），
+      // 只装了国际服的玩家用国际服当基础也能生成，只是复用率略低。
+      const base =
+        game.servers.find(
+          (item) => item.id !== server.id && item.channel === 'official' && item.path && targetExists(item.path)
+        ) ||
+        game.servers.find(
+          (item) => item.id !== server.id && item.channel === 'bilibili' && item.path && targetExists(item.path)
+        ) ||
+        game.servers.find((item) => item.id !== server.id && item.path && item.root && targetExists(item.path));
+      if (!base || !base.root) {
         throw new Error(
           '没有找到可以当作基础的客户端。生成国际服 / B服 需要一份已安装的客户端当基础：请先在任意一服那一行点“编辑”选择已经装好的客户端（官服、国际服或 B服 都行）。'
         );
       }
-      const base = { root: baseRoot, channel: orderedRows.find((item) => runtimeState.runtimeSourceRoot(item) === baseRoot)?.channel || '' };
 
       // 基础客户端和目标目录重合时，生成过程会把基础客户端本身清空，必须先拦住。
       const runtime = runtimePaths(base.root, game.builtinKey, server.channel, input?.runtimeRoot);
@@ -969,14 +990,10 @@ function installServersIpc(ctx) {
          *   - incomplete / packPath：同理会残留成「客户端不完整 / 需要重建」。
          * 用户实测：B服 生成完一直显示「目录已不在 / 客户端不完整」，就是这些标记没写。
          */
-        runtimeState.rememberRuntimeSource(server, base.root, targetRoot);
-        server.rootDir = base.root;
-        server.originalRoot = server.originalRoot || base.root;
         server.runtimeLinked = true;
         server.incomplete = false;
         server.packPath = '';
         server.unavailable = false;
-        await runtimeState.clearRuntimeStale(server);
         game.activeServerId = server.id;
         game.target = result.executable;
         game.workDir = targetRoot;
@@ -1138,7 +1155,7 @@ function installServersIpc(ctx) {
               current: `预下载内容已应用完成（复用分块 ${appliedResult.reusedChunks} 个）`,
             });
             // 预下载内容落进真实安装目录后，链接运行时要失效（与 predownload:apply 同一语义）
-            invalidateRuntimesAfterUpdate(game, server, server.root);
+            invalidateRuntimesAfterUpdate(game);
             return { ok: true, ...appliedResult, patched: true, fromPredownload: true };
           }
         } catch (error) {
@@ -1234,8 +1251,8 @@ function installServersIpc(ctx) {
         game.lastOfficialSync = Date.now();
         await getStore().saveNow();
         pushState(true);
-        // 本体文件被刷过：终末地清 base 签名；其它游戏精确标记关联运行时待校验。
-        invalidateRuntimesAfterUpdate(game, server, server.root);
+        // 本体文件被刷过，链接运行时若有标记也应失效（非终末地当前为 no-op）
+        invalidateRuntimesAfterUpdate(game);
         syncOfficialGame(game, []).catch(() => {});
         // 把 ldiff 的战果带回去，界面上能显示「其中 N 个文件是本地补丁修好的，省流 X」。
         if (ldiff?.ok && ldiff.applied > 0) {
@@ -1258,6 +1275,58 @@ function installServersIpc(ctx) {
         endBackgroundTask();
         sophonJobs.delete(jobId);
       }
+    });
+
+    /*
+     * 蓝色星原：检查更新 / 预下载 / 更新都交给官方启动器自己跑。
+     *
+     * 为什么不在我们这边实现（2026-12-12 核实过官方启动器 main.js）：
+     *   版本信息在 /pc-launcher/client/gameversion/packageconfig，
+     *   预下载在 /pc-launcher/client/gameversion/pre/check，
+     *   请求头要 timestamp + sign，sign = cutils.extApi3(timestamp + querystr + utoken)。
+     *   extApi3 是官方启动器自带的原生模块，utoken 是它的登录态 —— 我们自己算签名
+     *   等于重写半个官方客户端，而且不登录必然 401。
+     * 所以走和「启动游戏」同一条 CDP 通道：拉起官方启动器，用它的 r2m.* IPC 触发，
+     * 让它自己校验 / 下载 / 安装，我们只把状态读回来做提示（进度在官方窗口里看）。
+     */
+    ipcMain.handle('servers:azur-task', async (_event, input) => {
+      const game = getStore().data.games.find((item) => item.id === input?.gameId);
+      if (!game || game.builtinKey !== 'azurpromilia') {
+        throw new Error('这个游戏没有接入蓝色星原官方任务');
+      }
+      if (getRunning().has(game.id)) throw new Error('游戏正在运行，请先关闭游戏再操作');
+      const server = game.servers.find((item) => item.id === input?.serverId);
+      if (!server) throw new Error('没有找到这个服务器');
+      if (!server.channel) throw new Error('这个服务器还没有选渠道，无法确认该用哪一套官方启动器');
+      if (!server.root && !server.path) {
+        throw new Error('先给这个渠道选好安装目录（用来确认官方启动器在哪），再操作更新 / 预下载');
+      }
+
+      const azurSwitch = require('./azur-switch');
+      const channelCode = azurSwitch.channelToCode(server.channel);
+      if (!channelCode) throw new Error(`蓝色星原没有「${server.channel}」这个渠道`);
+
+      const settings = getStore().data.settings || {};
+      const manualDir = String(settings.azurLauncherDir || '').trim();
+      const manualExe = String(settings.azurLauncherExe || '').trim() ||
+        (manualDir ? path.join(manualDir, 'launcher.exe') : '');
+
+      const task = String(input?.task || 'check');
+      const result = await require('./azur-launcher').runLauncherTask({
+        channelCode,
+        customLauncher: manualExe,
+        task,
+        onLog: (msg) => writeLaunchLog(msg),
+      });
+      writeLaunchLog(
+        `azur-task ${task} → ${JSON.stringify({
+          ok: result.ok,
+          reason: result.reason || '',
+          btnState: result.btnState || '',
+          preDownloadState: result.preDownloadState || '',
+        })}`
+      );
+      return result;
     });
 
     ipcMain.handle('servers:pause-sophon', async (_event, input) => {
