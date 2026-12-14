@@ -37,6 +37,7 @@ export const codexState = {
   game: '',
   status: S.IDLE,
   error: '',
+  refreshing: false,
   chars: [],
   gaps: null,
   updatedAt: 0,
@@ -135,12 +136,15 @@ export async function loadCodex(force = false) {
     codexState.game = game;
     return codexState;
   }
+  const keepMineFilter = gameState.tab === 'mine';
   resetCodexFor(game);
+  if (keepMineFilter) codexState.filter.owned = 'yes';
   if (!force && codexState.chars.length && codexState.game === game) {
     codexState.status = S.READY;
     return codexState;
   }
-  codexState.status = S.LOADING;
+  if (force) codexState.refreshing = true;
+  else codexState.status = S.LOADING;
   codexState.error = '';
   codexState.game = game;
   syncFavoritesFromSettings();
@@ -162,6 +166,8 @@ export async function loadCodex(force = false) {
   } catch (error) {
     codexState.status = S.ERROR;
     codexState.error = String((error && error.message) || error || '读取图鉴失败');
+  } finally {
+    codexState.refreshing = false;
   }
   return codexState;
 }
@@ -634,13 +640,15 @@ function listMarkup() {
         codexState.staleReason ? `：${esc(codexState.staleReason)}` : ''
       }</span></p>`
     : '';
-  const playerNote = !codexState.player
-    ? `<p class="cdx-gap is-tip">${icon('user', 'xs')}<span>${
-        codexState.playerNeedUid
-          ? '还没填 UID —— 填了之后能直接看到你的角色面板，图鉴里的角色也会亮起/变暗'
-          : esc(codexState.playerError || '玩家数据还没读取')
-      }${codexState.playerNeedUid ? '<button class="cdx-inline-link" data-action="cdx-ask-uid">去设置</button>' : ''}</span></p>`
-    : '';
+  const playerNote = codexState.playerLoading && !codexState.player
+    ? `<p class="cdx-gap is-tip" role="status">${icon('refresh', 'xs')}<span>正在读取我的角色与面板…</span></p>`
+    : !codexState.player
+      ? `<p class="cdx-gap is-tip">${icon('user', 'xs')}<span>${
+          codexState.playerNeedUid
+            ? '还没填 UID —— 填了之后能直接看到你的角色面板，图鉴里的角色也会亮起/变暗'
+            : esc(codexState.playerError || '玩家数据还没读取；当前只显示图鉴资料')
+        }${codexState.playerNeedUid ? '<button class="cdx-inline-link" data-action="cdx-ask-uid">去设置</button>' : ''}${!codexState.playerNeedUid && codexState.playerError ? '<button class="cdx-inline-link" data-action="cdx-retry-player">重试</button>' : ''}</span></p>`
+      : '';
 
   const headStat = ownedCount >= 0
     ? `<div class="cdx-stat"><b>${ownedCount}</b><span>已拥有</span></div>
@@ -648,11 +656,14 @@ function listMarkup() {
        <div class="cdx-stat"><b>${pct}%</b><span>收集度</span></div>`
     : `<div class="cdx-stat"><b>${total}</b><span>全图鉴</span></div>`;
 
+  const mineOnly = codexState.filter.owned === 'yes';
+  const ownedTotal = codexState.player ? ownedMap().size : 0;
+
   return `
-    <div class="cdx" id="cdx-root">
+    <div class="cdx${mineOnly ? ' is-mine' : ''}" id="cdx-root">
       <div class="cdx-head">
         <div class="cdx-head-copy">
-          <strong class="cdx-title">角色图鉴</strong>
+          <strong class="cdx-title">${mineOnly ? '我的角色' : '角色图鉴'}</strong>
           <span class="cdx-sub">${esc(gameName(codexState.game))} · 我的角色与全图鉴${
             updated ? ` · 更新于 ${esc(updated)}` : ''
           }${codexState.fromCache ? ' · 本地缓存' : ''}</span>
@@ -683,7 +694,7 @@ function listMarkup() {
             <input id="cdx-q" type="text" value="${esc(codexState.q)}" placeholder="搜索角色名或称号…" autocomplete="off" spellcheck="false" />
             ${codexState.q ? `<button class="cdx-search-clear" data-action="cdx-clear-q" title="清除">${icon('x', 'xs')}</button>` : ''}
           </label>
-          <button class="cdx-icon-btn" data-action="cdx-update" title="重新拉取官方图鉴数据">${icon('refresh', 'xs')}</button>
+          <button class="cdx-icon-btn${codexState.refreshing ? ' is-spinning' : ''}" data-action="cdx-update" title="${codexState.refreshing ? '正在更新…' : '重新拉取官方图鉴数据'}" aria-label="${codexState.refreshing ? '正在更新图鉴' : '更新图鉴'}"${codexState.refreshing ? ' disabled aria-busy="true"' : ''}>${icon('refresh', 'xs')}</button>
         </div>
       </div>
       <div id="cdx-groups">
@@ -695,7 +706,20 @@ function listMarkup() {
 /** 分组区（搜索/筛选后只重画这一块，保住输入框焦点）。 */
 export function groupsMarkup(groups) {
   if (!groups.length) {
-    return `<div class="cdx-empty">${icon('search')}<strong>这个条件下没有角色</strong><p>换个筛选条件，或者点「全部」。</p><button class="btn btn-ghost" data-action="cdx-clear-filter">清除筛选</button></div>`;
+    const mine = codexState.filter.owned === 'yes';
+    const waiting = mine && codexState.playerLoading && !codexState.player;
+    const needUid = mine && codexState.playerNeedUid;
+    const failed = mine && !codexState.player && codexState.playerError && !needUid;
+    if (waiting) {
+      return `<div class="cdx-empty" role="status">${icon('refresh')}<strong>正在读取我的角色</strong><p>角色面板到达后会自动显示，不必重复刷新。</p></div>`;
+    }
+    if (needUid) {
+      return `<div class="cdx-empty">${icon('user')}<strong>还没有填写图鉴 UID</strong><p>填写 UID 后才能识别已拥有角色；图鉴资料仍可正常浏览。</p><button class="btn btn-ghost" data-action="cdx-ask-uid">去设置</button></div>`;
+    }
+    if (failed) {
+      return `<div class="cdx-empty">${icon('alert')}<strong>暂时读不到我的角色</strong><p>${esc(codexState.playerError)}</p><button class="btn btn-ghost" data-action="cdx-retry-player">重试</button></div>`;
+    }
+    return `<div class="cdx-empty">${icon(mine ? 'user' : 'search')}<strong>${mine && codexState.player ? '这个账号还没有已拥有角色' : '这个条件下没有角色'}</strong><p>${mine ? '可以返回图鉴查看全部角色，或检查当前登录账号与 UID。' : '换个筛选条件，或者清除搜索与筛选。'}</p><button class="btn btn-ghost" data-action="${mine ? 'cdx-show-all' : 'cdx-clear-filter'}">${mine ? '查看全部图鉴' : '清除筛选'}</button></div>`;
   }
   return groups
     .map(

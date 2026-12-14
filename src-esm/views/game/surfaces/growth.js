@@ -137,6 +137,11 @@ export function growthMarkup() {
       <p>${esc(growthState.error)}</p>
       <button class="btn btn-ghost" data-action="gr-retry">重试</button></div>`;
   }
+  if (growthState.status === S.EMPTY) {
+    return `<div class="gr-empty">${icon('library')}<strong>暂无可养成角色</strong>
+      <p>角色索引是空的，请更新图鉴资料后再试。</p>
+      <button class="btn btn-ghost" data-action="gr-retry">重新读取</button></div>`;
+  }
 
   const picked = growthState.picked;
   const current = picked ? growthState.data.get(picked) : null;
@@ -161,6 +166,7 @@ export function growthMarkup() {
           <input id="gr-q" type="text" value="${esc(growthState.q)}" placeholder="搜索角色…" autocomplete="off" spellcheck="false" />
         </label>
       </div>
+      <div id="gr-groups">
       ${[5, 4].map((star) => {
         const group = filtered.filter((c) => Number(c.rarity) === star);
         if (!group.length) return '';
@@ -169,6 +175,8 @@ export function growthMarkup() {
           <div class="gr-chips">${group.map(chip).join('')}</div>
         </div>`;
       }).join('')}
+      ${!filtered.length ? `<div class="gr-empty gr-empty-search">${icon('search')}<strong>${all.length ? '没有匹配的角色' : '暂无角色资料'}</strong><p>${all.length ? `没有找到与「${esc(growthState.q)}」匹配的角色，换个名字或清除搜索。` : '请更新图鉴索引后重试。'}</p>${all.length ? '<button class="btn btn-ghost" data-action="gr-clear-q">清除搜索</button>' : '<button class="btn btn-ghost" data-action="gr-retry">重新读取</button>'}</div>` : ''}
+      </div>
     </div>`;
   }
 
@@ -571,7 +579,7 @@ export function growthMarkup() {
     ${bar}
     <div class="gc">${colArt}${colMid}${colEquip}</div>
     <div class="gr-foot">
-      <span>资料源 StarRailRes（收录 ${all.length} 位角色）· 光锥/遗器按机制匹配 · 配队按你的角色池补位，非当期攻略</span>
+      <span>资料源 StarRailRes（收录 ${all.length} 位角色）· 光锥/遗器按机制匹配 · 配队优先使用标注版本的社区攻略，未上榜时按版本公式补位</span>
     </div>
   </div>`;
 }

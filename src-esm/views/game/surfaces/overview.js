@@ -23,7 +23,7 @@
 
 import { esc, icon } from '../../../services/helpers.js';
 import { gameState, STATUS, surfaceState } from '../state.js';
-import { capsOf, crossPageLinksOf, gameMeta } from '../caps.js';
+import { capsOf, crossPageLinksOf, gameMeta, recordFeatureOptionsOf } from '../caps.js';
 import { noteAvailableFor, noteMarkup } from './note-live.js';
 // Wiki 站点表复用工具页那份（跑过、验证过、带 desc/intro），不另写一份
 import { GAME_WIKI_SITES } from '../../tools.js';
@@ -106,6 +106,7 @@ export function overviewMarkup(ctx) {
       ${noteHtml}
       ${dashMarkup(game, caps)}
       ${usableMarkup(usable)}
+      ${recordLinksMarkup(gameKey)}
       ${blockedMarkup(blocked)}
       ${crossLinksMarkup(links)}
       ${wikiMarkup(gameKey)}
@@ -273,6 +274,23 @@ function cardMarkup(cap) {
       </span>
       <span class="gc-card-go" aria-hidden="true">${icon('chevron-right', 'xs')}</span>
     </button>`;
+}
+
+/* ------------------------------------------------------------------ */
+/* ③-b 战绩：复用现有战绩页，不在游戏页复制一套实现                       */
+/* ------------------------------------------------------------------ */
+
+function recordLinksMarkup(gameKey) {
+  const features = recordFeatureOptionsOf(gameKey);
+  if (!features.length) return '';
+  return `
+    <section class="gc-block gc-record-links">
+      <h3 class="gc-block-title">战绩</h3>
+      <p class="gc-block-hint">在完整战绩页查看本期与上期数据。</p>
+      <div class="gc-chips">
+        ${features.map((f) => `<button class="gc-chip" data-action="tools-open" data-feature="${esc(f.key)}" data-game="${esc(gameKey)}">${icon('star', 'xs')}<span>${esc(f.label)}</span>${icon('external', 'xs')}</button>`).join('')}
+      </div>
+    </section>`;
 }
 
 /* ------------------------------------------------------------------ */

@@ -96,67 +96,57 @@ export const FEATURE_TO_SURFACE = {
  */
 const DOC_SURFACE_TABLE = {
   genshin: {
-    codex: { state: 'ok', provider: 'gi.yatta.moe' },
-    mine: { state: 'ok', provider: 'enka + 米游社' },
-    bench: { state: 'ok' },
-    achievements: { state: 'ok' },
+    codex: { state: 'ok', provider: 'yatta + 米游社' },
+    mine: { state: 'ok', provider: '米游社' },
+    bench: { state: 'none', reason: '原神养成建议尚未接入；可在图鉴中查看面板、装备与材料' },
   },
   starrail: {
-    codex: { state: 'ok', provider: 'StarRailRes' },
-    mine: { state: 'ok', provider: 'enka + 米游社' },
-    bench: { state: 'ok' },
-    achievements: { state: 'ok', provider: 'StarRailRes（1993 条）' },
+    codex: { state: 'ok', provider: 'StarRailRes + 米游社' },
+    mine: { state: 'ok', provider: '米游社' },
+    bench: { state: 'ok', provider: 'StarRailRes' },
   },
   zzz: {
-    codex: { state: 'ok', provider: 'enka store' },
+    codex: { state: 'ok', provider: 'Enka + 米游社' },
     // 绝区零 avatar/info 恒定返回 -400005：音擎与驱动盘官方未开接口
-    mine: { state: 'partial', provider: 'enka', reason: '音擎 / 驱动盘接口官方未开放' },
-    bench: { state: 'ok' },
-    achievements: { state: 'ok' },
+    mine: { state: 'partial', provider: '米游社', reason: '音擎 / 驱动盘接口官方未开放' },
+    bench: { state: 'none', reason: '绝区零养成建议尚未接入' },
   },
   bh3: {
-    codex: { state: 'partial', provider: '圣芙蕾雅', reason: '公开元数据较少' },
-    mine: { state: 'partial', provider: 'act-api-takumi' },
+    codex: { state: 'none', reason: '图鉴尚未接入这款游戏' },
+    mine: { state: 'none', reason: '角色面板尚未并入游戏页' },
     bench: { state: 'none', reason: '官方无公开养成数据' },
-    achievements: { state: 'partial' },
   },
   endfield: {
-    codex: { state: 'ok', provider: 'PRTS' },
-    mine: { state: 'ok', provider: '森空岛 + enka' },
-    bench: { state: 'ok' },
-    achievements: { state: 'partial' },
+    codex: { state: 'none', reason: '图鉴尚未接入这款游戏' },
+    mine: { state: 'none', reason: '角色面板尚未并入游戏页' },
+    bench: { state: 'none', reason: '养成建议尚未接入' },
   },
   arknights: {
-    codex: { state: 'ok', provider: 'PRTS' },
-    mine: { state: 'ok', provider: '森空岛' },
-    bench: { state: 'ok' },
-    achievements: { state: 'partial' },
+    codex: { state: 'none', reason: '图鉴尚未接入这款游戏' },
+    mine: { state: 'none', reason: '角色面板尚未并入游戏页' },
+    bench: { state: 'none', reason: '养成建议尚未接入' },
   },
   wutheringwaves: {
-    codex: { state: 'ok', provider: '库街区 + yatta' },
+    codex: { state: 'none', reason: '图鉴尚未接入这款游戏' },
     // 源码注释明确：库街区没有对外战绩端点
     mine: { state: 'none', reason: '官方未开放角色面板接口' },
-    bench: { state: 'none', reason: '同上' },
-    achievements: { state: 'partial' },
+    bench: { state: 'none', reason: '官方未开放养成数据接口' },
   },
   neverness: {
-    codex: { state: 'partial', provider: 'BWIKI', reason: '社区站，无结构化 API' },
+    codex: { state: 'none', reason: '尚无结构化图鉴数据' },
     mine: { state: 'none', reason: '官方未开放角色列表' },
-    bench: { state: 'none' },
-    achievements: { state: 'none' },
+    bench: { state: 'none', reason: '养成建议尚未接入' },
   },
   azurpromilia: {
-    codex: { state: 'partial', provider: 'promilia.wiki', reason: '社区站，无结构化 API' },
+    codex: { state: 'none', reason: '尚无结构化图鉴数据' },
     mine: { state: 'none', reason: '官方未开放接口' },
-    bench: { state: 'none' },
-    achievements: { state: 'none' },
+    bench: { state: 'none', reason: '养成建议尚未接入' },
   },
   hyg: {
     // 星布谷地 2026-12-04 刚公测，暂无公开资料站（设计文档 §14 第 10 条：待核）
     codex: { state: 'none', reason: '资料筹备中（游戏刚公测，暂无公开资料站）' },
-    mine: { state: 'none' },
-    bench: { state: 'none' },
-    achievements: { state: 'none' },
+    mine: { state: 'none', reason: '角色面板尚未接入' },
+    bench: { state: 'none', reason: '养成建议尚未接入' },
   },
 };
 
@@ -179,6 +169,7 @@ function makeCap(surface, entry) {
     // 灰条目的判定统一走这个字段，调用方不要自己比字符串
     available: state === 'ok',
     partial: state === 'partial',
+    features: Array.isArray(entry && entry.features) ? [...entry.features] : [],
   };
 }
 
@@ -228,6 +219,12 @@ export function capsOf(gameKey) {
     out.push(makeCap(surface, (DOC_SURFACE_TABLE[key] || {})[surface]));
   }
   return out;
+}
+
+/** 当前游戏可在既有战绩页打开的具体玩法，供游戏页入口使用。 */
+export function recordFeatureOptionsOf(gameKey) {
+  const cap = recordsCapOf(gameKey);
+  return (cap.features || []).map((key) => ({ key, label: RECORD_FEATURE_LABEL[key] || key }));
 }
 
 /** 战绩类 feature 的 key（来自 electron/game-features.js 的 FEATURES）。 */
@@ -304,7 +301,7 @@ function recordsCapOf(gameKey) {
   const caps = (CAPS_SNAPSHOT.matrix && CAPS_SNAPSHOT.matrix[gameKey]) || [];
   const hit = RECORD_FEATURES.filter((f) => caps.includes(f));
   if (!hit.length) {
-    return { state: 'none', reason: '官方没有开放战绩接口' };
+    return { state: 'none', reason: '官方没有开放战绩接口', features: [] };
   }
   const major = hit.filter((f) => MAJOR_RECORD_FEATURES.includes(f));
   if (!major.length) {
@@ -312,9 +309,10 @@ function recordsCapOf(gameKey) {
       state: 'partial',
       provider: `${hit.length} 类战绩`,
       reason: `只有${hit.map((f) => RECORD_FEATURE_LABEL[f] || f).join(' / ')}，没有本期深渊那类完整战绩`,
+      features: hit,
     };
   }
-  return { state: 'ok', provider: `${hit.length} 类战绩`, reason: '' };
+  return { state: 'ok', provider: `${hit.length} 类战绩`, reason: '', features: hit };
 }
 
 /**

@@ -305,7 +305,15 @@ function onPageClick(event) {
 
   if (action === 'game-tab') {
     const tab = hit.dataset.tab || '';
-    if (!tab || tab === gameState.tab) return;
+    if (!tab) return;
+    if (tab === 'mine') {
+      codexState.filter.owned = 'yes';
+      codexState.picked = '';
+    }
+    if (tab === gameState.tab) {
+      if (tab === 'mine') renderActiveSurface();
+      return;
+    }
     rememberScroll(gameState.tab, currentScrollTop());
     if (setTab(tab)) {
       renderTabbar();
@@ -434,7 +442,8 @@ function renderActiveSurface() {
   const render = SURFACE_RENDER[tab];
 
   if (tab === 'overview') {
-    host.innerHTML = render({ game: currentGame(), noteState: noteCacheOf(gameState.gameKey) });
+    const noteState = noteCacheOf(gameState.gameKey) || (noteAvailableFor(gameState.gameKey) ? { status: 'loading', items: [] } : null);
+    host.innerHTML = render({ game: currentGame(), noteState });
     // 便笺是异步的：先用缓存（可能为空，此时整块不出现）出首帧，再去取
     kickNoteFetch(gameState.gameKey);
   } else if (tab === 'codex') {
@@ -452,11 +461,12 @@ function renderActiveSurface() {
      *   并发拉，谁先回来都行，回来后各自重绘一次。
      */
     resetCodexFor(gameState.gameKey);
+    if (tab === 'mine') codexState.filter.owned = 'yes';
     if (!codexState.chars.length) codexState.status = 'loading';
     host.innerHTML = render({ game: currentGame() });
     loadCodex()
       .then(() => {
-        if (gameState.tab !== 'codex') return;
+        if (!['codex', 'mine'].includes(gameState.tab)) return;
         const box = document.querySelector('#game-main');
         if (!box) return;
         box.innerHTML = codexMarkup();
@@ -471,7 +481,7 @@ function renderActiveSurface() {
         return loadCodexPlayer();
       })
       .then(() => {
-        if (gameState.tab !== 'codex' || codexState.picked) return;
+        if (!['codex', 'mine'].includes(gameState.tab) || codexState.picked) return;
         const box = document.querySelector('#game-main');
         if (!box) return;
         box.innerHTML = codexMarkup();
@@ -503,7 +513,7 @@ function renderActiveSurface() {
         growthState.chars = Array.isArray(res.chars) ? res.chars : [];
         growthState.status = growthState.chars.length ? 'ready' : 'empty';
         const box = document.querySelector('#game-main');
-        if (box) { box.innerHTML = growthMarkup(); bindGrowthImages(box); }
+        if (box) { box.innerHTML = growthMarkup(); bindGrowthEvents(); bindGrowthImages(box); }
         /*
          * 配队要「玩家真有的角色」，所以顺手拉一次玩家数据当池子。
          * 失败不影响养成主体（只是配队区显示「角色池不足」）。
@@ -524,7 +534,7 @@ function renderActiveSurface() {
         growthState.status = 'error';
         growthState.error = String((error && error.message) || error || '读取角色列表失败');
         const box = document.querySelector('#game-main');
-        if (box) box.innerHTML = growthMarkup();
+        if (box) { box.innerHTML = growthMarkup(); bindGrowthEvents(); }
       });
   } else if (tab === 'plugins') {
     /*
@@ -661,6 +671,15 @@ function bindCodexEvents() {
     });
   }
 
+  const gq = document.querySelector('#gr-q');
+  if (gq && gq.dataset.bound !== '1') {
+    gq.dataset.bound = '1';
+    gq.addEventListener('input', () => {
+      growthState.q = gq.value;
+      repaintGrowthGroups();
+    });
+  }
+
   /* 筛选下拉：change 不冒泡，必须单独绑 */
   root.querySelectorAll('select[data-action="cdx-filter"]').forEach((sel) => {
     if (sel.dataset.bound === '1') return;
@@ -706,6 +725,42 @@ function bindCodexEvents() {
 /** 只重画列表网格（保住搜索框焦点）。 */
 function repaintCodexGrid() {
   repaintCodexGroups();
+}
+
+function bindGrowthEvents() {
+  const input = document.querySelector('#gr-q');
+  if (!input || input.dataset.bound === '1') return;
+  input.dataset.bound = '1';
+  input.addEventListener('input', () => {
+    growthState.q = input.value;
+    repaintGrowthGroups();
+  });
+}
+
+function repaintGrowthGroups() {
+  const box = document.querySelector('#gr-groups');
+  if (!box) return;
+  const all = Array.isArray(growthState.chars) ? growthState.chars : [];
+  const q = String(growthState.q || '').trim().toLowerCase();
+  const filtered = q ? all.filter((c) => String(c.name || '').toLowerCase().includes(q)) : all;
+  const chip = (c) => `<button class="gr-chip${c.rarity >= 5 ? ' is-gold' : ''}" data-action="gr-pick" data-key="${esc(c.key)}" title="${esc(c.name)}">
+      ${c.icon ? `<img referrerpolicy="no-referrer" src="${esc(growthIconUrl(c.icon))}" alt="" loading="lazy" decoding="async" />` : '<i></i>'}
+      <b>${esc(c.name)}</b>
+    </button>`;
+  box.innerHTML = [5, 4].map((star) => {
+    const group = filtered.filter((c) => Number(c.rarity) === star);
+    if (!group.length) return '';
+    return `<div class="gr-group"><div class="gr-group-h"><span>${star} 星</span><b>${group.length}</b><i></i></div><div class="gr-chips">${group.map(chip).join('')}</div></div>`;
+  }).join('') + (!filtered.length ? `<div class="gr-empty gr-empty-search">${icon('search')}<strong>没有匹配的角色</strong><p>没有找到与「${esc(growthState.q)}」匹配的角色，换个名字或清除搜索。</p><button class="btn btn-ghost" data-action="gr-clear-q">清除搜索</button></div>` : '');
+  bindGrowthImages(box);
+}
+
+function growthIconUrl(raw) {
+  const s = String(raw || '').trim().replace(/^\.?\//, '');
+  if (!s) return '';
+  if (/^https?:\/\//i.test(s)) return s;
+  const path = /^(icon|image)\//i.test(s) ? s : `${s}.png`;
+  return `https://gh-proxy.com/https://raw.githubusercontent.com/Mar-7th/StarRailRes/master/${path}`;
 }
 
 /**
@@ -774,7 +829,15 @@ function onGrowthClick(action, hit) {
   if (action === 'gr-back') {
     growthState.picked = '';
     const box = document.querySelector('#game-main');
-    if (box) box.innerHTML = growthMarkup();
+    if (box) { box.innerHTML = growthMarkup(); bindGrowthEvents(); }
+    return;
+  }
+  if (action === 'gr-clear-q') {
+    growthState.q = '';
+    const input = document.querySelector('#gr-q');
+    if (input) input.value = '';
+    repaintGrowthGroups();
+    if (input) input.focus();
     return;
   }
   if (action === 'gr-retry') {
@@ -787,7 +850,7 @@ function onGrowthClick(action, hit) {
         growthState.chars = (res && Array.isArray(res.chars)) ? res.chars : [];
         growthState.status = growthState.chars.length ? 'ready' : 'empty';
         const b = document.querySelector('#game-main');
-        if (b) b.innerHTML = growthMarkup();
+        if (b) { b.innerHTML = growthMarkup(); bindGrowthEvents(); }
       })
       .catch((error) => {
         growthState.status = 'error';
@@ -844,6 +907,30 @@ function onCodexClick(action, hit) {
     return;
   }
 
+  if (action === 'cdx-show-all') {
+    codexState.q = '';
+    codexState.filter.owned = '';
+    if (gameState.tab === 'mine') gameState.tab = 'codex';
+    renderTabbar();
+    syncHeadActions();
+    repaintCodexSurface();
+    return;
+  }
+
+  if (action === 'cdx-retry-player') {
+    if (codexState.playerLoading) return;
+    codexState.playerLoading = true;
+    repaintCodexSurface();
+    loadCodexPlayer(true).then(() => {
+      if (!['codex', 'mine'].includes(gameState.tab)) return;
+      const box = document.querySelector('#game-main');
+      if (box) box.innerHTML = codexMarkup();
+      bindCodexEvents();
+      lazyBindImages(box);
+    });
+    return;
+  }
+
   /*
    * 筛选 chip（2026-12-08 改版：下拉换成 chip）。
    * 只重画分组区，不整面重绘 —— 保住搜索框焦点与滚动位置。
@@ -883,13 +970,14 @@ function onCodexClick(action, hit) {
 
   if (action === 'cdx-retry' || action === 'cdx-update') {
     const force = action === 'cdx-update';
+    if (force && codexState.refreshing) return;
     if (!force) codexState.chars = []; // 重试就当没有缓存
-    codexState.status = 'loading';
+    codexState.status = force && codexState.chars.length ? 'ready' : 'loading';
     const box = document.querySelector('#game-main');
     if (box) box.innerHTML = codexMarkup();
     loadCodex(force)
       .then(() => {
-        if (gameState.tab !== 'codex') return;
+        if (!['codex', 'mine'].includes(gameState.tab)) return;
         const b = document.querySelector('#game-main');
         if (b) b.innerHTML = codexMarkup();
         bindCodexEvents();
@@ -898,7 +986,7 @@ function onCodexClick(action, hit) {
         return loadCodexPlayer(true);
       })
       .then(() => {
-        if (gameState.tab !== 'codex' || codexState.picked) return;
+        if (!['codex', 'mine'].includes(gameState.tab) || codexState.picked) return;
         const b = document.querySelector('#game-main');
         if (b) b.innerHTML = codexMarkup();
         bindCodexEvents();
