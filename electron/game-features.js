@@ -556,7 +556,7 @@ const TRAITS = {
     gacha: { kind: 'db', table: 'GachaImport' },
     'play-time': { kind: 'local' },
     screenshot: { kind: 'local' },
-    'install-manager': { kind: 'pack', id: 'neverness' },
+    // 异环没有 pack 更新器；预下载是独立的 launcher 资源链路，不能冒充 install-manager。
     notice: { kind: 'notice', api: 'neverness' },
   },
   arknights: {

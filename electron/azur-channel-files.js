@@ -888,7 +888,9 @@ async function probeCdn(url, signal) {
   const arms = [AbortSignal.timeout(15000)];
   if (signal) arms.push(signal);
   try {
-    const res = await fetch(url, {
+    // 与 downloadOnce 走同一条 directFetch：代理隧道、系统代理和失败回退策略一致，
+    // 避免「预检被直连/系统代理挡住，正式下载却能走通」的假失败。
+    const res = await directFetch(url, {
       method: 'HEAD',
       headers: { 'user-agent': 'Mozilla/5.0' },
       signal: AbortSignal.any(arms),

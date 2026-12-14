@@ -5477,14 +5477,41 @@ async function placeArknightsChannelFile(runtime, sourceDir, name) {
   const from = path.join(sourceDir, ...segments);
   if (!fs.existsSync(from)) return false;
   if (fs.existsSync(target)) {
-    // 目标多半是从基础客户端硬链接过来的；删不动就跳过这一件，别把整个运行时生成带崩
-    await fsp
-      .rm(target, { recursive: true, force: true, maxRetries: 4, retryDelay: 150 })
-      .catch(() => {});
+    // 目标多半是从基础客户端硬链接过来的；删不掉必须让调用方记为缺件，
+    // 不能继续复制后仍返回 true（旧实现把 rm/copy 异常全部吞掉了）。
+    await fsp.rm(target, { recursive: true, force: true, maxRetries: 4, retryDelay: 150 });
   }
   const stat = await fsp.stat(from);
-  if (stat.isDirectory()) await copyTree(from, target).catch(() => {});
-  else await fsp.copyFile(from, target).catch(() => {});
+  if (stat.isDirectory()) {
+    await copyTree(from, target);
+    // copyTree 的遍历会跳过读不到的目录；这里用不吞异常的递归再核一遍，
+    // 少文件、大小不符或源目录不可读都不能算成功。
+    const verifyCopiedTree = async (sourceDir, targetDir, rel = '') => {
+      const entries = await fsp.readdir(sourceDir, { withFileTypes: true });
+      for (const entry of entries) {
+        const sourcePath = path.join(sourceDir, entry.name);
+        const targetPath = path.join(targetDir, entry.name);
+        const entryRel = rel ? `${rel}/${entry.name}` : entry.name;
+        if (entry.isDirectory()) {
+          const targetStat = await fsp.stat(targetPath);
+          if (!targetStat.isDirectory()) throw new Error(`渠道目录写入校验失败：${name}/${entryRel}`);
+          await verifyCopiedTree(sourcePath, targetPath, entryRel);
+        } else if (entry.isFile()) {
+          const [sourceStat, targetStat] = await Promise.all([fsp.stat(sourcePath), fsp.stat(targetPath)]);
+          if (!targetStat.isFile() || targetStat.size !== sourceStat.size) {
+            throw new Error(`渠道文件写入校验失败：${name}/${entryRel}`);
+          }
+        }
+      }
+    };
+    await verifyCopiedTree(from, target);
+  } else {
+    await fsp.copyFile(from, target);
+    const targetStat = await fsp.stat(target);
+    if (!targetStat.isFile() || targetStat.size !== stat.size) {
+      throw new Error(`渠道文件写入校验失败：${name}`);
+    }
+  }
   return true;
 }
 
@@ -6459,7 +6486,9 @@ function healMovedRuntime(game, server) {
   if (markerName) {
     /* 优先 FileId 反查（精确、快） */
     try {
-      const rows = gameFileDb.listFolderFiles(stale);
+      // stale 是启动器 exe（例如 ...\VelaRuntimes\endfield\bilibili\Endfield.exe），
+      // listFolderFiles 要的是目录；直接传文件会拼出「Endfield.exe\」前缀，markerRow 必空。
+      const rows = gameFileDb.listFolderFiles(path.dirname(stale));
       const markerRow = (rows || []).find(
         (r) => String(r.Path || '').toLowerCase().endsWith(markerName.toLowerCase())
       );

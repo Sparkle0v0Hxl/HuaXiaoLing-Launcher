@@ -420,9 +420,37 @@ function probe(game) {
 
 /** 单轮探测总预算：超过就用已找到的结果返回，绝不无限扫下去（实测星铁曾要 27 秒）。 */
 const DETECT_BUDGET = 20000;
+const BUDGET_TIMEOUT = Symbol('detectBudgetTimeout');
+
+/**
+ * 让每个 await 都受同一个 deadline 约束。旧实现只在循环顶部看时间，
+ * 一次卡住的 reg query（值名读取单次允许 30s）仍会突破总预算。
+ * 超时返回 BUDGET_TIMEOUT；底层子进程由 reg() 自己的 timeout 回收，不阻塞本次返回。
+ */
+function withinBudget(promise, deadline) {
+  const remaining = deadline - Date.now();
+  if (remaining <= 0) return Promise.resolve(BUDGET_TIMEOUT);
+  let timer = null;
+  const timeout = new Promise((resolve) => {
+    timer = setTimeout(() => resolve(BUDGET_TIMEOUT), remaining);
+  });
+  return Promise.race([promise, timeout]).finally(() => {
+    if (timer) clearTimeout(timer);
+  });
+}
+
+function detectTimeoutResult(game, tokens) {
+  return {
+    ok: false,
+    timeout: true,
+    reason: `画质探测超过 ${Math.round(DETECT_BUDGET / 1000)} 秒总预算，已停止扫描`,
+    tokens,
+  };
+}
 
 async function detectUncached(game) {
   const deadline = Date.now() + DETECT_BUDGET;
+  let budgetExceeded = false;
   const tokens = guessKeys(game);
   if (!tokens.length) return { ok: false, reason: '这个游戏没有可执行的路径信息，没法定位配置' };
 
@@ -453,14 +481,17 @@ async function detectUncached(game) {
   const strongPattern = latin.length ? new RegExp(latin.map(escape).join('|'), 'i') : null;
   const anyPattern = new RegExp([...primary, ...chinese].map(escape).join('|'), 'i');
 
-  const vendors = await softwareVendors();
+  const vendors = await withinBudget(softwareVendors(), deadline);
+  if (vendors === BUDGET_TIMEOUT) return detectTimeoutResult(game, tokens);
   const seen = new Set();
   const candidates = [];
   for (const vendor of vendors) {
     // 总预算：183 个厂商逐个 reg query 也很慢，超时就停止收集
-    if (Date.now() > deadline) break;
+    if (Date.now() > deadline) { budgetExceeded = true; break; }
     if (IGNORE_KEY.test(vendor)) continue;
-    for (const kid of await cachedSubKeys(vendor)) {
+    const kids = await withinBudget(cachedSubKeys(vendor), deadline);
+    if (kids === BUDGET_TIMEOUT) { budgetExceeded = true; break; }
+    for (const kid of kids) {
       if (IGNORE_KEY.test(kid) || seen.has(kid)) continue;
       const strong = Boolean(strongPattern && strongPattern.test(kid));
       if (strong || anyPattern.test(kid)) {
@@ -495,9 +526,11 @@ async function detectUncached(game) {
     if (vendorHint && aliasWords.length) {
       const aliasPattern = new RegExp(aliasWords.map(escape).join('|'), 'i');
       for (const vendor of vendors) {
-        if (Date.now() > deadline) break;
+        if (Date.now() > deadline) { budgetExceeded = true; break; }
         if (!vendorHint.test(vendor)) continue;
-        for (const kid of await cachedSubKeys(vendor)) {
+        const kids = await withinBudget(cachedSubKeys(vendor), deadline);
+        if (kids === BUDGET_TIMEOUT) { budgetExceeded = true; break; }
+        for (const kid of kids) {
           if (IGNORE_KEY.test(kid) || seen.has(kid)) continue;
           if (aliasPattern.test(kid)) {
             candidates.push({ key: kid, strong: true, viaAlias: true });
@@ -531,8 +564,12 @@ async function detectUncached(game) {
   let best = null;
   let read = 0;
   for (const candidate of candidates) {
-    if (read >= READ_LIMIT || Date.now() > deadline) break;
-    const nameList = await valueNames(candidate.key);
+    if (read >= READ_LIMIT || Date.now() > deadline) {
+      if (read < READ_LIMIT) budgetExceeded = true;
+      break;
+    }
+    const nameList = await withinBudget(valueNames(candidate.key), deadline);
+    if (nameList === BUDGET_TIMEOUT) { budgetExceeded = true; break; }
     read += 1;
     if (!nameList.length) continue;
     const scored = scoreKey(candidate.key, nameList);
@@ -559,8 +596,19 @@ async function detectUncached(game) {
     if (best && ((best.strong && hardEnough) || (!best.strong && best.score >= 12 && best.values >= 20))) break;
   }
 
-  if (!best) return { ok: false, reason: `找到了 ${game?.name || ''} 的注册表项，但里面没有画质配置`, tokens };
-  return { ok: true, key: best.key, score: best.score, values: best.values, strong: best.strong, tokens };
+  if (!best) {
+    if (budgetExceeded) return detectTimeoutResult(game, tokens);
+    return { ok: false, reason: `找到了 ${game?.name || ''} 的注册表项，但里面没有画质配置`, tokens };
+  }
+  return {
+    ok: true,
+    key: best.key,
+    score: best.score,
+    values: best.values,
+    strong: best.strong,
+    tokens,
+    ...(budgetExceeded ? { partial: true } : {}),
+  };
 }
 
 module.exports = {

@@ -49,6 +49,7 @@ const sources = require('./codex-sources');
  */
 const roster = require('./roster');
 const miyousheModule = require('./miyoushe-login');
+const clientChannel = require('./client-channel');
 
 /** 图鉴数据目录。 */
 function codexDir() {
@@ -194,30 +195,39 @@ function applyOfficialOverrides(chars, owned) {
  * 读不到就返回空串 —— 调用方（isIndexFresh）会退化成「只按有无判断」，
  * 不会因为版本为空就每次强制重拉。
  */
-function resolveGameVersion(game) {
+async function resolveGameVersion(game, state = null) {
   try {
-    const { getStore } = module.exports.__ctx || {};
-    const store = getStore && getStore();
-    const games = (store && store.data && store.data.games) || [];
-    const hit = games.find((g) => g && (g.key === game || g.id === game));
-    const dir = hit && (hit.path || hit.installPath || hit.dir);
-    if (!dir) return Promise.resolve('');
-    const iniPath = path.join(dir, 'config.ini');
-    return fsp
-      .readFile(iniPath, 'utf8')
-      .then((raw) => {
-        const m = /^\s*game_version\s*=\s*(\S+)/im.exec(raw);
-        const v = m ? m[1] : '';
-        /*
-         * 只认「数字开头、≤24 字符、无空格」的版本号。
-         * 实测有些渠道把活动名写进 versionName（「穿越甚大蘑境与你相逢」），
-         * 拿它当版本会让缓存天天失效。
-         */
-        return /^\d[\w.]{0,23}$/.test(v) ? v : '';
-      })
-      .catch(() => '');
+    let games = Array.isArray(state && state.games) ? state.games : null;
+    if (!games) {
+      const { getStore } = module.exports.__ctx || {};
+      const store = getStore && getStore();
+      games = (store && store.data && store.data.games) || [];
+    }
+    const hit = games.find((g) => g && (g.builtinKey === game || g.key === game || g.id === game));
+    if (!hit) return '';
+    const candidates = [
+      hit.root,
+      hit.installPath,
+      hit.dir,
+      hit.workDir,
+      ...(Array.isArray(hit.servers) ? hit.servers.flatMap((s) => [s && s.root, s && s.path && path.dirname(s.path)]) : []),
+      hit.path && path.dirname(hit.path),
+      typeof hit.path === 'string' && /config\.ini$/i.test(hit.path) ? path.dirname(hit.path) : '',
+    ];
+    for (const dir of candidates) {
+      if (!dir) continue;
+      // 与更新/预下载共用 ini 解码，兼容国际服 UTF-16 config.ini。
+      const config = clientChannel.readClientConfig(dir);
+      const value = config && config.fields ? String(config.fields.get('game_version') || '').trim() : '';
+      /*
+       * 只认「数字开头、≤24 字符、无空格」的版本号。
+       * 活动名写进 versionName 时不能拿它当版本，否则缓存天天失效。
+       */
+      if (/^\d[\w.]{0,23}$/.test(value)) return value;
+    }
+    return '';
   } catch {
-    return Promise.resolve('');
+    return '';
   }
 }
 
@@ -252,6 +262,25 @@ function installCodexIpc(ctx) {
     }
   };
 
+  // 只合并已经落盘的官方角色数据。打开图鉴不应为了覆盖索引再请求一次米游社。
+  const cachedOfficialOwned = async (game, uidInput = '') => {
+    try {
+      let uid = String(uidInput || '').trim();
+      if (!uid) {
+        const s = getStore && getStore().data && getStore().data.settings;
+        uid = String((s && s.codex && s.codex.uid && s.codex.uid[game]) || '').trim();
+      }
+      if (!uid) return [];
+      const player = await readPlayerFile(game, uid).catch(() => null);
+      return player && Array.isArray(player.owned) ? player.owned : [];
+    } catch {
+      return [];
+    }
+  };
+
+  const withOfficialOverrides = async (game, chars, uid = '') =>
+    applyOfficialOverrides(chars, await cachedOfficialOwned(game, uid));
+
   /*
    * 这个模块的处理器**只在开关打开时才有意义**，但注册本身是一次性的。
    * 折中处理：注册时无条件注册，每次调用先查开关；关着就返回 ok:false + 一句
@@ -281,11 +310,12 @@ function installCodexIpc(ctx) {
     if (!force) {
       const cached = await readIndexFile(game);
       if (isIndexFresh(cached, gameVersion)) {
+        const chars = await withOfficialOverrides(game, cached.chars, input.uid);
         return {
           ok: true,
           game,
-          chars: cached.chars,
-          count: cached.chars.length,
+          chars,
+          count: chars.length,
           updatedAt: Number(cached.updatedAt) || 0,
           gameVersion: String(cached.gameVersion || ''),
           fromCache: true,
@@ -306,9 +336,11 @@ function installCodexIpc(ctx) {
         fingerprint: stamp.fingerprint,
         gaps: result.gaps,
       };
-      // 落盘失败不影响本次返回（只是下次还得重拉）
+      // 落盘失败不影响本次返回（只是下次还得重拉）。盘上保留静态原始索引，
+      // 本次响应才合并当前账号的官方角色名/星级/图标。
       await writeIndexFile(game, payload).catch(() => {});
-      return { ok: true, ...payload, fromCache: false };
+      const chars = await withOfficialOverrides(game, result.chars, input.uid);
+      return { ok: true, ...payload, chars, count: chars.length, fromCache: false };
     } catch (error) {
       /*
        * 拉取失败：**先看看盘上有没有旧数据**。
@@ -318,11 +350,12 @@ function installCodexIpc(ctx) {
       const stale = await readIndexFile(game);
       const msg = humanizeCodexError(error);
       if (stale && Array.isArray(stale.chars) && stale.chars.length) {
+        const chars = await withOfficialOverrides(game, stale.chars, input.uid);
         return {
           ok: true,
           game,
-          chars: stale.chars,
-          count: stale.chars.length,
+          chars,
+          count: chars.length,
           updatedAt: Number(stale.updatedAt) || 0,
           fromCache: true,
           stale: true,
@@ -348,8 +381,27 @@ function installCodexIpc(ctx) {
     if (!key) return { ok: false, error: '没有指定角色' };
     if (game !== 'starrail') return { ok: false, error: '这款游戏的养成建议还没接入' };
     try {
-      const idx = await sources.codexIndex(game);
-      const char = (idx.chars || []).find((c) => c.key === key) || null;
+      // 与图鉴共用版本化磁盘索引；缓存不可用/过期时才回退拉取，避免每个角色都重拉。
+      const cachedIndex = await readIndexFile(game);
+      const gameVersion = await resolveGameVersion(game).catch(() => '');
+      let idx = cachedIndex;
+      if (!isIndexFresh(cachedIndex, gameVersion)) {
+        const result = await sources.codexIndex(game);
+        idx = result;
+        const stamp = stampOf(result.chars);
+        // 第一次进入养成页也把索引落盘，后续切换角色直接复用，不必等玩家先开图鉴。
+        await writeIndexFile(game, {
+          game,
+          chars: result.chars,
+          count: result.count,
+          updatedAt: stamp.updatedAt,
+          gameVersion: String(result.gameVersion || gameVersion || ''),
+          fingerprint: stamp.fingerprint,
+          gaps: result.gaps,
+        }).catch(() => {});
+      }
+      const indexChars = Array.isArray(idx.chars) ? idx.chars : [];
+      const char = indexChars.find((c) => c.key === key) || null;
       if (!char) return { ok: false, error: '图鉴里没有这个角色' };
       const detail = await sources.codexDetail(key).catch(() => null);
       const merged = { ...char, ...(detail || {}) };
@@ -464,7 +516,7 @@ function installCodexIpc(ctx) {
          * 攻略站配队：名字 → 索引里的头像，并标出玩家有没有这个角色。
          * 攻略配队优先展示，本地推算只作为「你的池子能怎么凑」的补充。
          */
-        const byName = new Map(((idx.chars || []) || []).map((c) => [c.name, c]));
+        const byName = new Map(indexChars.map((c) => [c.name, c]));
         const ownedNames = new Set(pool.map((o) => o.name));
         if (growth && growth.guide && Array.isArray(growth.guide.teams)) {
           guideTeams = growth.guide.teams.map((t) => ({
@@ -641,11 +693,27 @@ function installCodexIpc(ctx) {
     if (!enabled()) return { ok: false, error: '游戏页还没开启' };
     const game = String(input.game || '');
     try {
+      const dir = codexDir();
+      const detailDir = path.join(dir, 'detail');
+      const clearMemory = (prefix = '') => {
+        for (const key of playerMemo.keys()) {
+          if (!prefix || key.startsWith(`official:${prefix}:`) || key.startsWith(`${prefix}:`)) playerMemo.delete(key);
+        }
+      };
       if (game) {
         await fsp.rm(indexPath(game), { force: true });
+        // detail 文件名是 `<game>_<id>.json`（key 里的冒号会被替换成下划线）。
+        const detailFiles = await fsp.readdir(detailDir).catch(() => []);
+        await Promise.all(detailFiles
+          .filter((name) => name.startsWith(`${game}_`) && name.endsWith('.json'))
+          .map((name) => fsp.rm(path.join(detailDir, name), { force: true }).catch(() => {})));
+        const rootFiles = await fsp.readdir(dir).catch(() => []);
+        await Promise.all(rootFiles
+          .filter((name) => name.startsWith(`player-${game}-`) && name.endsWith('.json'))
+          .map((name) => fsp.rm(path.join(dir, name), { force: true }).catch(() => {})));
+        clearMemory(game);
         return { ok: true, cleared: [game] };
       }
-      const dir = codexDir();
       const files = await fsp.readdir(dir).catch(() => []);
       const cleared = [];
       for (const f of files) {
@@ -654,6 +722,9 @@ function installCodexIpc(ctx) {
           cleared.push(f.replace(/\.json$/, ''));
         }
       }
+      // 旧实现漏掉了 detail 子目录，导致「清空图鉴缓存」后离线详情仍被读回。
+      await fsp.rm(detailDir, { recursive: true, force: true }).catch(() => {});
+      playerMemo.clear();
       return { ok: true, cleared };
     } catch (error) {
       return { ok: false, error: String((error && error.message) || error) };

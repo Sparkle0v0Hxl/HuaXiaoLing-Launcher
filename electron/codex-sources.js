@@ -733,9 +733,10 @@ const HSR_PATH = {
   Elation: '欢愉',
 };
 
-async function hsrIndex() {
-  const base = await hsrBase();
-  const raw = await fetchJson(`${base}/characters.json`);
+async function hsrIndex(options = {}) {
+  // 与 hsrDetail 共用同一份 characters 原始表；手动更新时强制重拉。
+  if (options && options.force === true) hsrMemo.delete('characters');
+  const raw = await hsrCached('characters');
   const chars = [];
   for (const [id, it] of Object.entries(raw || {})) {
     if (!it || !it.name) continue;
@@ -1264,6 +1265,7 @@ function buildMetaGuide(char) {
 const HSR_PATH_NAME = {
   Warrior: '毁灭', Rogue: '巡猎', Mage: '智识', Shaman: '同谐',
   Warlock: '虚无', Knight: '存护', Priest: '丰饶', Memory: '记忆',
+  Elation: '欢愉',
 };
 
 /**

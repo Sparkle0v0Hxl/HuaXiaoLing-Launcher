@@ -35,6 +35,11 @@ const ART_NAMES = [
   'character-face.png',
   'sparkle-hero.png',
   'sparkle-mask.png',
+  'sparkle.png',
+  'sparxie.png',
+  'sparkle-figure.png',
+  'sparkle-fullbody.png',
+  'sparxie-fullbody.png',
   'sparxie-charm.png',
   'charm-fireworks.png',
   'charm-flame.png',
@@ -256,7 +261,7 @@ function findPack(userData, id) {
 /**
  * 把 hxl-art://<名字> 解析成磁盘路径。查找顺序：
  *   1. 当前选中包的 _custom 替换层 + 包自带图
- *   2. 老的平铺布局 userData/art-pack/<名字>（仅内置包 / 品牌头像，见下）
+ *   2. 老的平铺布局 userData/art-pack/<名字>
  *   3. 内置 src/assets/<名字>
  * 返回 null 表示这个名字不合法（调用方给 403）。
  */
@@ -266,23 +271,15 @@ function resolveAsset(userData, packId, name, bundledRoot) {
 
   const root = packRoot(userData);
   const chosen = validId(packId) && packId !== BUILTIN_ID ? packId : '';
-  /*
-   * 品牌 logo（character-face.png）不跟主题包走（2026-11-22 用户反馈）：
-   * 这是启动器自己的标识，换立绘可以，脸不能跟着换。
-   * 用户自己在老平铺布局里放的 logo 仍然优先，其次才是内置图；
-   * 选中的主题包目录里那张 character-face.png 直接跳过。
-   */
-  const isBrandLogo = file === 'character-face.png';
   const candidates = [];
-  if (chosen && !isBrandLogo) {
+  if (chosen) {
     // 自定义包：用户替换层优先，其次包自带原图，再到老平铺层，最后内置。
-    // 平铺层 root/file 只由「内置包状态下 pick」或品牌头像写入，不会由自定义包写，
-    // 因此不存在跨包串图；保留它让老用户在内置包放的自定义图切换主题包后仍生效。
+    // 平铺层保留给老用户在内置包状态下替换的图，避免升级后丢失；不会由自定义包写入。
     candidates.push(path.join(root, chosen, CUSTOM_DIR, file));
     candidates.push(path.join(root, chosen, file));
     candidates.push(path.join(root, file));
   } else {
-    // 内置包（chosen 为空）或品牌头像：走平铺层，再回落内置。
+    // 内置包（chosen 为空）：走平铺层，再回落内置。
     candidates.push(path.join(root, file));
   }
   candidates.push(path.join(String(bundledRoot || ''), file));
