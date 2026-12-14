@@ -172,7 +172,9 @@ const { purgeLegacyChunkCache } = require('./cache-purge');
 const hgBackgrounds = require('./hg-backgrounds');
 const { ensureSeedData } = require('./seed');
 const { linkTrees, previewTrees } = require('./link');
-const { prepareLinkedRuntime, walkFiles, hardlinkTree, copyTree } = require('./runtime');
+const linkSource = require('./link-source');
+const runtimeState = require('./runtime-state');
+const { prepareLinkedRuntime, walkFiles, hardlinkTree, copyTree, repairRuntimeLinks } = require('./runtime');
 /*
  * 终末地「每渠道独立硬链接运行时」用的两个工具：
  *   · overlayDirectory：把渠道包原地覆盖到该渠道运行时目录上，写入前先解除硬链接；
@@ -5663,7 +5665,6 @@ async function ensureArknightsTaiwanRuntime(game, server, options = {}) {
 
 async function ensureArknightsRuntime(game, server, options = {}) {
   if (game.builtinKey !== 'arknights') return false;
-  if (!server.root || server.root.includes('VelaRuntimes')) return false;
   /*
    * Yostar 三区（EN / JP / KR）互为源：拿另一个区的安装目录当源，相同 CRC64 的文件
    * 硬链接复用（实测三区共有 1.97GiB），差异件（EN↔JP 约 1.4GB）按 Yostar 清单下载。
@@ -5679,34 +5680,75 @@ async function ensureArknightsRuntime(game, server, options = {}) {
     return ensureArknightsTaiwanRuntime(game, server, options);
   }
   if (!ARKNIGHTS_CN_CHANNELS.includes(server.channel)) return false;
-  const runtime = runtimePaths(server.root, 'arknights', server.channel, options.runtimeRoot || '');
+  const rememberedSource = runtimeState.runtimeSourceRoot(server);
+  const currentRoot = String(server.root || '');
+  const currentIsRuntime = isMihoyoRuntimeDir(currentRoot, 'arknights') || /[\\/]velaruntimes[\\/]/i.test(currentRoot);
+  const baseRoot =
+    (currentRoot && !currentIsRuntime && fs.existsSync(path.join(currentRoot, 'Arknights.exe')) && currentRoot) ||
+    (rememberedSource && fs.existsSync(path.join(rememberedSource, 'Arknights.exe')) && rememberedSource) ||
+    runtimeState.findInstallSource(game, server, {
+      executable: 'Arknights.exe',
+      channels: ARKNIGHTS_CN_CHANNELS,
+    });
+  if (!baseRoot) {
+    const existingRoot = String(server.root || '');
+    const existingExe = existingRoot ? path.join(existingRoot, 'Arknights.exe') : '';
+    const forced = options.force === true || options.forceRuntime === true;
+    if (!forced && existingExe && fs.existsSync(existingExe)) {
+      server.path = existingExe;
+      server.runtimeLinked = true;
+      return true;
+    }
+    if (forced) throw new Error('找不到原始官服 / B服安装目录，无法安全重建链接；请先在服务器管理中重新指定完整客户端目录');
+    return false;
+  }
+
+  const runtime = runtimePaths(baseRoot, 'arknights', server.channel, options.runtimeRoot || '');
   if (!runtime.sameDrive) return false;
 
   const emit = typeof options.onProgress === 'function' ? options.onProgress : () => {};
   await fsp.mkdir(runtime.target, { recursive: true });
-  const entries = await fsp.readdir(server.root, { withFileTypes: true });
-  let index = 0;
-  for (const entry of entries) {
-    /*
-     * 已生成的运行时跳过；B服 独有的两样也跳过（官服运行时里不能有它们）。
-     * 其余渠道件照常链进来：官服运行时要用它们，切 B服 时下面会先删除再覆盖
-     * —— 直接往硬链接上写会改到基础客户端的文件，所以必须先删后拷。
-     */
-    if (entry.name === '.vela-runtime' || ARKNIGHTS_BILIBILI_ONLY.includes(entry.name)) continue;
-    index += 1;
-    emit({ phase: 'link', processed: index, total: entries.length, current: `正在准备 ${entry.name}` });
-    const target = path.join(runtime.target, entry.name);
-    if (fs.existsSync(target)) continue;
-    const from = path.join(server.root, entry.name);
-    if (entry.isDirectory()) {
-      await hardlinkTree({
-        sourceRoot: from,
-        targetRoot: target,
+  const stale = runtimeState.isRuntimeStale(server);
+  const refresh = options.force === true || options.forceRuntime === true || stale;
+  const runtimeExe = path.join(runtime.target, 'Arknights.exe');
+  runtimeState.rememberRuntimeSource(server, baseRoot, runtime.target);
+  server.rootDir = baseRoot;
+
+  if (fs.existsSync(runtimeExe)) {
+    if (refresh) {
+      const repaired = await repairRuntimeLinks({
+        sourceRoot: baseRoot,
+        targetRoot: runtime.target,
         signal: options.signal,
-        onProgress: (progress) => emit({ ...progress, current: `${entry.name}\\${progress.current || ''}` }),
-      }).catch(() => {});
-    } else if (entry.isFile()) {
-      await fsp.link(from, target).catch(() => fsp.copyFile(from, target).catch(() => {}));
+        onProgress: emit,
+      });
+      writeLaunchLog?.(
+        `[arknights] ${server.channel} 链接校验：已链 ${repaired.linked}，已共享 ${repaired.alreadyLinked}，` +
+          `内容不同保留 ${repaired.different}，失败 ${repaired.errors.length}`
+      );
+    }
+  } else {
+    const entries = await fsp.readdir(baseRoot, { withFileTypes: true });
+    let index = 0;
+    for (const entry of entries) {
+      // B服专属件不能链进官服；渠道 SDK 在下面按目标渠道独立铺设。
+      if (entry.name === '.vela-runtime' || ARKNIGHTS_BILIBILI_ONLY.includes(entry.name)) continue;
+      index += 1;
+      emit({ phase: 'link', processed: index, total: entries.length, current: `正在准备 ${entry.name}` });
+      const target = path.join(runtime.target, entry.name);
+      if (fs.existsSync(target)) continue;
+      const from = path.join(baseRoot, entry.name);
+      if (entry.isDirectory()) {
+        await hardlinkTree({
+          sourceRoot: from,
+          targetRoot: target,
+          signal: options.signal,
+          copyDirs: ['U8Data', 'sdkdata'],
+          onProgress: (progress) => emit({ ...progress, current: `${entry.name}\\${progress.current || ''}` }),
+        }).catch(() => {});
+      } else if (entry.isFile()) {
+        await fsp.link(from, target).catch(() => fsp.copyFile(from, target).catch(() => {}));
+      }
     }
   }
 
@@ -5716,7 +5758,7 @@ async function ensureArknightsRuntime(game, server, options = {}) {
    * 目标渠道整包换掉：基础目录本身就是目标渠道装的就用基础目录，否则从渠道包取。
    */
   const baseIsBilibili = ARKNIGHTS_BILIBILI_ONLY.every((name) =>
-    fs.existsSync(path.join(server.root, name))
+    fs.existsSync(path.join(baseRoot, name))
   );
   if (server.channel === 'bilibili') {
     // B服 运行时里不能残留官服专属件（hgsdk.dll、sdkdata），否则会带着鹰角官方 SDK 启动
@@ -5744,7 +5786,7 @@ async function ensureArknightsRuntime(game, server, options = {}) {
     const missing = [];
     for (const name of ARKNIGHTS_BILIBILI_PAYLOAD) {
       // 基础目录本身是 B服 → 它是权威来源；否则只能从 B服渠道包取，绝不碰官服目录
-      const order = baseIsBilibili ? [server.root] : [packDir];
+      const order = baseIsBilibili ? [baseRoot] : [packDir];
       let placed = false;
       for (const sourceDir of order) {
         if (await placeArknightsChannelFile(runtime.target, sourceDir, name)) {
@@ -5803,10 +5845,13 @@ async function ensureArknightsRuntime(game, server, options = {}) {
   const executable = path.join(runtime.target, 'Arknights.exe');
   if (!fs.existsSync(executable)) return false;
   server.path = executable;
-  server.rootDir = server.root;
+  server.rootDir = baseRoot;
+  server.originalRoot = server.originalRoot || baseRoot;
   server.root = runtime.target;
   server.runtimeLinked = true;
   server.legacyRuntime = false;
+  server.incomplete = false;
+  await runtimeState.clearRuntimeStale(server);
   return true;
 }
 
@@ -12504,7 +12549,7 @@ globalThis.__hxlNeteaseWarmup = () => startNeteaseService(normalizeNeteaseBase()
     if (!isYostarTarget && !isTaiwanTarget && !ARKNIGHTS_CN_CHANNELS.includes(server.channel)) {
       throw new Error('国际服是各自独立的客户端，请直接指到它们自己的安装目录，不能用国服生成');
     }
-    let baseRoot = String(server.root || '').trim();
+    let baseRoot = runtimeState.runtimeSourceRoot(server) || String(server.root || '').trim();
     /*
      * ★ 2026-12-10 修：国服官服 / B服 共用同一个安装目录，用户通常只在「官服」那一行
      *   设了目录，切 B服 时 B服 自己那行的 root 是空的 —— 旧代码直接在这里报
@@ -12516,23 +12561,25 @@ globalThis.__hxlNeteaseWarmup = () => startNeteaseService(normalizeNeteaseBase()
      *     · 目标行没设目录时，从另一个国服渠道行继承 root
      *     · 判据用 Arknights.exe 存在（和台服、鸣潮一致），且排除 VelaRuntimes 运行时目录
      */
-    if ((isTaiwanTarget || ARKNIGHTS_CN_CHANNELS.includes(server.channel)) && !baseRoot) {
+    if (isTaiwanTarget && !baseRoot) {
       const source = (game.servers || []).find(
         (item) =>
           item.id !== server.id &&
           ARKNIGHTS_CN_CHANNELS.includes(String(item.channel || '')) &&
           item.root &&
-          !String(item.root).includes('VelaRuntimes') &&
           fs.existsSync(path.join(item.root, 'Arknights.exe'))
       );
-      if (source) {
-        baseRoot = String(source.root || '').trim();
-      } else if (isTaiwanTarget) {
-        throw new Error('还没有国服明日方舟的安装目录可以当源：先用官方启动器装一份国服，台服就能从它硬链接生成');
-      }
+      if (source) baseRoot = String(source.root || '').trim();
+      else throw new Error('还没有国服明日方舟的安装目录可以当源：先用官方启动器装一份国服，台服就能从它硬链接生成');
+    }
+    if (!isYostarTarget && !baseRoot) {
+      baseRoot = runtimeState.findInstallSource(game, server, {
+        executable: 'Arknights.exe',
+        channels: ARKNIGHTS_CN_CHANNELS,
+      });
     }
     if (!isYostarTarget && (!baseRoot || !fs.existsSync(baseRoot))) {
-      throw new Error('这个服务器还没有客户端目录，先在它那一行点“编辑”把目录指到明日方舟的安装目录（官服和B服共用一个目录，填其中一行即可）');
+      throw new Error('这个服务器还没有可用的原始客户端目录；请重新指定明日方舟安装目录（官服和B服共用一个源目录，填其中一行即可）。已有独立运行时仍可直接启动，无需为切换重复重建。');
     }
     if (isYostarTarget && !baseRoot) {
       throw new Error('这个服务器还没有客户端目录：先用「下载游戏」装一个国际服，或把目录指到已有的国际服客户端');
@@ -12563,6 +12610,8 @@ globalThis.__hxlNeteaseWarmup = () => startNeteaseService(normalizeNeteaseBase()
       };
     }
     const runtime = runtimePaths(baseRoot, 'arknights', server.channel, input?.runtimeRoot);
+    // 强制重建必须继续使用真实源；server.root 稍后会被替换成 runtime.target。
+    const runtimeSourceRoot = baseRoot;
     if (!runtime.sameDrive) {
       throw new Error(`运行时目录必须和基础客户端在同一个磁盘（${runtime.baseDrive}），请在设置里修改“运行时目录”`);
     }
@@ -12587,7 +12636,7 @@ globalThis.__hxlNeteaseWarmup = () => startNeteaseService(normalizeNeteaseBase()
      *   这里把源目录同步到 server.root，确保继承来的官服目录真正被用上。
      *   （server 只是内存对象；store.saveNow 只在成功后调用，失败不会持久化污染。）
      */
-    if (baseRoot && baseRoot !== server.root) server.root = baseRoot;
+    server.root = runtimeSourceRoot;
 
     const jobId = String(input?.jobId || crypto.randomUUID());
     const signal = createCancelSignal();
@@ -12600,6 +12649,7 @@ globalThis.__hxlNeteaseWarmup = () => startNeteaseService(normalizeNeteaseBase()
         runtimeRoot: input?.runtimeRoot,
         onProgress: emit,
         signal,
+        forceRuntime: true,
       });
       if (signal.cancelled) return { ok: false, cancelled: true };
       if (!ok) throw new Error('没有生成出运行时：这个目录里没找到 Arknights.exe，请确认选中的是明日方舟的安装目录');
