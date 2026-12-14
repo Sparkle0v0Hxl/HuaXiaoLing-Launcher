@@ -119,7 +119,7 @@ function installPredownloadIpc(ctx) {
           String(result?.scope || '') === 'launcher' || game.builtinKey === 'neverness' || base.gameKey === 'neverness';
         server.predownload = null;
         // 更新落在了真实安装目录，把链接运行时的标记清掉，下次启动自动重建
-        invalidateRuntimesAfterUpdate(game);
+        invalidateRuntimesAfterUpdate(game, server, base.installRoot);
         // 演练模式不能改写游戏真实版本号，否则卡片会挂一个官方根本没发布过的版本
         if (tag && !result?.simulated && !launcherOnly) {
           game.version = tag;

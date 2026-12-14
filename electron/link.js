@@ -166,17 +166,48 @@ async function sameInode(a, b) {
 }
 
 async function replaceWithLink(source, target) {
-  const tmp = `${target}.hxlink-${process.pid}-${Date.now()}`;
+  const stamp = `${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const tmp = `${target}.hxlink-${stamp}`;
+  const backup = `${target}.hxold-${stamp}`;
   await fsp.link(source, tmp);
+
+  /*
+   * Windows 的 rename 不能覆盖已存在的文件（常见 EPERM/EEXIST），Linux 可以。
+   * 旧实现直接 rename(tmp, target)，于是 Windows 上每一个待合并的已有文件都会
+   * 失败；异常被 linkTrees 逐文件跳过，界面却仍可能显示“完成”。
+   *
+   * 先把旧路径改名到同卷备份，再把新链接 rename 到正式路径。第二步失败时把
+   * 备份改回去，避免“旧文件已删、新链接没就位”。只有完整 SHA-256 校验相同的
+   * 文件才会走到这里，所以备份清理不会删掉不同内容；清理失败只留临时文件并
+   * 记录警告，不把已经成功的链接误报成失败。
+   */
+  let oldMoved = false;
+  try {
+    await fsp.rename(target, backup);
+    oldMoved = true;
+  } catch (error) {
+    if (error?.code !== 'ENOENT') {
+      await fsp.rm(tmp, { force: true }).catch(() => {});
+      throw error;
+    }
+  }
+
   try {
     await fsp.rename(tmp, target);
   } catch (error) {
-    try {
-      await fsp.unlink(tmp);
-    } catch {
-      /* ignore */
+    if (oldMoved) {
+      await fsp.rename(backup, target).catch(() => {});
     }
+    await fsp.rm(tmp, { force: true }).catch(() => {});
     throw error;
+  }
+
+  if (oldMoved) {
+    try {
+      await fsp.rm(backup, { force: true, maxRetries: 3, retryDelay: 100 });
+    } catch (error) {
+      console.warn(`[link] 旧文件备份清理失败：${backup}（${error?.message || error}）`);
+    }
   }
 }
 
@@ -203,7 +234,7 @@ function resolveRoots(sourceRoot, targetRoot) {
   return { sourceRoot, targetRoot };
 }
 
-async function buildCandidates(sourceRoot, targetRoot, signal) {
+async function buildCandidates(sourceRoot, targetRoot, signal, skipFile = null) {
   const sourceFiles = await collectFiles(sourceRoot, signal);
   const sourceMap = new Map(sourceFiles.map((file) => [file.rel.toLowerCase(), file]));
   const targetFiles = await collectFiles(targetRoot, signal);
@@ -221,6 +252,7 @@ async function buildCandidates(sourceRoot, targetRoot, signal) {
       targetOnlyBytes += target.size;
       continue;
     }
+    if (typeof skipFile === 'function' && skipFile(target.rel)) continue;
     if (source.size !== target.size) {
       sizeMismatch += 1;
       continue;
@@ -254,6 +286,7 @@ async function previewTrees({
   mode = 'full',
   onProgress = () => {},
   signal = createCancelSignal(),
+  skipFile = null,
 }) {
   const roots = resolveRoots(sourceRoot, targetRoot);
   const sourceStat = await fsp.stat(roots.sourceRoot);
@@ -263,7 +296,7 @@ async function previewTrees({
   }
 
   onProgress({ phase: 'scan', processed: 0, total: 0, current: '正在扫描两个客户端…' });
-  const { candidates, stats } = await buildCandidates(roots.sourceRoot, roots.targetRoot, signal);
+  const { candidates, stats } = await buildCandidates(roots.sourceRoot, roots.targetRoot, signal, skipFile);
 
   const total = candidates.length;
   let processed = 0;
@@ -365,6 +398,7 @@ async function linkTrees({
   mode = 'full',
   onProgress = () => {},
   signal = createCancelSignal(),
+  skipFile = null,
 }) {
   const roots = resolveRoots(sourceRoot, targetRoot);
   const sourceStat = await fsp.stat(roots.sourceRoot);
@@ -373,7 +407,7 @@ async function linkTrees({
     throw new Error('源目录或目标目录不存在');
   }
 
-  const { candidates } = await buildCandidates(roots.sourceRoot, roots.targetRoot, signal);
+  const { candidates } = await buildCandidates(roots.sourceRoot, roots.targetRoot, signal, skipFile);
 
   const total = candidates.length;
   let processed = 0;

@@ -173,7 +173,9 @@ const { purgeLegacyChunkCache } = require('./cache-purge');
 const hgBackgrounds = require('./hg-backgrounds');
 const { ensureSeedData } = require('./seed');
 const { linkTrees, previewTrees } = require('./link');
-const { prepareLinkedRuntime, walkFiles, hardlinkTree, copyTree } = require('./runtime');
+const linkSource = require('./link-source');
+const runtimeState = require('./runtime-state');
+const { prepareLinkedRuntime, walkFiles, hardlinkTree, copyTree, repairRuntimeLinks } = require('./runtime');
 /*
  * 终末地「每渠道独立硬链接运行时」用的两个工具：
  *   · overlayDirectory：把渠道包原地覆盖到该渠道运行时目录上，写入前先解除硬链接；
@@ -182,6 +184,17 @@ const { prepareLinkedRuntime, walkFiles, hardlinkTree, copyTree } = require('./r
  * 会在整树重建时把旧目录的 Persistent（用户下好的语音包）整体搬过去，不会丢下载内容。
  */
 const { overlayDirectory, mustCopyNotLink, breakSharedPersistentState, recordPlacedFiles, recordPlacedFilesAsync } = require('./runtime');
+
+/** 源客户端更新后，重连目标运行时里内容仍相同、但已断开的只读链接。 */
+async function repairStaleServerLinks(server, onProgress = () => {}) {
+  if (!server || !runtimeState.isRuntimeStale(server)) return null;
+  const sourceRoot = runtimeState.runtimeSourceRoot(server);
+  const targetRoot = String(server.root || '');
+  if (!sourceRoot || !targetRoot || path.resolve(sourceRoot) === path.resolve(targetRoot)) return null;
+  const result = await repairRuntimeLinks({ sourceRoot, targetRoot, onProgress });
+  if (!result.errors.length) await runtimeState.clearRuntimeStale(server);
+  return result;
+}
 const gameFileDb = require('./game-file-db');
 /*
  * 运行时目录「搬家自愈」（2026-12-10）。
@@ -5526,15 +5539,17 @@ async function placeArknightsChannelFile(runtime, sourceDir, name) {
   const target = path.join(runtime, ...segments);
   const from = path.join(sourceDir, ...segments);
   if (!fs.existsSync(from)) return false;
-  if (fs.existsSync(target)) {
-    // 目标多半是从基础客户端硬链接过来的；删不动就跳过这一件，别把整个运行时生成带崩
-    await fsp
-      .rm(target, { recursive: true, force: true, maxRetries: 4, retryDelay: 150 })
-      .catch(() => {});
-  }
   const stat = await fsp.stat(from);
-  if (stat.isDirectory()) await copyTree(from, target).catch(() => {});
-  else await fsp.copyFile(from, target).catch(() => {});
+  if (stat.isDirectory()) {
+    if (fs.existsSync(target)) {
+      // 删除失败必须显式报错；留着旧文件再 copyTree 可能沿旧硬链接写穿。
+      await fsp.rm(target, { recursive: true, force: true, maxRetries: 4, retryDelay: 150 });
+    }
+    await copyTree(from, target);
+  } else {
+    // 渠道件必须是独立副本。临时文件 + 改名替换，绝不直接截断已有硬链接。
+    await linkSource.placeReusedFile(from, target, { forceCopy: true });
+  }
   return true;
 }
 
@@ -5713,7 +5728,6 @@ async function ensureArknightsTaiwanRuntime(game, server, options = {}) {
 
 async function ensureArknightsRuntime(game, server, options = {}) {
   if (game.builtinKey !== 'arknights') return false;
-  if (!server.root || server.root.includes('VelaRuntimes')) return false;
   /*
    * Yostar 三区（EN / JP / KR）互为源：拿另一个区的安装目录当源，相同 CRC64 的文件
    * 硬链接复用（实测三区共有 1.97GiB），差异件（EN↔JP 约 1.4GB）按 Yostar 清单下载。
@@ -5729,34 +5743,75 @@ async function ensureArknightsRuntime(game, server, options = {}) {
     return ensureArknightsTaiwanRuntime(game, server, options);
   }
   if (!ARKNIGHTS_CN_CHANNELS.includes(server.channel)) return false;
-  const runtime = runtimePaths(server.root, 'arknights', server.channel, options.runtimeRoot || '');
+  const rememberedSource = runtimeState.runtimeSourceRoot(server);
+  const currentRoot = String(server.root || '');
+  const currentIsRuntime = isMihoyoRuntimeDir(currentRoot, 'arknights') || /[\\/]velaruntimes[\\/]/i.test(currentRoot);
+  const baseRoot =
+    (currentRoot && !currentIsRuntime && fs.existsSync(path.join(currentRoot, 'Arknights.exe')) && currentRoot) ||
+    (rememberedSource && fs.existsSync(path.join(rememberedSource, 'Arknights.exe')) && rememberedSource) ||
+    runtimeState.findInstallSource(game, server, {
+      executable: 'Arknights.exe',
+      channels: ARKNIGHTS_CN_CHANNELS,
+    });
+  if (!baseRoot) {
+    const existingRoot = String(server.root || '');
+    const existingExe = existingRoot ? path.join(existingRoot, 'Arknights.exe') : '';
+    const forced = options.force === true || options.forceRuntime === true;
+    if (!forced && existingExe && fs.existsSync(existingExe)) {
+      server.path = existingExe;
+      server.runtimeLinked = true;
+      return true;
+    }
+    if (forced) throw new Error('找不到原始官服 / B服安装目录，无法安全重建链接；请先在服务器管理中重新指定完整客户端目录');
+    return false;
+  }
+
+  const runtime = runtimePaths(baseRoot, 'arknights', server.channel, options.runtimeRoot || '');
   if (!runtime.sameDrive) return false;
 
   const emit = typeof options.onProgress === 'function' ? options.onProgress : () => {};
   await fsp.mkdir(runtime.target, { recursive: true });
-  const entries = await fsp.readdir(server.root, { withFileTypes: true });
-  let index = 0;
-  for (const entry of entries) {
-    /*
-     * 已生成的运行时跳过；B服 独有的两样也跳过（官服运行时里不能有它们）。
-     * 其余渠道件照常链进来：官服运行时要用它们，切 B服 时下面会先删除再覆盖
-     * —— 直接往硬链接上写会改到基础客户端的文件，所以必须先删后拷。
-     */
-    if (entry.name === '.vela-runtime' || ARKNIGHTS_BILIBILI_ONLY.includes(entry.name)) continue;
-    index += 1;
-    emit({ phase: 'link', processed: index, total: entries.length, current: `正在准备 ${entry.name}` });
-    const target = path.join(runtime.target, entry.name);
-    if (fs.existsSync(target)) continue;
-    const from = path.join(server.root, entry.name);
-    if (entry.isDirectory()) {
-      await hardlinkTree({
-        sourceRoot: from,
-        targetRoot: target,
+  const stale = runtimeState.isRuntimeStale(server);
+  const refresh = options.force === true || options.forceRuntime === true || stale;
+  const runtimeExe = path.join(runtime.target, 'Arknights.exe');
+  runtimeState.rememberRuntimeSource(server, baseRoot, runtime.target);
+  server.rootDir = baseRoot;
+
+  if (fs.existsSync(runtimeExe)) {
+    if (refresh) {
+      const repaired = await repairRuntimeLinks({
+        sourceRoot: baseRoot,
+        targetRoot: runtime.target,
         signal: options.signal,
-        onProgress: (progress) => emit({ ...progress, current: `${entry.name}\\${progress.current || ''}` }),
-      }).catch(() => {});
-    } else if (entry.isFile()) {
-      await fsp.link(from, target).catch(() => fsp.copyFile(from, target).catch(() => {}));
+        onProgress: emit,
+      });
+      writeLaunchLog?.(
+        `[arknights] ${server.channel} 链接校验：已链 ${repaired.linked}，已共享 ${repaired.alreadyLinked}，` +
+          `内容不同保留 ${repaired.different}，失败 ${repaired.errors.length}`
+      );
+    }
+  } else {
+    const entries = await fsp.readdir(baseRoot, { withFileTypes: true });
+    let index = 0;
+    for (const entry of entries) {
+      // B服专属件不能链进官服；渠道 SDK 在下面按目标渠道独立铺设。
+      if (entry.name === '.vela-runtime' || ARKNIGHTS_BILIBILI_ONLY.includes(entry.name)) continue;
+      index += 1;
+      emit({ phase: 'link', processed: index, total: entries.length, current: `正在准备 ${entry.name}` });
+      const target = path.join(runtime.target, entry.name);
+      if (fs.existsSync(target)) continue;
+      const from = path.join(baseRoot, entry.name);
+      if (entry.isDirectory()) {
+        await hardlinkTree({
+          sourceRoot: from,
+          targetRoot: target,
+          signal: options.signal,
+          copyDirs: ['U8Data', 'sdkdata'],
+          onProgress: (progress) => emit({ ...progress, current: `${entry.name}\\${progress.current || ''}` }),
+        }).catch(() => {});
+      } else if (entry.isFile()) {
+        await fsp.link(from, target).catch(() => fsp.copyFile(from, target).catch(() => {}));
+      }
     }
   }
 
@@ -5766,7 +5821,7 @@ async function ensureArknightsRuntime(game, server, options = {}) {
    * 目标渠道整包换掉：基础目录本身就是目标渠道装的就用基础目录，否则从渠道包取。
    */
   const baseIsBilibili = ARKNIGHTS_BILIBILI_ONLY.every((name) =>
-    fs.existsSync(path.join(server.root, name))
+    fs.existsSync(path.join(baseRoot, name))
   );
   if (server.channel === 'bilibili') {
     // B服 运行时里不能残留官服专属件（hgsdk.dll、sdkdata），否则会带着鹰角官方 SDK 启动
@@ -5794,7 +5849,7 @@ async function ensureArknightsRuntime(game, server, options = {}) {
     const missing = [];
     for (const name of ARKNIGHTS_BILIBILI_PAYLOAD) {
       // 基础目录本身是 B服 → 它是权威来源；否则只能从 B服渠道包取，绝不碰官服目录
-      const order = baseIsBilibili ? [server.root] : [packDir];
+      const order = baseIsBilibili ? [baseRoot] : [packDir];
       let placed = false;
       for (const sourceDir of order) {
         if (await placeArknightsChannelFile(runtime.target, sourceDir, name)) {
@@ -5853,10 +5908,13 @@ async function ensureArknightsRuntime(game, server, options = {}) {
   const executable = path.join(runtime.target, 'Arknights.exe');
   if (!fs.existsSync(executable)) return false;
   server.path = executable;
-  server.rootDir = server.root;
+  server.rootDir = baseRoot;
+  server.originalRoot = server.originalRoot || baseRoot;
   server.root = runtime.target;
   server.runtimeLinked = true;
   server.legacyRuntime = false;
+  server.incomplete = false;
+  await runtimeState.clearRuntimeStale(server);
   return true;
 }
 
@@ -5907,24 +5965,61 @@ async function ensureKuroRuntime(game, server, options = {}) {
     })();
   if (alreadyInstalled) return false;
 
-  // 先找「另一个渠道」的完整客户端当源：官服 / B服 / WeGame 任意互相为源
-  // 国际服差异太大排除。
-  const candidates = (game.servers || []).filter(
-    (item) =>
-      ['official', 'bilibili'].includes(String(item.channel || '')) &&
-      item.channel !== channel &&
-      item.root &&
-      !String(item.root).includes('VelaRuntimes') &&
-      wuwaExeAt(item.root)
-  );
+  const rememberedSource = runtimeState.runtimeSourceRoot(server);
+  const existingRuntimeExe = wuwaExeAt(server.root || '');
+  const existingChannel = existingRuntimeExe ? await kuroPacks.detectChannelOf(server.root).catch(() => '') : '';
+  const runtimeLike = server.runtimeLinked === true || /[\\/]velaruntimes[\\/]/i.test(String(server.root || ''));
+  const forced = options.force === true || options.forceRuntime === true;
+
+  // 二次切换：自己的独立运行时仍健康且没有更新/重建标记时直接复用。
+  if (
+    !forced &&
+    existingRuntimeExe &&
+    runtimeLike &&
+    existingChannel === channel &&
+    !runtimeState.isRuntimeStale(server)
+  ) {
+    if (rememberedSource) server.rootDir = rememberedSource;
+    server.runtimeLinked = true;
+    return true;
+  }
+
+  // 先找真实安装目录当源：本行记忆优先，其次其它官/B 服行与 WeGame。
+  const candidates = [];
+  const addCandidate = (item) => {
+    const root = item?.root || item;
+    if (!root || !wuwaExeAt(root)) return;
+    if (runtimeLike && path.resolve(root).toLowerCase() === path.resolve(server.root).toLowerCase()) return;
+    if (candidates.some((x) => path.resolve(x.root).toLowerCase() === path.resolve(root).toLowerCase())) return;
+    candidates.push(item?.root ? item : { ...item, root });
+  };
+  if (rememberedSource) addCandidate({ channel, root: rememberedSource, name: '原始安装目录' });
+  for (const item of game.servers || []) {
+    if (!['official', 'bilibili'].includes(String(item.channel || ''))) continue;
+    if (item.id === server.id) {
+      // 本行仍指着真实安装目录时，也允许拿它做修复/刷新源。
+      if (!runtimeLike) addCandidate(item);
+      continue;
+    }
+    const remembered = runtimeState.runtimeSourceRoot(item);
+    if (remembered && wuwaExeAt(remembered)) addCandidate({ ...item, root: remembered });
+    if (item.root && !/[\\/]velaruntimes[\\/]/i.test(item.root)) addCandidate(item);
+  }
   const wegameRoot = findWeGameWuwaRoot();
   if (wegameRoot && wuwaExeAt(wegameRoot)) {
-    candidates.push({ channel: 'wegame', root: wegameRoot, name: 'WeGame 版', isWeGame: true });
+    addCandidate({ channel: 'wegame', root: wegameRoot, name: 'WeGame 版', isWeGame: true });
   }
+
   if (!candidates.length) {
+    // 源已卸载但运行时还在：普通切换不应被“找不到源”卡住。强制重建才需要源。
+    if (existingRuntimeExe && !forced) {
+      server.path = existingRuntimeExe;
+      server.runtimeLinked = true;
+      return true;
+    }
     emit({
       phase: 'error',
-      current: `还没有另一个鸣潮渠道的安装目录可以当源（需要官服、B服 或 WeGame 的完整客户端）。请先用「下载游戏」或官方启动器装一个，再回来生成${channel === 'bilibili' ? 'B服' : '官服'}运行时。`,
+      current: `还没有可用的鸣潮原始安装目录（需要官服、B服 或 WeGame 的完整客户端）。请先用「下载游戏」或官方启动器装一个，再回来生成${channel === 'bilibili' ? 'B服' : '官服'}运行时。`,
     });
     return false;
   }
@@ -5932,26 +6027,26 @@ async function ensureKuroRuntime(game, server, options = {}) {
   candidates.sort((a, b) => (a.isWeGame ? 1 : 0) - (b.isWeGame ? 1 : 0));
 
   // 未配置的渠道没有自己的 root，就拿「源」的盘算运行时目录（runtimePaths 只关心同盘）。
-  const baseRoot =
-    server.root && !String(server.root).includes('VelaRuntimes') ? server.root : candidates[0].root;
+  const baseRoot = candidates[0].root;
   const runtime = runtimePaths(baseRoot, 'wutheringwaves', channel, options.runtimeRoot || '');
   if (!runtime.sameDrive) return false;
   await fsp.mkdir(runtime.target, { recursive: true });
 
   // 目标运行时已经是目标渠道的完整客户端（我方元数据可信）→ 直接沿用
-  const existingChannel = await kuroPacks.detectChannelOf(runtime.target).catch(() => '');
+  const targetChannel = await kuroPacks.detectChannelOf(runtime.target).catch(() => '');
   const runtimeExe = wuwaExeAt(runtime.target);
-  if (existingChannel === channel && runtimeExe) {
+  if (targetChannel === channel && runtimeExe && !runtimeState.isRuntimeStale(server) && !forced) {
+    runtimeState.rememberRuntimeSource(server, baseRoot, runtime.target);
     server.path = runtimeExe;
-    server.rootDir = server.root;
+    server.rootDir = baseRoot;
     server.root = runtime.target;
     server.runtimeLinked = true;
     server.legacyRuntime = false;
     return true;
   }
   // 现有运行时若是别的渠道，也是一份完整客户端，可以当源（避免又去动别的安装目录）
-  if (existingChannel && existingChannel !== channel && runtimeExe) {
-    candidates.push({ channel: existingChannel, root: runtime.target, name: `现有运行时（${existingChannel}）` });
+  if (targetChannel && targetChannel !== channel && runtimeExe) {
+    candidates.push({ channel: targetChannel, root: runtime.target, name: `现有运行时（${targetChannel}）` });
   }
   const source = candidates[0];
 
@@ -5969,10 +6064,14 @@ async function ensureKuroRuntime(game, server, options = {}) {
   server.path =
     wuwaExeAt(runtime.target) ||
     path.join(runtime.target, 'Client', 'Binaries', 'Win64', result.executable || 'Client-Win64-Shipping.exe');
-  server.rootDir = server.root;
+  runtimeState.rememberRuntimeSource(server, source.root, runtime.target);
+  server.rootDir = source.root;
+  server.originalRoot = source.root;
   server.root = runtime.target;
   server.runtimeLinked = true;
   server.legacyRuntime = false;
+  server.incomplete = false;
+  await runtimeState.clearRuntimeStale(server);
   emit({
     phase: 'done',
     processed: 1,
@@ -11326,6 +11425,7 @@ function installIpc() {
     autoClickNtePredownload,
     autoClickNteStart,
     wuwaLaunch,
+    repairStaleServerLinks,
   });
 
   installEndfieldIpc({ BrowserWindow, win, targetExists, send, pushState, writeLaunchLog, updateEndfieldGame, externalLinkSources, endfieldPackWritableRoot, ENDFIELD_PACK_NAMES, updateEndfieldPacks, refreshPackChannels, describePackUsage, ARKNIGHTS_PACK_DIRS, ENDFIELD_PACK_DIRS, builtinPackRoot, dirSize, refreshArknightsPackChannels, channelPackStatus, downloadChannelPack, cancelChannelPack, ARKNIGHTS_PACK_CHANNELS, channelPackSpec, endfieldPackCandidateRoots, channelPackReady, getStore: () => store, getRunning: () => running, invalidateRuntimesAfterUpdate });
@@ -11814,14 +11914,28 @@ globalThis.__hxlNeteaseWarmup = () => startNeteaseService(normalizeNeteaseBase()
      * 基础客户端：官服 / B服 / WeGame 任意互相为源。
      * 国际服差异太大排除（kuro-packs.js 的 buildCrossRuntime 也会拒）。
      */
-    const candidates = (game.servers || []).filter(
-      (item) =>
+    const candidates = [];
+    const rememberedSource = runtimeState.runtimeSourceRoot(server);
+    if (rememberedSource && wuwaExeAt(rememberedSource)) {
+      candidates.push({ channel, root: rememberedSource, name: '原始安装目录' });
+    }
+    for (const item of game.servers || []) {
+      if (
         ['official', 'bilibili'].includes(String(item.channel || '')) &&
         item.channel !== channel &&
         item.root &&
-        !String(item.root).includes('VelaRuntimes') &&
-        wuwaExeAt(item.root)
-    );
+        !/[\\/]velaruntimes[\\/]/i.test(item.root) &&
+        wuwaExeAt(item.root) &&
+        !candidates.some((x) => path.resolve(x.root).toLowerCase() === path.resolve(item.root).toLowerCase())
+      ) {
+        candidates.push(item);
+      }
+      const remembered = runtimeState.runtimeSourceRoot(item);
+      if (remembered && wuwaExeAt(remembered) &&
+          !candidates.some((x) => path.resolve(x.root).toLowerCase() === path.resolve(remembered).toLowerCase())) {
+        candidates.push({ ...item, root: remembered });
+      }
+    }
     const wegameRoot = findWeGameWuwaRoot();
     if (wegameRoot && wuwaExeAt(wegameRoot)) {
       candidates.push({ channel: 'wegame', root: wegameRoot, name: 'WeGame 版', isWeGame: true });
@@ -11837,6 +11951,7 @@ globalThis.__hxlNeteaseWarmup = () => startNeteaseService(normalizeNeteaseBase()
     candidates.sort((a, b) => (a.isWeGame ? 1 : 0) - (b.isWeGame ? 1 : 0));
 
     const baseRoot = candidates[0].root;
+    const runtimeSourceRoot = baseRoot;
     const runtime = runtimePaths(baseRoot, 'wutheringwaves', channel, input?.runtimeRoot);
     if (!runtime.sameDrive) {
       throw new Error(`运行时目录必须和基础客户端在同一个磁盘（${runtime.baseDrive}），请在设置里修改“运行时目录”`);
@@ -11899,11 +12014,14 @@ globalThis.__hxlNeteaseWarmup = () => startNeteaseService(normalizeNeteaseBase()
         wuwaExeAt(runtime.target) ||
         path.join(runtime.target, 'Client', 'Binaries', 'Win64', result.executable || 'Client-Win64-Shipping.exe');
       server.path = exe;
-      server.rootDir = server.root;
+      runtimeState.rememberRuntimeSource(server, runtimeSourceRoot, runtime.target);
+      server.rootDir = runtimeSourceRoot;
+      server.originalRoot = runtimeSourceRoot;
       server.root = runtime.target;
       server.runtimeLinked = true;
       server.legacyRuntime = false;
       server.incomplete = false;
+      await runtimeState.clearRuntimeStale(server);
       game.activeServerId = server.id;
       game.target = exe;
       game.workDir = runtime.target;
@@ -12438,8 +12556,9 @@ globalThis.__hxlNeteaseWarmup = () => startNeteaseService(normalizeNeteaseBase()
     };
     collectTarget('');
 
-    /* 源里有、目标没有 → 缺失 */
+    /* 源里有、目标没有 → 缺失；渠道态/可写文件绝不从另一渠道补。 */
     for (const [keyLower, info] of sourceIndex) {
+      if (mustCopyNotLink(info.rel) || /(^|[\\/])(mj_sdk|blplatform64|u8data|sdkdata)([\\/]|$)/i.test(info.rel)) continue;
       if (!targetFiles.some((f) => f.toLowerCase() === keyLower)) missing.push(info.rel);
     }
 
@@ -12463,8 +12582,8 @@ globalThis.__hxlNeteaseWarmup = () => startNeteaseService(normalizeNeteaseBase()
         continue;
       }
       const src = sourceIndex.get(rel.toLowerCase());
-      if (!src) {
-        /* 源里没有：可能是渠道独有文件（B服的渠道件），原样保留 */
+      if (!src || mustCopyNotLink(rel) || /(^|[\\/])(mj_sdk|blplatform64|u8data|sdkdata)([\\/]|$)/i.test(rel)) {
+        /* 源里没有或属于渠道态：可能是渠道独有文件，原样保留 */
         good.push(rel);
         continue;
       }
@@ -12903,7 +13022,7 @@ globalThis.__hxlNeteaseWarmup = () => startNeteaseService(normalizeNeteaseBase()
     if (!isYostarTarget && !isTaiwanTarget && !ARKNIGHTS_CN_CHANNELS.includes(server.channel)) {
       throw new Error('国际服是各自独立的客户端，请直接指到它们自己的安装目录，不能用国服生成');
     }
-    let baseRoot = String(server.root || '').trim();
+    let baseRoot = runtimeState.runtimeSourceRoot(server) || String(server.root || '').trim();
     /*
      * ★ 2026-12-10 修：国服官服 / B服 共用同一个安装目录，用户通常只在「官服」那一行
      *   设了目录，切 B服 时 B服 自己那行的 root 是空的 —— 旧代码直接在这里报
@@ -12915,23 +13034,25 @@ globalThis.__hxlNeteaseWarmup = () => startNeteaseService(normalizeNeteaseBase()
      *     · 目标行没设目录时，从另一个国服渠道行继承 root
      *     · 判据用 Arknights.exe 存在（和台服、鸣潮一致），且排除 VelaRuntimes 运行时目录
      */
-    if ((isTaiwanTarget || ARKNIGHTS_CN_CHANNELS.includes(server.channel)) && !baseRoot) {
+    if (isTaiwanTarget && !baseRoot) {
       const source = (game.servers || []).find(
         (item) =>
           item.id !== server.id &&
           ARKNIGHTS_CN_CHANNELS.includes(String(item.channel || '')) &&
           item.root &&
-          !String(item.root).includes('VelaRuntimes') &&
           fs.existsSync(path.join(item.root, 'Arknights.exe'))
       );
-      if (source) {
-        baseRoot = String(source.root || '').trim();
-      } else if (isTaiwanTarget) {
-        throw new Error('还没有国服明日方舟的安装目录可以当源：先用官方启动器装一份国服，台服就能从它硬链接生成');
-      }
+      if (source) baseRoot = String(source.root || '').trim();
+      else throw new Error('还没有国服明日方舟的安装目录可以当源：先用官方启动器装一份国服，台服就能从它硬链接生成');
+    }
+    if (!isYostarTarget && !baseRoot) {
+      baseRoot = runtimeState.findInstallSource(game, server, {
+        executable: 'Arknights.exe',
+        channels: ARKNIGHTS_CN_CHANNELS,
+      });
     }
     if (!isYostarTarget && (!baseRoot || !fs.existsSync(baseRoot))) {
-      throw new Error('这个服务器还没有客户端目录，先在它那一行点“编辑”把目录指到明日方舟的安装目录（官服和B服共用一个目录，填其中一行即可）');
+      throw new Error('这个服务器还没有可用的原始客户端目录；请重新指定明日方舟安装目录（官服和B服共用一个源目录，填其中一行即可）。已有独立运行时仍可直接启动，无需为切换重复重建。');
     }
     if (isYostarTarget && !baseRoot) {
       throw new Error('这个服务器还没有客户端目录：先用「下载游戏」装一个国际服，或把目录指到已有的国际服客户端');
@@ -12962,6 +13083,8 @@ globalThis.__hxlNeteaseWarmup = () => startNeteaseService(normalizeNeteaseBase()
       };
     }
     const runtime = runtimePaths(baseRoot, 'arknights', server.channel, input?.runtimeRoot);
+    // 强制重建必须继续使用真实源；server.root 稍后会被替换成 runtime.target。
+    const runtimeSourceRoot = baseRoot;
     if (!runtime.sameDrive) {
       throw new Error(`运行时目录必须和基础客户端在同一个磁盘（${runtime.baseDrive}），请在设置里修改“运行时目录”`);
     }
@@ -12986,7 +13109,7 @@ globalThis.__hxlNeteaseWarmup = () => startNeteaseService(normalizeNeteaseBase()
      *   这里把源目录同步到 server.root，确保继承来的官服目录真正被用上。
      *   （server 只是内存对象；store.saveNow 只在成功后调用，失败不会持久化污染。）
      */
-    if (baseRoot && baseRoot !== server.root) server.root = baseRoot;
+    server.root = runtimeSourceRoot;
 
     const jobId = String(input?.jobId || crypto.randomUUID());
     const signal = createCancelSignal();
@@ -12999,6 +13122,7 @@ globalThis.__hxlNeteaseWarmup = () => startNeteaseService(normalizeNeteaseBase()
         runtimeRoot: input?.runtimeRoot,
         onProgress: emit,
         signal,
+        forceRuntime: true,
       });
       if (signal.cancelled) return { ok: false, cancelled: true };
       if (!ok) throw new Error('没有生成出运行时：这个目录里没找到 Arknights.exe，请确认选中的是明日方舟的安装目录');
@@ -13344,7 +13468,7 @@ globalThis.__hxlNeteaseWarmup = () => startNeteaseService(normalizeNeteaseBase()
    * 所以这里触发整树重建是安全的、不会丢下载内容。
    * 标记文件本身保留（不删），免得 publicGame 一时认不出这是运行时目录而误标红。
    */
-  function invalidateRuntimesAfterUpdate(game) {
+  function invalidateRuntimesAfterUpdate(game, updatedServer = null, updatedRoot = '') {
     for (const server of game.servers || []) {
       for (const dir of [server.root, server.originalRoot]) {
         if (!dir) continue;
@@ -13354,6 +13478,18 @@ globalThis.__hxlNeteaseWarmup = () => startNeteaseService(normalizeNeteaseBase()
           writeEndfieldRuntimeMarker(dir, { ...marker, base: '', updatedAt: new Date().toISOString() });
         }
       }
+    }
+    /*
+     * 方舟 / 鸣潮没有终末地的 baseSignature。更新真实安装目录后，只给“明确由
+     * 这份目录生成”的其它运行时写待刷新标记。不能按游戏全局失效：官服更新到
+     * 新版本后，B服可能仍是旧版本，直接覆盖会造成跨版本混合；刷新阶段也只
+     * 重连内容完全相同的只读文件，差异件留给目标渠道自己的清单/渠道包。
+     */
+    const supportsLinkAudit =
+      ['arknights', 'wutheringwaves'].includes(game.builtinKey) ||
+      (game.builtinKey !== 'endfield' && gameRegistry.supports('sophonRuntime', game.builtinKey));
+    if (updatedServer && supportsLinkAudit) {
+      runtimeState.markOtherRuntimesStale(game, updatedServer, 'source updated', updatedRoot);
     }
   }
 

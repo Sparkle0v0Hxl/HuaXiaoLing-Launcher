@@ -366,6 +366,7 @@ function installGamesIpc(ctx) {
     listRunningImages, activateWindowByImage, clearNteLingeringLauncher, splitArgs,
     startWithShellExecute, spawn, trackGameProcess, autoClickNtePredownload, autoClickNteStart,
     wuwaLaunch,
+    repairStaleServerLinks,
   } = ctx;
 
     ipcMain.handle('game:notices', async (_event, gameId) => {
@@ -493,7 +494,7 @@ function installGamesIpc(ctx) {
           linkSources: externalLinkSources(game, server, server.root),
           onProgress: (progress) => send('repair:progress', progress),
         });
-        if (result?.ok && !result?.skipped) invalidateRuntimesAfterUpdate(game);
+        if (result?.ok && !result?.skipped) invalidateRuntimesAfterUpdate(game, server, server.root);
         if (result?.ok) await gameHeat.healAfterUpdate({ gameKey: key, root: server.root, onLog: writeLaunchLog });
         if (result?.ok) await auditRuntimesAfterRepair(game, key, send, writeLaunchLog);
         return result;
@@ -523,7 +524,7 @@ function installGamesIpc(ctx) {
             game.version = tag;
             game.versionName = tag;
           }
-          invalidateRuntimesAfterUpdate(game);
+          invalidateRuntimesAfterUpdate(game, server, predownload.kuroInstallRoot(server));
           await getStore().saveNow();
           pushState(true);
           await gameHeat.healAfterUpdate({ gameKey: key, root: server.root, onLog: writeLaunchLog });
@@ -572,8 +573,8 @@ function installGamesIpc(ctx) {
         game.lastOfficialSync = Date.now();
         await getStore().saveNow();
         pushState(true);
-        // 修复换了本体文件，链接运行时若有标记也应失效（非终末地当前为 no-op）
-        invalidateRuntimesAfterUpdate(game);
+        // 修复换了本体文件：标记由该真实目录生成的运行时，下次切服做链接校验。
+        invalidateRuntimesAfterUpdate(game, server, server.root);
         /* 米哈游三款有内建版本自愈（archive:false），这里调用是安全的空操作；
            将来若要接管它们的热更层，只需改 HEAT_PROFILES 一处 */
         await gameHeat.healAfterUpdate({ gameKey: key, root: server.root, onLog: writeLaunchLog });
@@ -1160,6 +1161,21 @@ function installGamesIpc(ctx) {
           writeLaunchLog(
             'launch ' + id + ': 蓝色星原直启 channel=' + channel + '（不继承官方登录态，需在游戏内登录）'
           );
+        }
+      }
+      if (typeof repairStaleServerLinks === 'function' && selectedServer && game.builtinKey !== 'endfield') {
+        try {
+          const repaired = await repairStaleServerLinks(selectedServer, (progress) =>
+            send('endfield:progress', { ...progress, serverName: selectedServer.name })
+          );
+          if (repaired) {
+            writeLaunchLog(
+              `launch ${id}: 链接校验已重连 ${repaired.linked} 个，内容不同保留 ${repaired.different} 个，` +
+                `失败 ${repaired.errors.length} 个`
+            );
+          }
+        } catch (error) {
+          writeLaunchLog(`launch ${id}: 更新后链接校验失败：${error.message}`);
         }
       }
       if (game.builtinKey === 'endfield' && !getRunning().has(id)) {

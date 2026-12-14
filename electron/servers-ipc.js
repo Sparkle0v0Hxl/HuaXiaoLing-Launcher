@@ -16,6 +16,7 @@ const { createCancelSignal } = require('./cancel-signal');
 const gameChannels = require('./game-channels');
 const gameRegistry = require('./game-registry');
 const silverDetect = require('./silver-detect');
+const runtimeState = require('./runtime-state');
 
 /*
  * 渠道体检（2026-11-16 报障）：只有这几款米哈游游戏的客户端目录里带 config.ini
@@ -75,7 +76,7 @@ function installServersIpc(ctx) {
   const {
     fsp, ensureServers, publicGame, pruneStaleRunning, runtimePaths, sophonJobs,
     prepareSophon, prepareBilibiliRuntime, prepareGenshinPackRuntime,
-    yostarPacks, kuroPacks, linkTrees, previewTrees,
+    yostarPacks, kuroPacks, linkTrees, previewTrees, repairRuntimeLinks,
     findSevenZip, downloadAndExtractSplit, updateEndfieldGame,
     // 同一批漏掉的其余依赖
     resetServerState, refreshPredownloadAfterSwitch, resolveLinkRoots,
@@ -84,7 +85,7 @@ function installServersIpc(ctx) {
     probeUpdateWritable, invalidateRuntimesAfterUpdate,
     serverForDownload, engineFor, estimateDownloadBytes,
     driveFreeBytes, assertDirWritable, downloadPackProfile,
-    launching,
+    launching, repairStaleServerLinks,
     // 这两个在 main.js 里声明在 installIpc() 后半段，按值传会踩 TDZ，只能现取
     getDownloadableKeys, getUninstallPlan,
   } = ctx;
@@ -515,6 +516,27 @@ function installServersIpc(ctx) {
           onProgress: (progress) => send('endfield:progress', { ...progress, serverName: server.name }),
         });
       }
+      if (gameRegistry.supports('sophonRuntime', game.builtinKey)) {
+        try {
+          const repaired = await repairStaleServerLinks(server, (progress) =>
+            send('endfield:progress', { ...progress, serverName: server.name })
+          );
+          if (repaired) {
+            writeLaunchLog(
+              `activate ${game.id}: 链接校验已重连 ${repaired.linked} 个，` +
+                `内容不同保留 ${repaired.different} 个，失败 ${repaired.errors.length} 个`
+            );
+            if (repaired.different > 0) {
+              send('toast', {
+                type: 'info',
+                message: `${server.name || '该渠道'}有 ${repaired.different} 个文件与已更新源版本不同，已保留本渠道版本；如需对齐，请使用该渠道自己的“检查更新 / 修复”。`,
+              });
+            }
+          }
+        } catch (error) {
+          writeLaunchLog(`activate ${game.id}: 更新后链接校验失败：${error.message}`);
+        }
+      }
       /*
        * 版本号跟着当前客户端走。以前它是「一个游戏一个」，官服更到 7.2 再切到还是 7.1
        * 的国际服，启动页仍写着 v7.2 —— 看着像切了个假服。以目标客户端 config.ini
@@ -673,10 +695,16 @@ function installServersIpc(ctx) {
       });
 
       try {
+        const skipFile = input?.sourceRoot || input?.targetRoot
+          ? null
+          : (rel) => {
+              try { return require('./runtime').mustCopyNotLink(rel); } catch { return false; }
+            };
         const result = await linkTrees({
           sourceRoot,
           targetRoot,
           mode: input?.mode === 'fast' ? 'fast' : 'full',
+          skipFile,
           signal,
           onProgress: (progress) => {
             /*
@@ -739,10 +767,16 @@ function installServersIpc(ctx) {
       const sendPreview = (payload) => send('link:preview-progress', { jobId, gameId: game.id, sourceName, targetName, ...payload });
 
       try {
+        const skipFile = input?.sourceRoot || input?.targetRoot
+          ? null
+          : (rel) => {
+              try { return require('./runtime').mustCopyNotLink(rel); } catch { return false; }
+            };
         const result = await previewTrees({
           sourceRoot,
           targetRoot,
           mode: input?.mode === 'fast' ? 'fast' : 'full',
+          skipFile,
           signal,
           onProgress: sendPreview,
         });
@@ -854,21 +888,35 @@ function installServersIpc(ctx) {
       if (!gameChannels.can(game.builtinKey, server.channel, 'download')) {
         throw new Error('这个渠道暂时不支持生成差异客户端');
       }
-      // 基础客户端优先取官服、其次 B服（都是国服系，本地分块能复用得最多），
-      // 只装了国际服的玩家用国际服当基础也能生成，只是复用率略低。
-      const base =
-        game.servers.find(
-          (item) => item.id !== server.id && item.channel === 'official' && item.path && targetExists(item.path)
-        ) ||
-        game.servers.find(
-          (item) => item.id !== server.id && item.channel === 'bilibili' && item.path && targetExists(item.path)
-        ) ||
-        game.servers.find((item) => item.id !== server.id && item.path && item.root && targetExists(item.path));
-      if (!base || !base.root) {
+      // 基础客户端优先取本行记住的真实安装目录，再取官服、B服和其它渠道。
+      // 不能只看 item.path：生成成功后该行 root/path 会指向独立运行时，而
+      // originalRoot/rootDir 才是下次生成、更新复用所需的真实源。
+      const remembered = runtimeState.runtimeSourceRoot(server);
+      const orderedRows = [
+        ...game.servers.filter((item) => item.id !== server.id && item.channel === 'official'),
+        ...game.servers.filter((item) => item.id !== server.id && item.channel === 'bilibili'),
+        ...game.servers.filter((item) => item.id !== server.id && !['official', 'bilibili'].includes(item.channel)),
+      ];
+      const roots = [];
+      if (remembered) roots.push(remembered);
+      for (const item of orderedRows) {
+        const source = runtimeState.runtimeSourceRoot(item);
+        if (source) roots.push(source);
+        if (item.root && !/[\\/]velaruntimes[\\/]/i.test(item.root)) roots.push(item.root);
+      }
+      const baseRoot = [...new Set(roots.map((value) => path.resolve(value)))].find((root) => {
+        try {
+          return fs.statSync(root).isDirectory() && fs.readdirSync(root).some((name) => /\.exe$/i.test(name));
+        } catch {
+          return false;
+        }
+      });
+      if (!baseRoot) {
         throw new Error(
           '没有找到可以当作基础的客户端。生成国际服 / B服 需要一份已安装的客户端当基础：请先在任意一服那一行点“编辑”选择已经装好的客户端（官服、国际服或 B服 都行）。'
         );
       }
+      const base = { root: baseRoot, channel: orderedRows.find((item) => runtimeState.runtimeSourceRoot(item) === baseRoot)?.channel || '' };
 
       // 基础客户端和目标目录重合时，生成过程会把基础客户端本身清空，必须先拦住。
       const runtime = runtimePaths(base.root, game.builtinKey, server.channel, input?.runtimeRoot);
@@ -990,10 +1038,14 @@ function installServersIpc(ctx) {
          *   - incomplete / packPath：同理会残留成「客户端不完整 / 需要重建」。
          * 用户实测：B服 生成完一直显示「目录已不在 / 客户端不完整」，就是这些标记没写。
          */
+        runtimeState.rememberRuntimeSource(server, base.root, targetRoot);
+        server.rootDir = base.root;
+        server.originalRoot = server.originalRoot || base.root;
         server.runtimeLinked = true;
         server.incomplete = false;
         server.packPath = '';
         server.unavailable = false;
+        await runtimeState.clearRuntimeStale(server);
         game.activeServerId = server.id;
         game.target = result.executable;
         game.workDir = targetRoot;
@@ -1155,7 +1207,7 @@ function installServersIpc(ctx) {
               current: `预下载内容已应用完成（复用分块 ${appliedResult.reusedChunks} 个）`,
             });
             // 预下载内容落进真实安装目录后，链接运行时要失效（与 predownload:apply 同一语义）
-            invalidateRuntimesAfterUpdate(game);
+            invalidateRuntimesAfterUpdate(game, server, server.root);
             return { ok: true, ...appliedResult, patched: true, fromPredownload: true };
           }
         } catch (error) {
@@ -1251,8 +1303,8 @@ function installServersIpc(ctx) {
         game.lastOfficialSync = Date.now();
         await getStore().saveNow();
         pushState(true);
-        // 本体文件被刷过，链接运行时若有标记也应失效（非终末地当前为 no-op）
-        invalidateRuntimesAfterUpdate(game);
+        // 本体文件被刷过：终末地清 base 签名；其它游戏精确标记关联运行时待校验。
+        invalidateRuntimesAfterUpdate(game, server, server.root);
         syncOfficialGame(game, []).catch(() => {});
         // 把 ldiff 的战果带回去，界面上能显示「其中 N 个文件是本地补丁修好的，省流 X」。
         if (ldiff?.ok && ldiff.applied > 0) {

@@ -74,7 +74,7 @@ function installWuwaIpc(ctx) {
               game.versionName = tag;
             }
             server.predownload = null;
-            invalidateRuntimesAfterUpdate(game);
+            invalidateRuntimesAfterUpdate(game, server, kuroRoot);
             await getStore().saveNow();
             pushState(true);
             return { ok: true, ...applied, patched: true, fromPredownload: true };
@@ -110,7 +110,7 @@ function installWuwaIpc(ctx) {
           game.version = tag;
           game.versionName = tag;
         }
-        invalidateRuntimesAfterUpdate(game);
+        invalidateRuntimesAfterUpdate(game, server, predownload.kuroInstallRoot(server));
         await getStore().saveNow();
         pushState(true);
       }
