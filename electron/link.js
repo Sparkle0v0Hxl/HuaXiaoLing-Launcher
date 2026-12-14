@@ -234,7 +234,7 @@ function resolveRoots(sourceRoot, targetRoot) {
   return { sourceRoot, targetRoot };
 }
 
-async function buildCandidates(sourceRoot, targetRoot, signal) {
+async function buildCandidates(sourceRoot, targetRoot, signal, skipFile = null) {
   const sourceFiles = await collectFiles(sourceRoot, signal);
   const sourceMap = new Map(sourceFiles.map((file) => [file.rel.toLowerCase(), file]));
   const targetFiles = await collectFiles(targetRoot, signal);
@@ -252,6 +252,7 @@ async function buildCandidates(sourceRoot, targetRoot, signal) {
       targetOnlyBytes += target.size;
       continue;
     }
+    if (typeof skipFile === 'function' && skipFile(target.rel)) continue;
     if (source.size !== target.size) {
       sizeMismatch += 1;
       continue;
@@ -285,6 +286,7 @@ async function previewTrees({
   mode = 'full',
   onProgress = () => {},
   signal = createCancelSignal(),
+  skipFile = null,
 }) {
   const roots = resolveRoots(sourceRoot, targetRoot);
   const sourceStat = await fsp.stat(roots.sourceRoot);
@@ -294,7 +296,7 @@ async function previewTrees({
   }
 
   onProgress({ phase: 'scan', processed: 0, total: 0, current: '正在扫描两个客户端…' });
-  const { candidates, stats } = await buildCandidates(roots.sourceRoot, roots.targetRoot, signal);
+  const { candidates, stats } = await buildCandidates(roots.sourceRoot, roots.targetRoot, signal, skipFile);
 
   const total = candidates.length;
   let processed = 0;
@@ -396,6 +398,7 @@ async function linkTrees({
   mode = 'full',
   onProgress = () => {},
   signal = createCancelSignal(),
+  skipFile = null,
 }) {
   const roots = resolveRoots(sourceRoot, targetRoot);
   const sourceStat = await fsp.stat(roots.sourceRoot);
@@ -404,7 +407,7 @@ async function linkTrees({
     throw new Error('源目录或目标目录不存在');
   }
 
-  const { candidates } = await buildCandidates(roots.sourceRoot, roots.targetRoot, signal);
+  const { candidates } = await buildCandidates(roots.sourceRoot, roots.targetRoot, signal, skipFile);
 
   const total = candidates.length;
   let processed = 0;

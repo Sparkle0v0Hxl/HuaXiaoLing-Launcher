@@ -34,6 +34,7 @@ const crypto = require('node:crypto');
 const zlib = require('node:zlib');
 const { segmentFetch } = require('./http-fetch');
 const runtime = require('./runtime');
+const linkSource = require('./link-source');
 
 // ── 常量 ─────────────────────────────────────────────────────────────────────
 
@@ -1373,46 +1374,18 @@ async function buildCrossRuntime({ sourceRoot, targetProfile, installRoot, bundl
     while (signal && signal.paused && !signal.cancelled) await new Promise((r) => setTimeout(r, 300));
     const dest = resolveInside(root, item.rel);
     await fsp.mkdir(path.dirname(dest), { recursive: true });
-    if (mustCopyForCrossRuntime(item.rel)) {
-      // 渠道身份 / 运行时状态：各渠道各留一份，绝不共享 inode
-      try {
-        await fsp.copyFile(item.src, dest);
-        linked += 1;
-      } catch (error) {
-        if (!error || (error.code !== 'EEXIST' && error.code !== 'ENOENT')) throw error;
-      }
-      continue;
-    }
     try {
-      await fsp.link(item.src, dest);
+      // 无论最终是链接还是独立副本，都先在临时文件上完成，再改名替换旧目标。
+      // 直接 copyFile 到已存在的硬链接会原地截断并写穿另一个渠道。
+      const mustCopy = mustCopyForCrossRuntime(item.rel);
+      await linkSource.placeReusedFile(item.src, dest, {
+        allowCopy: mustCopy,
+        forceCopy: mustCopy,
+      });
       linked += 1;
     } catch (error) {
-      if (error && error.code === 'EEXIST') {
-        /*
-         * 目标已存在（上次中断遗留，或上一轮生成留下的硬链接）。
-         *
-         * ⚠ 这里以前直接 copyFile(item.src, dest) —— 那是**原地截断写**：
-         * dest 若是上一轮从官服硬链过来的（同 inode），这一下就顺着 inode 写穿，
-         * 把官服那份也改成这次的内容。2026-11-17 同型问题已在 runtime.js 复现并修复，
-         * 这里一并对齐：先 unlink 断链再重试 link，实在链不上才拷贝（拷贝前也已断链）。
-         */
-        await fsp.unlink(dest).catch(() => {});
-        try {
-          await fsp.link(item.src, dest);
-          linked += 1;
-        } catch {
-          try {
-            await fsp.copyFile(item.src, dest);
-            linked += 1;
-          } catch {
-            /* 上次中断遗留且内容一致即可 */
-          }
-        }
-      } else if (error && error.code === 'ENOENT') {
-        /* 源刚被删：跳过，留给后面的下载/校验兜底 */
-      } else {
-        throw error;
-      }
+      if (!error || error.code !== 'ENOENT') throw error;
+      /* 源刚被删：跳过，留给后面的下载/校验兜底 */
     }
     if (linked % 50 === 0) {
       onProgress?.({

@@ -98,7 +98,7 @@ function usableSources(sources, { targetRoot, excludeRoots = [] } = {}) {
  * 成 copyFile；copyFile 会截断已存在的旧硬链接，把共享同一 inode 的另一个客户端
  * 一起改写。这里在删除/改名失败时绝不原地写，失败会把旧路径还原。
  */
-async function placeReusedFile(candidate, target, { allowCopy = false } = {}) {
+async function placeReusedFile(candidate, target, { allowCopy = false, forceCopy = false } = {}) {
   await fsp.mkdir(path.dirname(target), { recursive: true });
   const stamp = `${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   const tmp = `${target}.hxl-reuse-${stamp}`;
@@ -107,11 +107,15 @@ async function placeReusedFile(candidate, target, { allowCopy = false } = {}) {
   let linked = false;
   try {
     try {
-      await fsp.link(candidate, tmp);
-      linked = true;
+      if (forceCopy) {
+        await fsp.copyFile(candidate, tmp);
+      } else {
+        await fsp.link(candidate, tmp);
+        linked = true;
+      }
     } catch (error) {
-      if (!allowCopy) throw error;
-      await fsp.copyFile(candidate, tmp);
+      if (!allowCopy && !forceCopy) throw error;
+      if (!forceCopy) await fsp.copyFile(candidate, tmp);
     }
     made = true;
 

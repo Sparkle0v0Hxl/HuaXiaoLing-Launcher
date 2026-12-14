@@ -75,6 +75,12 @@ function isRuntimeStale(server) {
 function markRuntimeStale(server, reason = 'source updated') {
   const root = runtimeRootOf(server);
   if (!root) return false;
+  // 已删除/未生成的目录不要为了写标记重新创建一棵空树。
+  try {
+    if (!fs.statSync(root).isDirectory()) return false;
+  } catch {
+    return false;
+  }
   server.runtimeStale = true;
   server.runtimeStaleReason = String(reason || 'source updated').slice(0, 300);
   try {
@@ -86,6 +92,8 @@ function markRuntimeStale(server, reason = 'source updated') {
       JSON.stringify({ stale: true, reason: server.runtimeStaleReason, at: new Date().toISOString() }),
       'utf8'
     );
+    // Windows rename 不覆盖已有标记；先删旧标记。标记只是可重建的提示文件。
+    try { fs.rmSync(marker, { force: true }); } catch {}
     fs.renameSync(tmp, marker);
     return true;
   } catch {
@@ -107,9 +115,9 @@ async function clearRuntimeStale(server) {
  * 真实客户端更新/修复后，把由它生成的其它运行时标为待刷新。
  * updatedServer 自己不能被标记；独立安装、没有源目录关系的客户端也不动。
  */
-function markOtherRuntimesStale(game, updatedServer, reason = 'source updated') {
+function markOtherRuntimesStale(game, updatedServer, reason = 'source updated', updatedRootOverride = '') {
   if (!game || !updatedServer) return 0;
-  const updatedRoot = path.resolve(String(updatedServer.root || updatedServer.originalRoot || ''));
+  const updatedRoot = path.resolve(String(updatedRootOverride || updatedServer.root || updatedServer.originalRoot || ''));
   if (!updatedRoot) return 0;
   let marked = 0;
   for (const server of game.servers || []) {
@@ -117,8 +125,14 @@ function markOtherRuntimesStale(game, updatedServer, reason = 'source updated') 
     const runtimeRoot = runtimeRootOf(server);
     if (!runtimeRoot || norm(runtimeRoot) === norm(updatedRoot)) continue;
     const source = runtimeSourceRoot(server);
-    if (!source || norm(source) !== norm(updatedRoot)) continue;
-    if (server.runtimeLinked !== true && !server.originalRoot && !server.rootDir) continue;
+    // 兼容旧数据：没有 originalRoot/rootDir 时，只有明确的运行时标记才可按
+    // 同游戏关系标记；有记忆源时则必须精确匹配本次更新的真实目录。
+    if (source) {
+      if (norm(source) !== norm(updatedRoot)) continue;
+    } else if (server.runtimeLinked !== true) {
+      continue;
+    }
+    if (norm(runtimeRoot) === norm(updatedRoot)) continue;
     if (markRuntimeStale(server, reason)) marked += 1;
   }
   return marked;

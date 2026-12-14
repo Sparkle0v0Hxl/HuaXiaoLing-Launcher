@@ -227,6 +227,70 @@ test('repairRuntimeLinks relinks only identical read-only files and preserves di
   });
 });
 
+test('preview and linkTrees exclude mutable files when a safety filter is supplied', async () => {
+  await withTempDir(async (root) => {
+    const sourceRoot = path.join(root, 'source');
+    const targetRoot = path.join(root, 'target');
+    await fsp.mkdir(sourceRoot);
+    await fsp.mkdir(targetRoot);
+    for (const name of ['resource.pak', 'config.ini']) {
+      await fsp.writeFile(path.join(sourceRoot, name), 'same');
+      await fsp.writeFile(path.join(targetRoot, name), 'same');
+    }
+    const link = require('../../electron/link');
+    const { mustCopyNotLink } = require('../../electron/runtime');
+    const skipFile = (rel) => mustCopyNotLink(rel);
+    const preview = await link.previewTrees({ sourceRoot, targetRoot, skipFile });
+    assert.equal(preview.matchable, 1);
+    const result = await link.linkTrees({ sourceRoot, targetRoot, skipFile });
+    assert.equal(result.linked, 1);
+    assert.equal(result.total, 1);
+    const configStat = await fsp.stat(path.join(targetRoot, 'config.ini'));
+    assert.equal(configStat.nlink, 1);
+  });
+});
+
+test('placeReusedFile forceCopy keeps mutable channel files as independent inodes', async () => {
+  await withTempDir(async (root) => {
+    const source = path.join(root, 'source.dat');
+    const target = path.join(root, 'target.dat');
+    await fsp.writeFile(source, 'channel state');
+    const linkSource = require('../../electron/link-source');
+    const result = await linkSource.placeReusedFile(source, target, { forceCopy: true });
+    assert.equal(result.linked, false);
+    const left = await fsp.stat(source);
+    const right = await fsp.stat(target);
+    assert.notEqual(left.ino, right.ino);
+    assert.equal(await fsp.readFile(target, 'utf8'), 'channel state');
+  });
+});
+
+test('stale marker replacement works when Windows rename cannot overwrite', async () => {
+  await withTempDir(async (root) => {
+    const state = require('../../electron/runtime-state');
+    const server = { root: root };
+    state.markRuntimeStale(server, 'first');
+    const realRenameSync = fs.renameSync;
+    fs.renameSync = (from, to) => {
+      if (fs.existsSync(to)) {
+        const error = new Error('EEXIST');
+        error.code = 'EEXIST';
+        throw error;
+      }
+      return realRenameSync(from, to);
+    };
+    try {
+      state.markRuntimeStale(server, 'second');
+    } finally {
+      fs.renameSync = realRenameSync;
+    }
+    const marker = JSON.parse(await fsp.readFile(path.join(root, state.STALE_MARKER), 'utf8'));
+    assert.equal(marker.reason, 'second');
+    await state.clearRuntimeStale(server);
+    assert.equal(state.isRuntimeStale(server), false);
+  });
+});
+
 (async () => {
   let failed = 0;
   for (const item of tests) {
