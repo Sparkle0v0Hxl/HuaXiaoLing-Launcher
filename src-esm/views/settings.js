@@ -1056,11 +1056,35 @@ export function settingsView() {
             </div>
           </div>
           <div class="setting-row">
-            <div class="setting-copy"><strong>蓝色星原官方启动器路径</strong><span>蓝色星原必须由蛮啾官方启动器（launcher.exe）拉起 —— 游戏会校验父进程，直接启动会被拦。启动器会自动搜索；找不到时可在这里手动指定 launcher.exe。留空 = 自动搜索。注意：它要求管理员权限，首次会弹一次 UAC。</span></div>
+            <div class="setting-copy"><strong>蓝色星原官方启动器路径</strong><span>蓝色星原必须由官方启动器（launcher.exe）拉起 —— 游戏会校验父进程，直接启动会被拦。官服、B服、国际服的启动器任意一个都可以，启动前会自动把当前渠道的 app_config.dat 写进该目录。留空 = 自动搜索。注意：它要求管理员权限，首次会弹一次 UAC。</span></div>
             <div class="setting-control">
               <span class="path-text" title="${esc(settings.azurLauncherExe || '')}">${esc(settings.azurLauncherExe || '自动搜索（留空）')}</span>
               <button class="btn btn-ghost" data-action="pick-azur-launcher">选择 launcher.exe</button>
               ${settings.azurLauncherExe ? `<button class="btn btn-quiet" data-action="reset-azur-launcher">恢复自动</button>` : ''}
+            </div>
+          </div>
+          <div class="setting-row">
+            <div class="setting-copy"><strong>白银之城 · 官服启动器路径</strong><span>默认自动搜索。托管启动只会打开官方启动器并点击「开始游戏」，不替你更新游戏。找不到或装在非默认目录时，可手动指定版本目录里的 SilverPalaceLauncherCN.exe。</span></div>
+            <div class="setting-control">
+              <span class="path-text" title="${esc(settings.silverLauncherExe_official || '')}">${esc(settings.silverLauncherExe_official || '自动搜索（留空）')}</span>
+              <button class="btn btn-ghost" data-action="pick-silver-launcher" data-channel="official">选择官服启动器</button>
+              ${settings.silverLauncherExe_official ? `<button class="btn btn-quiet" data-action="reset-silver-launcher" data-channel="official">恢复自动</button>` : ''}
+            </div>
+          </div>
+          <div class="setting-row">
+            <div class="setting-copy"><strong>白银之城 · B服启动器路径</strong><span>B服需使用自己的渠道启动器，不能直接拿官服启动器代替。留空 = 自动搜索 SilverPalaceLauncherBilibili。</span></div>
+            <div class="setting-control">
+              <span class="path-text" title="${esc(settings.silverLauncherExe_bilibili || '')}">${esc(settings.silverLauncherExe_bilibili || '自动搜索（留空）')}</span>
+              <button class="btn btn-ghost" data-action="pick-silver-launcher" data-channel="bilibili">选择 B服启动器</button>
+              ${settings.silverLauncherExe_bilibili ? `<button class="btn btn-quiet" data-action="reset-silver-launcher" data-channel="bilibili">恢复自动</button>` : ''}
+            </div>
+          </div>
+          <div class="setting-row">
+            <div class="setting-copy"><strong>白银之城 · 国际服启动器路径</strong><span>国际服需使用独立的 SilverPalaceLauncherGlobal.exe，不能和国服共用。留空 = 自动搜索 SilverPalaceLauncherGlobal。</span></div>
+            <div class="setting-control">
+              <span class="path-text" title="${esc(settings.silverLauncherExe_global || '')}">${esc(settings.silverLauncherExe_global || '自动搜索（留空）')}</span>
+              <button class="btn btn-ghost" data-action="pick-silver-launcher" data-channel="global">选择国际服启动器</button>
+              ${settings.silverLauncherExe_global ? `<button class="btn btn-quiet" data-action="reset-silver-launcher" data-channel="global">恢复自动</button>` : ''}
             </div>
           </div>
           <div class="setting-row">

@@ -110,7 +110,7 @@ export function closeModal() {
   }
 }
 
-export function confirmDialog({ title, message, confirmText = '确定', danger = false }) {
+export function confirmDialog({ title, message, confirmText = '确定', cancelText = '取消', thirdText = '', danger = false }) {
   return new Promise((resolve) => {
     openModal(
       `<div class="modal-backdrop" data-backdrop>
@@ -121,7 +121,8 @@ export function confirmDialog({ title, message, confirmText = '确定', danger =
           </div>
           <div class="modal-body"><p class="confirm-copy">${esc(message)}</p></div>
           <div class="modal-foot">
-            <button class="btn btn-ghost" data-close>取消</button>
+            <button class="btn btn-ghost" data-close>${esc(cancelText)}</button>
+            ${thirdText ? `<button class="btn btn-quiet" id="confirm-third">${esc(thirdText)}</button>` : ''}
             <button class="btn ${danger ? 'btn-danger' : 'btn-primary'}" id="confirm-yes">${esc(confirmText)}</button>
           </div>
         </div>
@@ -130,15 +131,16 @@ export function confirmDialog({ title, message, confirmText = '确定', danger =
         onClose: () => resolve(false),
       }
     );
+    const finish = (value) => {
+      __set_modalOnClose(null);
+      dom.modalRoot.innerHTML = '';
+      document.body.classList.remove('modal-open');
+      resolve(value);
+    };
     const yes = document.querySelector('#confirm-yes');
-    if (yes) {
-      yes.addEventListener('click', () => {
-        __set_modalOnClose(null);
-        dom.modalRoot.innerHTML = '';
-        document.body.classList.remove('modal-open');
-        resolve(true);
-      });
-    }
+    if (yes) yes.addEventListener('click', () => finish(true));
+    const third = document.querySelector('#confirm-third');
+    if (third) third.addEventListener('click', () => finish('third'));
   });
 }
 
@@ -493,8 +495,13 @@ export function openGameModal(id = null) {
     save.textContent = '保存中…';
     try {
       if (editingId) {
-        await api.games.update(editingId, payload);
-        toast('游戏资料已更新', 'success');
+        const result = await api.games.update(editingId, payload);
+        if (result && (result.redirected || result.switched)) {
+          toast('已识别客户端真实渠道并自动切换', 'success');
+          if (result.warning) setTimeout(() => toast(result.warning, 'info'), 400);
+        } else {
+          toast('游戏资料已更新', 'success');
+        }
       } else {
         await api.games.add(payload);
         toast('已添加到游戏库', 'success');
@@ -570,6 +577,13 @@ export function openServerModal(gameId, serverId = null) {
   const game = state.games.find((item) => item.id === gameId);
   if (!game) return;
   const server = serverId ? (game.servers || []).find((item) => item.id === serverId) : null;
+  const isSilver = game.builtinKey === 'silverpalace';
+  const silverPathHint = isSilver
+    ? '白银之城请选择游戏根目录下的 SilverPalaceClient.exe（UE 引导器），不要选 SilverPalaceClient-Win64-Shipping.exe；官方启动器 exe 请在「设置 → 行为」里单独指定。'
+    : '不同服务器的客户端通常安装在不同目录，请选择对应客户端的启动程序。';
+  const silverRootHint = isSilver
+    ? '游戏根目录是包含 SilverPalaceClient.exe、SilverPalace 与 Engine 文件夹的那一层。托管启动时，官方启动器也必须指向同一份游戏，否则它可能会重新下载。'
+    : '硬链接会在两个服务器的根目录之间比较文件。有些客户端把游戏文件放在启动程序的上一级目录，可以在这里手动指定。';
   const html = `
     <div class="modal-backdrop" data-backdrop>
       <div class="modal narrow" role="dialog" aria-modal="true">
@@ -582,7 +596,7 @@ export function openServerModal(gameId, serverId = null) {
             <button type="button" class="modal-close" data-close title="关闭">${icon('x')}</button>
           </div>
           <div class="modal-body">
-            <div class="form-note">${icon('info')}<span>启动器会用启动程序所在的文件夹作为这个服务器的根目录，硬链接只会在两个服务器的根目录之间比较文件。</span></div>
+            <div class="form-note">${icon('info')}<span>${isSilver ? silverPathHint : '启动器会用启动程序所在的文件夹作为这个服务器的根目录，硬链接只会在两个服务器的根目录之间比较文件。'}</span></div>
             ${field(
               '服务器名称',
               `<input name="name" maxlength="40" value="${esc(server ? server.name : '')}" placeholder="例如：B服、国际服" autofocus />`,
@@ -592,10 +606,10 @@ export function openServerModal(gameId, serverId = null) {
             ${field(
               '启动程序',
               `<div class="input-group">
-                <input name="path" id="server-path" value="${esc(server ? server.path : '')}" placeholder="选择这个服务器的 .exe" spellcheck="false" />
+                <input name="path" id="server-path" value="${esc(server ? server.path : '')}" placeholder="${isSilver ? '选择 SilverPalaceClient.exe' : '选择这个服务器的 .exe'}" spellcheck="false" />
                 <button type="button" class="btn btn-ghost" id="pick-server-exe">${icon('folder')}浏览</button>
               </div>`,
-              '不同服务器的客户端通常安装在不同目录，请选择对应客户端的启动程序。'
+              isSilver ? '必须是游戏根目录下的 SilverPalaceClient.exe；选成 Shipping.exe 或官方启动器会被拒绝。' : '不同服务器的客户端通常安装在不同目录，请选择对应客户端的启动程序。'
             )}
             <div class="field">
               <label>根目录（安装目录）</label>
@@ -603,7 +617,7 @@ export function openServerModal(gameId, serverId = null) {
                 <input id="server-root" value="${esc(server && server.root ? server.root : '')}" placeholder="留空时自动使用启动程序所在文件夹" spellcheck="false" style="flex:1;min-width:0" />
                 <button type="button" class="btn btn-ghost" id="pick-server-root">${icon('folder')}浏览</button>
               </div>
-              <span class="hint">硬链接会在两个服务器的根目录之间比较文件。有些客户端把游戏文件放在启动程序的上一级目录，可以在这里手动指定。</span>
+              <span class="hint">${silverRootHint}</span>
             </div>
             <div class="field-error" id="server-error"></div>
           </div>
@@ -668,16 +682,25 @@ export function openServerModal(gameId, serverId = null) {
     button.disabled = true;
     try {
       let warning = '';
+      let redirected = false;
       if (server) {
         const result = await api.servers.update({ gameId, serverId: server.id, name, path: serverPath, root: serverRoot });
         warning = (result && result.warning) || '';
-        toast(warning ? '已按你的选择保存' : '服务器配置已更新', 'success');
+        redirected = Boolean(result && (result.redirected || result.switched));
+        toast(redirected ? '已自动切换到识别出的渠道' : (warning ? '已按你的选择保存' : '服务器配置已更新'), 'success');
       } else {
-        await api.servers.add({ gameId, name, path: serverPath, root: serverRoot });
-        toast('服务器已添加', 'success');
+        const result = await api.servers.add({ gameId, name, path: serverPath, root: serverRoot });
+        warning = (result && result.warning) || '';
+        redirected = Boolean(result && result.redirected);
+        toast(redirected ? '已识别并切换到对应渠道' : '服务器已添加', 'success');
       }
       if (warning) setTimeout(() => toast(warning, 'info'), 400);
       closeModal();
+      if (redirected) {
+        // closeModal 自己会 render 一次；再显式 render 是为了确保当前启动页
+        // （而不是服务器管理页）立即显示新渠道与对应的官方启动器按钮。
+        render({ preserveScroll: true });
+      }
     } catch (err) {
       error.textContent = humanError(err);
       button.disabled = false;
@@ -2370,6 +2393,7 @@ export function openSophonModal(gameId, serverId, mode = 'prepare', options = {}
           <button class="btn btn-ghost" data-close>关闭</button>
           <button class="btn btn-ghost" id="sophon-pause" style="display:none">暂停</button>
           <button class="btn btn-ghost" id="sophon-cancel" style="display:none">停止</button>
+          <button class="btn btn-ghost" id="sophon-force" style="display:none" title="两个渠道不是同一份包体，正常路径不允许硬链接；只有确认要拿源渠道的文件先铺一份时才点这里">仍然强制生成</button>
           <button class="btn btn-primary" id="sophon-start">${icon(isUpdate ? 'refresh' : 'download')}${isUpdate ? '开始更新' : '开始硬链接安装'}</button>
         </div>
       </div>
@@ -2418,8 +2442,14 @@ export function openSophonModal(gameId, serverId, mode = 'prepare', options = {}
   const errorBox = document.querySelector('#sophon-error');
   const minimize = document.querySelector('#sophon-minimize');
   const pause = document.querySelector('#sophon-pause');
+  const forceBtn = document.querySelector('#sophon-force');
   let paused = false;
   let selectedRuntimeRoot = '';
+  /*
+   * 跨批次强制生成（目前只有白银之城会给出 canGenerate=false）。
+   * 只有用户在这里额外点过一次「仍然强制生成」才置 true —— 默认路径不许绕过护栏。
+   */
+  let forceMode = false;
   const backdrop = document.querySelector('.modal-backdrop');
 
   const hideDock = () => {
@@ -2627,6 +2657,28 @@ export function openSophonModal(gameId, serverId, mode = 'prepare', options = {}
         const label = document.querySelector('#sophon-target-dir');
         if (label) label.textContent = result.targetRoot;
       }
+      /*
+       * 后端明确说「这两个渠道不是同一份包体，不能直接生成」时，界面不能装作没事：
+       * 以前这里只读 freeBytes / baseBytes，白银之城跨批次（官服 20261209 / B服 20261128 /
+       * 国际服 20261212）照样显示「够用」并且按钮可点，点下去才在进度里报错。
+       * 现在把拦截原因原样放到结论卡和错误行里，按钮改成不可点；
+       * 真想拿源渠道的文件先铺一份，得再点一次旁边的「仍然强制生成」（带 force=true）。
+       */
+      if (result.canGenerate === false) {
+        const reason = result.reason || '两个渠道不是同一份包体，不能直接硬链接生成';
+        const reusable = Number(result.baseBytes) || 0;
+        sumReuse.textContent = reusable ? `约 ${formatSize(reusable)}` : '没有可复用的基础客户端';
+        sumFree.textContent = '—';
+        sumSpace.textContent = '批次不同，不能直接生成';
+        sumSpace.classList.add('is-warn');
+        if (errorBox) errorBox.textContent = reason;
+        if (!running && !finishedOk) {
+          start.disabled = true;
+          start.textContent = '批次不同，不能直接生成';
+        }
+        if (forceBtn) forceBtn.style.display = '';
+        return;
+      }
       const free = Number(result.freeBytes) || 0;
       const base = Number(result.baseBytes) || 0;
       /*
@@ -2657,6 +2709,9 @@ export function openSophonModal(gameId, serverId, mode = 'prepare', options = {}
       }
       // 上一次可能因为缺基础客户端被拦住，条件补齐后要把按钮还回去
       if (errorBox) errorBox.textContent = '';
+      // 能直接生成时把强制入口收起来，别让它长期挂在按钮栏里
+      if (forceBtn) forceBtn.style.display = 'none';
+      forceMode = false;
       restoreStart();
     } catch (error) {
       /*
@@ -2702,6 +2757,20 @@ export function openSophonModal(gameId, serverId, mode = 'prepare', options = {}
       if (label) label.textContent = `${dir}（根目录，正在确定子目录…）`;
       // 换了目标盘，剩余空间就变了，预估得跟着重算
       refreshEstimate();
+    });
+  }
+  /*
+   * 强制入口：只在后端给了 canGenerate=false（跨批次）时出现。
+   * 点它不会立刻开始，只是把主按钮放开并换成「强制生成（有风险）」——
+   * 用户得再点一次主按钮，两步确认之后才真正带 force=true 发请求。
+   */
+  if (forceBtn) {
+    forceBtn.addEventListener('click', () => {
+      forceMode = true;
+      forceBtn.style.display = 'none';
+      if (running || finishedOk) return;
+      start.disabled = false;
+      start.innerHTML = `${icon('link')}强制生成（有风险）`;
     });
   }
   pause.addEventListener('click', async () => {
@@ -2838,6 +2907,7 @@ export function openSophonModal(gameId, serverId, mode = 'prepare', options = {}
             serverId,
             jobId,
             runtimeRoot: selectedRuntimeRoot || undefined,
+            force: forceMode || undefined,
           }));
       if (result.cancelled || cancelled) {
         // 停了就是停了：坞里不留残影，免得左下角一直挂着一条什么都没有的条目

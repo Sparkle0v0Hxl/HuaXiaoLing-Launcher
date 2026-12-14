@@ -7,7 +7,7 @@ import { __set_activeSophonJob, __set_modalOnClose, __set_sophonJobs, __set_soph
 import { esc, icon } from '../services/helpers.js';
 import { playUiSound } from '../services/ui-sound.js';
 import { openNtePredownloadModal } from './downloads.js';
-import { closeStartServerMenu, openStartServerManager, showServerSwitchGuideOnce } from './home.js';
+import { closeStartServerMenu, loadGameNotices, openStartServerManager, showServerSwitchGuideOnce } from './home.js';
 import { __set_hiddenTaskModalClose, __set_taskModalGuard, closeModal, confirmDialog, dropStashedTaskModal, hiddenTaskModalClose, openModal, paintProgressRows, patchTaskDockJob, renderTaskDock, restoreTaskModal, sameRoot, stashTaskModal, taskModalGuard } from './modals.js';
 import { onState, toast } from './toasts.js';
 import { formatBytes } from './tools.js';
@@ -106,8 +106,26 @@ export function serverIconId(server) {
  * 只说「未配置」玩家分不清是没装游戏、没选 exe，还是上次生成到一半，
  * 于是只能在几个菜单之间乱点 —— 这里把原因和去处分两行写清楚。
  */
-export function serverBlockHint(server) {
+export function serverBlockHint(server, game) {
   if (!server) return null;
+  /*
+   * 白银之城（2026-12-13）：三个渠道的客户端各自装在对应官方启动器目录下，
+   * 没装的那一行不能只说「未选 exe」——用户会以为要手动去翻 exe。
+   * 这里直接给「用下载按钮装官方安装包，装好自动检测」这条路，
+   * 因为这是唯一真实可行的安装方式（我们不做假入口、也不托管安装）。
+   */
+  if (
+    game &&
+    String(game.builtinKey || '') === 'silverpalace' &&
+    !server.exists &&
+    !server.root
+  ) {
+    return {
+      text: `${server.name}还没有安装本体：用这一行的「下载」取官方安装包，装好后会自动检测进来`,
+      short: '未安装',
+      next: '点右侧下载按钮 → 装官方启动器 → 回来刷新',
+    };
+  }
   /*
    * text 是「说清楚发生了什么」，short 是「塞得进行内的四五个字」。
    * 下拉列表里一行只留 short，长句只留给 toast —— 之前每行下面挂一整块
@@ -854,6 +872,13 @@ export async function switchServerProfile(gameId, serverId, options = {}) {
     await api.servers.activate({ gameId, serverId });
     busy.done(`已切换到 ${server.name}`, 'success');
     showServerSwitchGuideOnce();
+    /*
+     * 公告跟着渠道走：后端 game:notices 是按「当前服务器行的渠道」取源的
+     * （白银之城 官服/B服 走 www.silverpalace.cn，国际服走 elementagames.com），
+     * 但渲染层只在换游戏时才重新拉一次，切完服还挂着上一个渠道的公告。
+     * 切完这里补一次，国际服切过去才不会继续显示国服那 8 条中文公告。
+     */
+    loadGameNotices(gameId).catch(() => {});
   } catch (error) {
     busy.done(humanError(error), 'error');
     return { ok: false, error };
@@ -890,7 +915,7 @@ export function serverRow(game, server) {
    */
   const usableIndependent =
     usable && !(shared && String(server.channel || '') !== 'official');
-  const block = serverBlockHint(server);
+  const block = serverBlockHint(server, game);
   /*
    * 2026-11-08（回退）：终末地仍然是「每个渠道一份独立的硬链接运行时」。
    * 这个入口的含义是「重新生成该渠道的独立硬链接运行时」——从官服本体整树重建
@@ -964,6 +989,34 @@ export function serverRow(game, server) {
     hasCap('repair') &&
     usable &&
     (!server.caps || server.caps.repair !== false);
+  /*
+   * 蓝色星原（2026-12-12）：版本号读官方启动器缓存、清单本地 AES 解密、文件直连 CDN。
+   * 检查更新只读清单，不需要这一行「能直接启动」，所以不判 usable。
+   */
+  const canAzurCheck =
+    String(game.builtinKey || '') === 'azurpromilia' &&
+    Boolean(server.channel) &&
+    Boolean(server.root || server.path);
+  /*
+   * 白银之城（2026-12-13）：官服 / B服 / 国际服 三条渠道各有一个官方安装包。
+   * 没装好的行给「下载安装包」，装好的行不给 —— 已经能启动的渠道不需要再下 233MB。
+   * 安装包由官方出（官服 / 国际服 233MB，B服 1.1GB），我们只负责下载与调度。
+   */
+  const canSilverInstaller =
+    String(game.builtinKey || '') === 'silverpalace' &&
+    Boolean(server.channel) &&
+    !usableIndependent;
+  /*
+   * 白银之城的「检查更新」：和蓝原同一套（只读清单、不启动官方启动器），
+   * 但用的是**这个渠道自己的快照**（官服 zip_manifest_44 / B服 38 / 国际服 61），
+   * 后端 checkUpstream 按 server.channel 取，不拿官服的 build 去拼渠道地址。
+   * 没装本体的渠道（本机国际服就是）不给这个按钮：点了只能得到一句「没装」，
+   * 那是假入口；改成只给「下载官方安装包」，装好后自动检测进来。
+   */
+  const canSilverCheck =
+    String(game.builtinKey || '') === 'silverpalace' &&
+    Boolean(server.channel) &&
+    Boolean(server.root || server.path);
   const fileName = server.path ? server.path.split(/[\\/]/).pop() : '';
   const primaryAction = usableIndependent
     ? server.active
@@ -1022,6 +1075,25 @@ export function serverRow(game, server) {
         <div class="st-sub" title="${esc(server.path || server.packPath || '')}">${esc(sub)}</div>
       </div>
       <div class="st-tools">
+        ${
+          /*
+           * 蓝色星原的「检查更新」：和米哈游那排同一个位置、同一个刷新图标，
+           * 点下去走 predownload:check（版本号读官方启动器缓存、清单自己解密）。
+           */
+          canAzurCheck
+            ? `<button class="st-tool" data-action="azur-check" data-game="${esc(game.id)}" data-server="${esc(server.id)}" title="检查更新（蓝色星原：读官方清单比对，不启动官方启动器）">${icon('refresh')}</button>`
+            : ''
+        }
+        ${
+          canSilverCheck
+            ? `<button class="st-tool" data-action="silver-check" data-game="${esc(game.id)}" data-server="${esc(server.id)}" title="检查${esc(server.name)}更新（按该渠道自己的官方清单逐文件比对，不启动官方启动器）">${icon('refresh')}</button>`
+            : ''
+        }
+        ${
+          canSilverInstaller
+            ? `<button class="st-tool" data-action="silver-installer" data-game="${esc(game.id)}" data-server="${esc(server.id)}" title="下载${esc(server.name)}官方安装包（装好后用自动检测指进来）">${icon('download')}</button>`
+            : ''
+        }
         ${
           /*
            * 2026-12-03 修：这里原本是两个三元表达式用逗号连在一个 ${} 里 ——
@@ -2248,7 +2320,9 @@ export async function repairGameFlow(game, serverId) {
       busy.done('已打开官方启动器，游戏本体修复请在里面完成', 'success');
     } else {
       busy.done(
-        `修复完成，已处理 ${result?.updated ?? 0} 个文件（当前版本 ${result?.version || ''}）`,
+        `修复完成，已处理 ${result?.updated ?? 0} 个文件${
+          result?.version ? `（当前版本 ${result.version}）` : ''
+        }`,
         'success'
       );
     }

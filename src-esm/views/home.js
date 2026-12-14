@@ -569,6 +569,39 @@ export function startDockDownloadActions(game) {
           <span class="start-dock-update-label">${label}</span>
         </button>`;
     }
+    if (game.builtinKey === 'silverpalace' && game.silverLauncherReady === false) {
+      const channel = String(game.silverLauncherChannel || 'official');
+      const label = channel === 'global' ? '国际服' : channel === 'bilibili' ? 'B服' : '官服';
+      return `<div class="start-dock-dl-row">
+        <button class="start-dock-play" data-action="pick-silver-launcher-start" data-id="${esc(game.id)}" data-channel="${esc(channel)}"
+          title="没有找到${esc(label)}官方启动器。请选择版本目录里的 SilverPalaceLauncher${channel === 'global' ? 'Global' : 'CN'}.exe">
+          ${icon('folder')}
+          <span>定位官方启动器</span>
+        </button>
+        <button class="start-dock-secondary" data-action="silver-installer" data-game="${esc(game.id)}" data-server="${esc((server && server.id) || '')}"
+          title="下载${esc(label)}官方安装包；安装后再回来定位">
+          ${icon('download')}
+          <span>下载安装包</span>
+        </button>
+      </div>`;
+    }
+    if (game.builtinKey === 'azurpromilia' && game.azurLauncherReady === false) {
+      const channel = String(game.azurLauncherChannel || server?.channel || 'official').toLowerCase();
+      const label = channel === 'global' ? '国际服' : channel === 'bilibili' ? 'B服' : '官服';
+      const hint = '官服 / B服 / 国际服可共用任意一个官方 launcher.exe，启动前会自动写入当前渠道的 app_config.dat';
+      return `<div class="start-dock-dl-row">
+        <button class="start-dock-play" data-action="pick-azur-launcher-start" data-id="${esc(game.id)}" data-channel="${esc(channel)}"
+          title="没有找到可用的${esc(label)}官方启动器。请选择官方启动器目录中的 launcher.exe。${esc(hint)}">
+          ${icon('folder')}
+          <span>定位官方启动器</span>
+        </button>
+        <button class="start-dock-secondary" data-action="open-external" data-url="https://azurpromilia.manjuu.com/"
+          title="打开蓝色星原官网下载官方启动器；任意渠道的启动器都可以">
+          ${icon('download')}
+          <span>下载启动器</span>
+        </button>
+      </div>`;
+    }
     const startButtons = game.builtinKey === 'azurpromilia'
       ? `<button class="start-dock-play" data-action="start-selected" data-id="${esc(game.id)}">
         ${icon('play')}
@@ -788,11 +821,11 @@ export function startServerPanel(game) {
                     : game.builtinKey === 'azurpromilia'
                     ? (() => {
                         /* 蓝色星原同样必须走官方启动器（游戏校验父进程），也给一个入口 */
-                        const officialExe = String((state.settings || {}).azurLauncherExe || '').trim();
-                        const shortName = officialExe ? officialExe.split(/[\\/]/).pop() : '自动搜索';
+                        const officialReady = game.azurLauncherReady === true;
+                        const shortName = officialExe ? officialExe.split(/[\\/]/).pop() : (officialReady ? '自动搜索' : '未找到');
                         return `<button class="sw-srv-action" data-action="pick-azur-launcher" data-game="${esc(game.id)}"
-                          title="${esc(officialExe || '自动搜索蛮啾官方启动器（launcher.exe）的位置；点这里可以手动指定')}">
-                          <span class="sw-srv-action-icon">${icon(officialExe ? 'check' : 'search')}</span>
+                          title="${esc(officialExe || (officialReady ? '已找到官方启动器；点这里可以手动指定' : '未找到官方启动器，点这里定位 launcher.exe；任意渠道的启动器都可以'))}">
+                          <span class="sw-srv-action-icon">${icon(officialReady || officialExe ? 'check' : 'search')}</span>
                           <span class="sw-srv-action-copy"><strong>官方启动器</strong><small>${esc(shortName)}</small></span>
                         </button>`;
                       })()

@@ -524,7 +524,7 @@ function renderActiveSurface() {
             if (p && p.ok && Array.isArray(p.owned)) {
               setGrowthPool(p.owned);
               const b = document.querySelector('#game-main');
-              if (b && gameState.tab === 'bench') b.innerHTML = growthMarkup();
+              if (b && gameState.tab === 'bench') { b.innerHTML = growthMarkup(); bindGrowthEvents(); }
             }
           })
           .catch(() => {});
@@ -971,6 +971,7 @@ function onCodexClick(action, hit) {
   if (action === 'cdx-retry' || action === 'cdx-update') {
     const force = action === 'cdx-update';
     if (force && codexState.refreshing) return;
+    if (force) codexState.refreshing = true;
     if (!force) codexState.chars = []; // 重试就当没有缓存
     codexState.status = force && codexState.chars.length ? 'ready' : 'loading';
     const box = document.querySelector('#game-main');
