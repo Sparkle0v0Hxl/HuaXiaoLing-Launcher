@@ -1,0 +1,3296 @@
+/* ════════════════════════════════════════════════════════════════════
+ * 游戏页样式（2026-12-07 · P0）
+ *
+ * 设计依据：设计文档 §7.12 视觉规范 / §7.14 布局适配，
+ * 以及 front-end-ui 手册的「层级靠灰阶 + 细边，不靠彩色投影」。
+ *
+ * ★ 独立成文件、不并进 src/styles.css：
+ *   那份已 4 万行、同选择器重复 4~5 代；追加等于赌「我这条是不是最后一条」。
+ *   设计文档 §11.1 第 6 条也要求「每阶段独立文件，删文件即回退」。
+ *   本文件在 index.html 里排在 styles.css 之后，同特异性自然胜出，不写 !important。
+ *
+ * ★ 全部用现有 token，不引入新色值（§7.12 第一条）。
+ *   类名前缀 gc-（game card/概览）/ game-（布局），与 .roster-* / .tg-* 不冲突。
+ *
+ * ── 2026-12-07 改版要点 ──────────────────────────────────────────────
+ * 第一版三个问题（截图实测后定的）：
+ *   ① rail 178px 宽却只放文字，横向空间全浪费 → 改图标式 96px；
+ *   ② 概览是 8 条满宽横条、右侧死白、像设置页 → 改卡片网格；
+ *   ③ 「可用」贴最右边、和名字离得太远 → 状态收进卡片内，不再拉满。
+ * ════════════════════════════════════════════════════════════════════ */
+
+/* ------------------------------------------------------------------ */
+/* 页面骨架                                                            */
+/* ------------------------------------------------------------------ */
+
+/* ------------------------------------------------------------------ */
+/* 游戏页头部                                                          */
+/* ------------------------------------------------------------------ */
+
+.game-page {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: 100%;
+}
+
+/*
+ * 页头。
+ *
+ * ★ 2026-12-07：右上角那排插件按钮改成**绝对定位浮层**，不再占页头布局。
+ *
+ * 用户原话：「你这个插件位置，我觉得你需要做到右上角哦，和之前在工具页一样，
+ *            不然跟着占位置，没必要」。
+ *
+ * 之前它作为 flex 子项放在页头里，一进插件面页头就被撑高（按钮换行时更高），
+ * 而且把右侧横向空间吃掉了 —— 页头本来只需要「小标 + 标题」这么点内容。
+ * 现在 .game-head-actions 用 position:absolute 挂在 .game-page 的右上角，
+ * 完全不参与布局；只在插件面出现，切走就没了。
+ */
+.game-head {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 2px 0 12px;
+  flex: 0 0 auto;
+}
+
+/*
+ * 浮在页面右上角：top 对齐页头第一行，right 贴内容区右边缘。
+ * 加一层很淡的底衬 + 模糊：浮在内容上时不会和底下的字糊在一起。
+ * pointer-events 默认 auto（要能点），只占按钮自身那一小块区域。
+ */
+.game-head-actions {
+  position: absolute;
+  top: 0;
+  right: 0;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  padding: 3px 4px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--bg) 62%, transparent);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+.game-head-actions .btn-sm {
+  height: 30px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+
+.game-eyebrow {
+  display: block;
+  margin-bottom: 2px;
+  color: var(--muted);
+  font-size: 10.5px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+
+.game-title {
+  font-family: var(--font-display);
+  font-size: 22px;
+  font-weight: 650;
+  letter-spacing: -0.015em;
+}
+
+/*
+ * 左 rail + 右内容。
+ * min-height:0 必须写：flex 子项默认 min-height:auto，
+ * 不写的话右侧内容会把整块撑高、滚动条跑到页面外。
+ */
+.game-body {
+  display: flex;
+  gap: 16px;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+/* ------------------------------------------------------------------ */
+/* 左侧游戏 rail（图标式窄条）                                          */
+/* ------------------------------------------------------------------ */
+
+/**
+ * 左侧游戏 rail：图标在上、游戏名在下。
+ *
+ * 尺寸依据（实测数据，不是估的）：
+ *   rail 可用高度 701px，10 款游戏 → 每项最多 70px。
+ *   图标 32 + gap 3 + 名字行 15 + 上下 padding 各 5 ≈ 55px/项，
+ *   加上 gap 2 → 10 款约 570px，**一屏放得下不用滚**。
+ *
+ * 为什么横排被否掉了：横排时名字只分到 42px 宽，
+ * 「星穹铁道 / 星布谷地 / 明日方舟 / 蓝色星原」4 个全被截成省略号。
+ * 竖排后名字独占整条 90px，5 个汉字放得下。
+ * 游戏按厂商聚拢（米哈游5 → 鹰角2 → 完美世界 → 库洛 → 蛮啾），顺序由
+ * scripts/game/gen-caps-snapshot.js 在生成快照时排好，前端不再排。
+ */
+.game-rail {
+  flex: 0 0 104px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 2px 2px 2px 0;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+}
+
+.game-rail::-webkit-scrollbar {
+  display: none;
+}
+
+.game-rail-item {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  width: 100%;
+  padding: 5px 4px 6px;
+  border: 1px solid transparent;
+  border-radius: 11px;
+  background: transparent;
+  color: var(--text-2);
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+
+.game-rail-item:hover {
+  background: var(--surface-2);
+}
+
+.game-rail-item.is-active {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+}
+
+/*
+ * 游戏图标：32×32 圆角方块，放 256×256 官方 app icon。
+ *
+ * object-fit:contain 而不是 cover —— app icon 本身是方形且自带边距，
+ * contain 能完整装进来，不会把四周圆角裁掉。
+ * 圆角 9px：接近 Windows 11 应用图标观感，与卡片圆角体系一致。
+ */
+.game-rail-thumb {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  overflow: hidden;
+  background: var(--surface-3);
+  /* 极淡内描边：让浅色图标（星布谷地那种白底）在深色卡片上也有边界 */
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--gc-thumb, var(--line)) 26%, transparent);
+  transition: box-shadow 0.16s ease;
+}
+
+.game-rail-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+
+/* 选中时描边换成游戏强调色（不放大，避免行高跳动） */
+.game-rail-item.is-active .game-rail-thumb {
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--gc-thumb, var(--accent)) 60%, transparent),
+    0 1px 8px color-mix(in srgb, var(--gc-thumb, var(--accent)) 24%, transparent);
+}
+
+/* 没有图标时的文字首字兜底：不做空白方块 */
+.game-rail-initial {
+  color: var(--text-2);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+/*
+ * 游戏名：竖排后独占整条宽度，居中。
+ * 字号 10.5px 是为了最长 5 个汉字（「星穹铁道」「蓝色星原」）在 90px 内放得下，
+ * 再大就折行、行高会跳。
+ */
+.game-rail-name {
+  width: 100%;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 10.5px;
+  line-height: 1.25;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.game-rail-item.is-active .game-rail-name {
+  color: var(--text);
+}
+
+/* ------------------------------------------------------------------ */
+/* 右侧：tabbar + 内容                                                 */
+/* ------------------------------------------------------------------ */
+
+.game-main-col {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+}
+
+.game-tabbar {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 2px;
+  margin-bottom: 14px;
+  border-bottom: 1px solid var(--line);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.game-tabbar::-webkit-scrollbar {
+  display: none;
+}
+
+.game-tab {
+  position: relative;
+  flex: none;
+  padding: 8px 13px 9px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 550;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 0.14s ease, border-color 0.14s ease;
+}
+
+.game-tab:hover {
+  color: var(--text-2);
+}
+
+.game-tab.is-active {
+  border-bottom-color: var(--accent);
+  color: var(--text);
+}
+
+.game-tab-flag {
+  margin-left: 4px;
+  color: var(--muted);
+  font-size: 9.5px;
+  vertical-align: 1px;
+}
+
+.game-main {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 6px;
+  overscroll-behavior: contain;
+}
+
+/* ------------------------------------------------------------------ */
+/* 概览 ① hero                                                        */
+/* ------------------------------------------------------------------ */
+
+/*
+ * hero 不再是一块大圆角底卡：
+ * 第一版它占了 84px 高、和下面的能力清单抢注意力。
+ * 现在压成一条「左侧 3px 强调竖条 + 名字」，状态收成右侧小胶囊。
+ */
+.gc-hero {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 4px 0 16px 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+/* hero 左侧那颗 52px 游戏图标：让「我在看哪款游戏」有视觉锚点 */
+.gc-hero-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 52px;
+  height: 52px;
+  border-radius: 14px;
+  overflow: hidden;
+  background: var(--surface-3);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--gc-accent, var(--line)) 30%, transparent);
+}
+
+.gc-hero-icon img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+
+.gc-hero-copy {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.gc-hero-bar {
+  position: absolute;
+  left: 0;
+  top: 6px;
+  bottom: 20px;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--gc-accent, var(--accent));
+}
+
+.gc-hero-name {
+  font-family: var(--font-display);
+  font-size: 19px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  line-height: 1.25;
+}
+
+.gc-hero-sub {
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 11.5px;
+  letter-spacing: 0.01em;
+}
+
+.gc-hero-side {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 7px;
+}
+
+/* ------------------------------------------------------------------ */
+/* 概览 ② 每日便笺（首块真实数据）                                      */
+/* ------------------------------------------------------------------ */
+
+/*
+ * 便笺放在 hero 之后：这是整页唯一「每次打开都可能不一样」的内容。
+ * 设计取舍：
+ *   · 主资源（树脂/理智）单独一张大卡，带进度条与「回满时间」——
+ *     玩家真正关心的是「还有多久回满」，不是绝对值；
+ *   · 其余（委托、周本、派遣…）做成小格，只看完成度；
+ *   · 读不到时出的是引导卡，不是空框（§6.2）。
+ */
+.gc-note-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.gc-note-refresh {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 10.5px;
+  cursor: pointer;
+  transition: border-color 0.14s ease, color 0.14s ease;
+}
+
+.gc-note-refresh:hover {
+  border-color: var(--line-strong);
+  color: var(--text-2);
+}
+
+.gc-note-refresh .icon {
+  width: 11px;
+  height: 11px;
+}
+
+/* 主资源大卡 */
+.gc-note-primary {
+  margin-bottom: 8px;
+}
+
+.gc-note-main {
+  padding: 13px 15px 14px;
+  border: 1px solid var(--line);
+  border-radius: calc(var(--radius) - 4px);
+  background: var(--surface-2);
+}
+
+.gc-note-main-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 9px;
+}
+
+.gc-note-k {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.gc-note-v {
+  color: var(--text);
+  font-size: 19px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+}
+
+.gc-note-bar {
+  height: 5px;
+  border-radius: 3px;
+  background: var(--surface-3);
+  overflow: hidden;
+}
+
+.gc-note-bar i {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background: linear-gradient(90deg, var(--accent), var(--accent-2));
+  transition: width 0.3s ease;
+}
+
+.gc-note-sub {
+  display: block;
+  margin-top: 7px;
+  color: var(--muted);
+  font-size: 10.5px;
+}
+
+/* 其余项小格 */
+.gc-note-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(112px, 1fr));
+  gap: 7px;
+}
+
+.gc-note-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 9px 11px 10px;
+  border: 1px solid var(--line);
+  border-radius: calc(var(--radius) - 6px);
+  background: var(--surface-2);
+}
+
+.gc-note-cell-v {
+  color: var(--text);
+  font-size: 13.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.gc-note-foot {
+  margin: 9px 0 0;
+  color: var(--muted);
+  font-size: 10px;
+  opacity: 0.75;
+}
+
+/* 未登录 / 过期 / 失败：一张引导卡，不画空框 */
+.gc-note-guide {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 14px 15px;
+  border: 1px dashed var(--line-strong);
+  border-radius: calc(var(--radius) - 4px);
+  background: var(--surface-2);
+  color: var(--text-2);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+
+.gc-note-guide:hover {
+  border-color: var(--accent-line);
+  background: var(--surface-3);
+}
+
+/* 「过期」比「没登录」更需要注意：实线 + 金色边，别和普通空态混为一谈 */
+.gc-note-guide.is-warn {
+  border-style: solid;
+  border-color: color-mix(in srgb, var(--gold) 40%, transparent);
+  background: color-mix(in srgb, var(--gold) 6%, var(--surface-2));
+}
+
+.gc-note-guide.is-error {
+  border-style: solid;
+  border-color: color-mix(in srgb, var(--tier-red) 45%, transparent);
+  cursor: default;
+}
+
+.gc-note-retry {
+  flex: none;
+}
+
+.gc-note-guide-go {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex: none;
+  padding: 5px 11px;
+  border: 1px solid var(--accent-line);
+  border-radius: 999px;
+  color: var(--accent-text);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.gc-note-guide:hover .gc-note-guide-go {
+  background: var(--accent-soft);
+}
+
+.gc-note-guide-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.gc-note-guide.is-warn .gc-note-guide-icon {
+  background: color-mix(in srgb, var(--gold) 15%, transparent);
+  color: var(--gold-text);
+}
+
+.gc-note-guide.is-error .gc-note-guide-icon {
+  background: color-mix(in srgb, var(--tier-red) 15%, transparent);
+  color: var(--tier-red-text);
+}
+
+.gc-note-guide-icon .icon {
+  width: 15px;
+  height: 15px;
+}
+
+.gc-note-guide-copy {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.gc-note-guide-copy strong {
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 620;
+}
+
+.gc-note-guide-copy p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+/* 骨架屏：形状与真实卡一致，数据到了只换内容不跳动 */
+.gc-note-main.is-skeleton,
+.gc-note-cell.is-skeleton {
+  border-style: dashed;
+}
+
+.gc-sk {
+  display: block;
+  border-radius: 4px;
+  background: linear-gradient(
+    90deg,
+    var(--surface-3) 25%,
+    color-mix(in srgb, var(--surface-3) 60%, var(--surface-2)) 37%,
+    var(--surface-3) 63%
+  );
+  background-size: 400% 100%;
+  animation: gc-sk-sweep 1.4s ease infinite;
+}
+
+.gc-sk-k {
+  width: 46px;
+  height: 9px;
+}
+
+.gc-sk-v {
+  width: 82px;
+  height: 17px;
+}
+
+.gc-sk-v-sm {
+  width: 56px;
+  height: 13px;
+}
+
+@keyframes gc-sk-sweep {
+  0% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0 50%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gc-sk {
+    animation: none;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* 概览 ③ 数据总览仪表盘                                                */
+/* ------------------------------------------------------------------ */
+
+/*
+ * 六格仪表盘。
+ *
+ * 为什么加它：前两版概览只有「功能索引」，打开之后 5 张卡看完就没了，
+ * 下面一片空 —— 用户说「简陋」，其实是「没什么可看的」。
+ * 设计文档 §4.3 的结论也说了：官方把「我的角色」做成了账号总览仪表盘，
+ * 不是一堆列表。这里照同一思路，把「这款游戏我知道什么」摊开。
+ *
+ * 布局：自适应网格，最小值 148px。屏宽 1400 时一行 6~7 格，
+ * 「安装位置」那格跨两列（路径长，单列放不下）。
+ */
+.gc-dash {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(148px, 1fr));
+  gap: 8px;
+}
+
+.gc-dash-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  padding: 11px 13px 12px;
+  border: 1px solid var(--line);
+  border-radius: calc(var(--radius) - 5px);
+  background: var(--surface-2);
+}
+
+/* 「安装位置」跨两列：路径本身长，单列会被截成看不出是哪个目录 */
+.gc-dash-cell.is-wide {
+  grid-column: span 2;
+  min-width: 0;
+}
+
+.gc-dash-k {
+  color: var(--muted);
+  font-size: 10.5px;
+  letter-spacing: 0.02em;
+}
+
+.gc-dash-v {
+  overflow: hidden;
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.3;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 读不到的值：不强装「有」，用弱色 + 一句 hint 说清为什么 */
+.gc-dash-v.is-empty {
+  color: var(--muted);
+  font-weight: 500;
+  opacity: 0.6;
+}
+
+.gc-dash-hint {
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.4;
+  opacity: 0.75;
+}
+
+.gc-hero-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  justify-content: flex-end;
+}
+
+.gc-fact {
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--text-2);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.6;
+  white-space: nowrap;
+}
+
+.gc-hero-stat {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  margin: 0;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.gc-hero-stat b {
+  color: var(--text);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.gc-stat-ok b {
+  color: var(--accent-text);
+}
+
+.gc-stat-partial b {
+  color: var(--gold-text);
+}
+
+/* ------------------------------------------------------------------ */
+/* 概览 ② 可用能力：卡片网格                                            */
+/* ------------------------------------------------------------------ */
+
+.gc-block {
+  margin-top: 20px;
+}
+
+.gc-block-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 10px;
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+}
+
+.gc-block-count {
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--surface-3);
+  color: var(--muted);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.7;
+}
+
+.gc-block-hint {
+  margin: -4px 0 10px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+/*
+ * 网格：auto-fill + minmax，不写死列数（§7.14 要求按窗口自适应）。
+ * 200px 是实测的舒服宽度：1400 宽窗口下 4 列，1366 下 4 列，1024 下 3 列。
+ */
+.gc-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 9px;
+}
+
+.gc-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 12px 13px;
+  border: 1px solid var(--line);
+  border-radius: calc(var(--radius) - 4px);
+  background: var(--surface-2);
+  color: var(--text-2);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease, transform 0.14s ease;
+}
+
+.gc-card:hover {
+  border-color: var(--line-strong);
+  background: var(--surface-3);
+  /* 上浮 1px：克制，不做 3px 那种夸张位移（§7.13） */
+  transform: translateY(-1px);
+}
+
+.gc-card-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.gc-card-icon .icon {
+  width: 15px;
+  height: 15px;
+}
+
+.gc-card.is-partial .gc-card-icon {
+  background: color-mix(in srgb, var(--gold) 14%, transparent);
+  color: var(--gold-text);
+}
+
+.gc-card-main {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.gc-card-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.gc-card-top strong {
+  overflow: hidden;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 「部分」小徽标：只给 partial 的面，用来解释为什么进去内容少 */
+.gc-card-flag {
+  flex: none;
+  padding: 0 5px;
+  border: 1px solid color-mix(in srgb, var(--gold) 40%, transparent);
+  border-radius: 4px;
+  color: var(--gold-text);
+  font-size: 9.5px;
+  line-height: 1.7;
+}
+
+.gc-card-main small {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.5;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+.gc-card-go {
+  flex: none;
+  align-self: center;
+  color: var(--muted);
+  opacity: 0;
+  transition: opacity 0.14s ease;
+}
+
+.gc-card:hover .gc-card-go {
+  opacity: 1;
+}
+
+/* ------------------------------------------------------------------ */
+/* 概览 ③ 暂不支持：小灰行                                              */
+/* ------------------------------------------------------------------ */
+
+/*
+ * 不可用的面**不能**做成和可用卡一样大的卡片：
+ * 那会把「没有的东西」提到和「有的东西」一样的视觉重量（第一版就是这么错的）。
+ * 这里收成一列很矮的灰行，名字 + 原因，一眼扫过即可。
+ */
+.gc-muted {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.gc-muted-row {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 6px 10px;
+  border-radius: 7px;
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.gc-muted-row:nth-child(odd) {
+  background: color-mix(in srgb, var(--surface-2) 60%, transparent);
+}
+
+.gc-muted-name {
+  flex: 0 0 78px;
+  color: var(--text-2);
+  opacity: 0.75;
+}
+
+.gc-muted-why {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--muted);
+}
+
+/* ------------------------------------------------------------------ */
+/* 概览 ④ 相关功能：胶囊                                                */
+/* ------------------------------------------------------------------ */
+
+.gc-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.gc-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 12px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 11.5px;
+  cursor: pointer;
+  transition: border-color 0.14s ease, color 0.14s ease, background 0.14s ease;
+}
+
+.gc-chip:hover {
+  border-color: var(--line-strong);
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.gc-chip .icon {
+  width: 11px;
+  height: 11px;
+  opacity: 0.7;
+}
+
+/* ------------------------------------------------------------------ */
+/* 概览 ⑥ 资料站                                                       */
+/* ------------------------------------------------------------------ */
+
+/*
+ * 资料站整块做成一条可点的横条。
+ *
+ * 踩过的坑：`.gc-wiki-icon` 没写尺寸时，里面的 svg 会退化成 display:inline
+ * 并按 1em 撑开（实测 20×21、baseline 对齐），看着像图标压在「观测枢」字上。
+ * 所以这里给图标固定 32×32 的格子、svg 显式 14px，并让整条 flex 对齐。
+ */
+.gc-wiki {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: calc(var(--radius) - 5px);
+  background: var(--surface-2);
+  color: var(--text-2);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+
+.gc-wiki:hover {
+  border-color: var(--line-strong);
+  background: var(--surface-3);
+}
+
+.gc-wiki-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.gc-wiki-icon .icon {
+  width: 14px;
+  height: 14px;
+}
+
+.gc-wiki-main {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.gc-wiki-main strong {
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.gc-wiki-main small {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 10.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gc-wiki-go {
+  flex: none;
+  color: var(--muted);
+}
+
+/* ------------------------------------------------------------------ */
+/* 概览 ⑦ 最近游玩                                                     */
+/* ------------------------------------------------------------------ */
+
+.gc-plays {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.gc-play-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 10px;
+  border-radius: 7px;
+  font-size: 11.5px;
+}
+
+.gc-play-row:nth-child(odd) {
+  background: color-mix(in srgb, var(--surface-2) 60%, transparent);
+}
+
+.gc-play-when {
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.gc-play-dur {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ------------------------------------------------------------------ */
+/* 插件面（复用 tools.js 的 pluginsView bodyOnly）                      */
+/* ------------------------------------------------------------------ */
+
+/*
+ * 没有插件时的空态要占满整行。
+ *
+ * `.plugin-layout` 是 `grid-template-columns: minmax(280px,380px) minmax(0,1fr)`
+ * 的两列布局：左列插件列表、右列选中插件的详情。
+ * 但**一个插件都没有**时右列是空的（`plugins.length ? 详情 : ''`），
+ * 于是那段「还没有安装任何插件」的引导被塞进 280px 的左列，
+ * 右边 2/3 全是空白 —— 实测截图就是这样。
+ *
+ * 修法：只在「列表里没有真实插件卡片」时把网格收成单列。
+ * 判据用 :not(:has(.plugin-card))，有卡片就维持两列。
+ */
+.gc-plugins .plugin-layout:not(:has(.plugin-card)) {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+/* 单列时引导卡本身也不该窄成一列，铺满就好 */
+.gc-plugins .plugin-layout:not(:has(.plugin-card)) .plugin-guide {
+  max-width: none;
+}
+
+/* 代码示例块：原来会横向溢出（截图里右侧被切），改成可横向滚但不撑破容器 */
+.gc-plugins .plugin-code {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+/* 插件面底部留白，避免最后一行贴着面板下沿 */
+.gc-plugins {
+  padding-bottom: 20px;
+}
+
+/* ------------------------------------------------------------------ */
+/* 图鉴面                                                              */
+/* ------------------------------------------------------------------ */
+
+/*
+ * ══ 版式来历（v1~v8 八轮，全部是用户逐条推翻出来的）══════════════════
+ *
+ * v1~v4 我一直在「头像 + 名字 + 称号 + 三行信息」这个结构里打转，
+ * 用户连续否掉三次：「感觉做的也很糟糕啊」「官方wiki做的都比较难看了，
+ * 你这比官方还难看」「那么多的软件网站能有成品了…让你抄作业都不会抄吗」。
+ *
+ * v5~v6 照 miao-plugin 的 profile-detail 做（立绘铺满 + 信息压右侧），
+ * 骨架对了，但立绘被裁成中间一条 —— 因为原神立绘是 2048×1024 横版，
+ * 人物只占画布 56% 宽，用 contain 会缩成一小块，用 cover 会裁掉半身。
+ *
+ * v7~v8 定下来：**立绘按高度撑满、横向出血、人物落在左侧**；
+ * 右侧压一层从右到左的暗化，把信息托在上面。一屏 600，不滚动。
+ *
+ * 用户在这之上又加了 5 条功能要求，全部在下面体现：
+ *   ① 图鉴与「我的角色」合并：拥有的亮、没拥有的暗
+ *   ② 排序：收藏 → 有5★ → 有4★ → 无5★ → 无4★
+ *   ③ 点星收藏，收藏置顶
+ *   ④ 技能/命座做图标，hover 出说明
+ *   ⑤ 养成材料：图标 × 数量
+ *   ⑥ 角色面板放进去
+ * ═══════════════════════════════════════════════════════════════════ */
+
+.cdx {
+  padding-bottom: 22px;
+}
+
+/* ==================== 列表页头 ==================== */
+
+.cdx-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 16px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--line);
+}
+
+.cdx-head-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.cdx-title {
+  font-size: 21px;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+  color: var(--text);
+}
+
+.cdx-sub {
+  font-size: 11px;
+  color: var(--muted);
+  letter-spacing: 0.08em;
+}
+
+.cdx-head-stat {
+  display: flex;
+  gap: 22px;
+  align-items: baseline;
+  flex: 0 0 auto;
+}
+
+.cdx-stat {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+}
+
+.cdx-stat b {
+  font-size: 19px;
+  font-weight: 650;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.cdx-stat span {
+  font-size: 10.5px;
+  color: var(--muted);
+  letter-spacing: 0.08em;
+}
+
+/* ==================== 筛选条 ==================== */
+
+.cdx-filters {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 20px;
+}
+
+.cdx-chips {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.cdx-chip {
+  padding: 4px 12px;
+  border-radius: 7px;
+  font-size: 11.5px;
+  line-height: 1.5;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  color: var(--text-2);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 0.14s ease, background 0.14s ease, color 0.14s ease;
+}
+
+.cdx-chip:hover {
+  border-color: var(--accent-line);
+}
+
+.cdx-chip.on {
+  border-color: color-mix(in srgb, var(--gold, #d8bf8c) 52%, transparent);
+  background: color-mix(in srgb, var(--gold, #d8bf8c) 14%, transparent);
+  color: var(--gold-text, #d8bf8c);
+}
+
+.cdx-fsep {
+  width: 1px;
+  height: 17px;
+  background: var(--line);
+  margin: 0 3px;
+}
+
+.cdx-search-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.cdx-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 9px;
+  height: 29px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  color: var(--muted);
+}
+
+.cdx-search:focus-within {
+  border-color: var(--accent-line);
+}
+
+.cdx-search input {
+  width: 160px;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--text);
+  font-size: 12px;
+  font-family: inherit;
+}
+
+.cdx-search input::placeholder {
+  color: var(--muted);
+}
+
+.cdx-search-clear {
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.cdx-icon-btn {
+  display: grid;
+  place-items: center;
+  width: 29px;
+  height: 29px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  color: var(--text-2);
+  cursor: pointer;
+}
+
+.cdx-icon-btn:hover {
+  border-color: var(--accent-line);
+  color: var(--text);
+}
+
+/* ==================== 分组 ==================== */
+
+.cdx-group {
+  margin-bottom: 24px;
+}
+
+.cdx-group-h {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin-bottom: 11px;
+}
+
+.cdx-group-h .t {
+  font-size: 12px;
+  letter-spacing: 0.12em;
+  color: var(--text-2);
+  font-weight: 550;
+  white-space: nowrap;
+}
+
+.cdx-group-h .n {
+  font-size: 10.5px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  padding: 1px 7px;
+  border-radius: 5px;
+  background: var(--surface-2);
+}
+
+.cdx-group-h .bar {
+  flex: 1 1 auto;
+  height: 1px;
+  background: linear-gradient(90deg, var(--line), transparent);
+}
+
+.cdx-group.is-fav .cdx-group-h .t,
+.cdx-group.is-owned .cdx-group-h .t {
+  color: var(--gold-text, #d8bf8c);
+}
+
+.cdx-group.is-miss .cdx-group-h .t {
+  color: var(--muted);
+}
+
+/* ==================== 角色网格 ==================== */
+
+.cdx-grid {
+  display: grid;
+  /* auto-fill 而不是 auto-fit：筛完只剩 2 个时不让卡片被拉伸成巨型 */
+  grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
+  gap: 9px;
+}
+
+/* ==================== 角色卡 ==================== */
+
+/*
+ * 用户要求：「有的角色亮起，没有的角色直接暗淡」。
+ *
+ * 实现要点：暗不是简单降 opacity（那会让卡片和背景糊在一起分不清），
+ * 而是 **grayscale + brightness 降 + opacity** 三件一起 ——
+ * 灰掉后颜色信息没了，亮度降下去后和底色分离度反而更好。
+ */
+.cdx-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  aspect-ratio: 1 / 1.16;
+  padding: 0;
+  border-radius: 9px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  background: linear-gradient(170deg, var(--surface-2), var(--surface));
+  cursor: pointer;
+  transition: transform 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.cdx-card-art {
+  position: relative;
+  flex: 1 1 auto;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  min-height: 0;
+}
+
+.cdx-card-art img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  object-position: center top;
+  display: block;
+}
+
+/* 头像 404 时的底板：一层渐变 + 中间一个淡色圆，像「未上架」 */
+.cdx-card-noimg {
+  width: 100%;
+  height: 100%;
+  background:
+    radial-gradient(circle at 50% 42%, var(--surface-3, #1e2430) 0 26%, transparent 27%),
+    linear-gradient(170deg, var(--surface-2), var(--surface));
+}
+
+/* 星级：左上角，压在图上，用小字避免抢戏 */
+.cdx-card-stars {
+  position: absolute;
+  left: 0;
+  top: 0;
+  padding: 2px 5px;
+  font-size: 8.5px;
+  line-height: 1.2;
+  letter-spacing: -0.5px;
+  color: var(--gold-text, #d8bf8c);
+  background: color-mix(in srgb, var(--surface) 78%, transparent);
+  border-bottom-right-radius: 6px;
+  z-index: 2;
+}
+
+/* 元素点：右上角，靠颜色认元素（不写字，省空间） */
+.cdx-card-el {
+  position: absolute;
+  right: 4px;
+  top: 4px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--cdx-el, transparent);
+  box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--surface) 70%, transparent);
+  z-index: 2;
+}
+
+/* 练度：左下角（有玩家数据时才有） */
+.cdx-card-lv {
+  position: absolute;
+  left: 3px;
+  bottom: 2px;
+  font-size: 8.5px;
+  line-height: 1.3;
+  padding: 0 3px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--surface) 82%, transparent);
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+  z-index: 2;
+}
+
+/* 名字：压底部渐变上 */
+.cdx-card-nm {
+  flex: 0 0 auto;
+  height: 20px;
+  line-height: 20px;
+  padding: 0 4px;
+  font-size: 10.5px;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text);
+  background: linear-gradient(180deg, transparent, var(--surface) 42%);
+}
+
+/* 收藏星 */
+.cdx-card-fav {
+  position: absolute;
+  right: 3px;
+  bottom: 22px;
+  z-index: 3;
+  font-size: 10px;
+  color: var(--gold-text, #d8bf8c);
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
+}
+
+.cdx-card.is-owned {
+  border-color: color-mix(in srgb, var(--gold, #d8bf8c) 26%, var(--line));
+}
+
+.cdx-card.is-owned:hover {
+  border-color: color-mix(in srgb, var(--gold, #d8bf8c) 68%, transparent);
+  transform: translateY(-3px);
+  box-shadow: 0 10px 22px rgba(0, 0, 0, 0.5);
+}
+
+/*
+ * ★ 未拥有：整张暗下去，但**要还能一眼认出是谁**。
+ *
+ * 第一版用了 opacity .4 + grayscale .92 + brightness .62 三件叠加，
+ * 用户反馈「暗度是不是太暗了点」——实测截图确实糊成一片灰雾，
+ * 连角色是男是女都分不清，那就失去「图鉴」的意义了。
+ *
+ * 现在的配比：
+ *   opacity .62  —— 整体压一档，和已拥有的亮卡拉出层次
+ *   grayscale .95 —— 去色是关键信号（有颜色的就是我有）
+ *   brightness 1  —— 不再压亮度！灰底加上降亮度会糊进背景
+ * hover 时回到 .85 / 半灰，鼠标扫过去能看清是谁。
+ */
+.cdx-card.is-miss {
+  opacity: 0.62;
+  filter: grayscale(0.95);
+}
+
+.cdx-card.is-miss:hover {
+  opacity: 0.88;
+  filter: grayscale(0.35);
+  transform: translateY(-2px);
+}
+
+.cdx-card.is-miss .cdx-card-nm {
+  color: var(--muted);
+}
+
+/* ★ 收藏：金色描边 + 一圈微光 */
+.cdx-card.is-faved {
+  border-color: color-mix(in srgb, var(--gold, #d8bf8c) 72%, transparent);
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--gold, #d8bf8c) 24%, transparent),
+    0 0 14px color-mix(in srgb, var(--gold, #d8bf8c) 13%, transparent);
+}
+
+/* 骨架 */
+.cdx-card.is-skeleton {
+  pointer-events: none;
+}
+
+.cdx-sk {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: linear-gradient(100deg, var(--surface-2) 30%, var(--surface-3, #1e2430) 50%, var(--surface-2) 70%);
+  background-size: 220% 100%;
+  animation: cdx-sk 1.4s ease-in-out infinite;
+}
+
+@keyframes cdx-sk {
+  from { background-position: 140% 0; }
+  to { background-position: -40% 0; }
+}
+
+/* ==================== 详情页（一屏 600，不滚动） ==================== */
+
+/*
+ * 尺寸来历（实测，不是估的）：
+ *
+ * ★ 2026-12-08 修：原来是 `max-width: 1080px` 写死。
+ *   在 1425px 宽的内容区里，卡片只占左边 1080，右边空出 340px 一条，
+ *   用户原话就是「也没拉满整个排版」。现在去掉上限，让卡片吃满内容区：
+ *   立绘按高度撑满、本来就有余量铺开，信息区固定 520 不受影响。
+ *
+ * 高度仍锁 600 —— 用户明确要求「根本不需要做到下滑去看的程度」，
+ * 600 是 1080p 屏上游戏页内容区（扣掉页头/tab 约 700）里能整块放下的值。
+ * 窄窗口（<1100）由下面的媒体查询接管。
+ */
+.cdx-detail {
+  position: relative;
+  width: 100%;
+  height: 600px;
+  border-radius: 14px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  background:
+    radial-gradient(80% 74% at 80% 26%, color-mix(in srgb, var(--cdx-el, var(--accent)) 14%, transparent), transparent 58%),
+    linear-gradient(152deg, var(--surface-2) 0%, var(--surface) 66%, var(--bg) 100%);
+}
+
+/* ---- 立绘：横跨整卡，按高度撑满 ---- */
+.cdx-hero {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+/*
+ * ★ 这一条是整个详情页的关键（v1~v8 全部卡在这里）：
+ *   `height:100%; width:auto` —— 按**高度**撑满，宽度自动，横向出血。
+ *   原神立绘 2048×1024 横版，这样人才能占满 600px 高；
+ *   换成 contain 会缩成 290px 高的小块（v6 实测），换成 cover 会裁半身（v3）。
+ */
+/*
+ * 立绘：按**高度**撑满，横向由 `background-size: contain` 自然收边。
+ *
+ * ★ 2026-12-08 修：原来是 `width: 66%` + `background-size: contain`。
+ *   卡片还带 max-width:1080 时，66% = 713px，正好够放 2048×1024 的横版立绘。
+ *   现在卡片吃满内容区（~1425），66% = 940px，比立绘需要的更宽，
+ *   于是 contain 把人物缩到高度以内居中，左右又空出两条。
+ *
+ *   改成：宽度只作为**下限保护**（`min-width: 620px` 保证窄屏也能放下），
+ *   实际按高度撑满后 `contain` 自己决定横向占多少，
+ *   再用 `left: 0` 让立绘贴着卡片左边、不去压信息区。
+ */
+.cdx-hero-art {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  /*
+   * ★ 2026-12-08 最终定案：**铺满整卡**，不是一块浮在中间的图。
+   *
+   * 之前写 width:64% + contain → contain 同时受宽高约束，
+   * 908 宽先被满足，高只剩 454，于是 600 高的卡里上下各留 73px 黑边，
+   * 看起来像一张「贴纸」浮在卡片里（截图实锤）。
+   *
+   * 现在 width:100% + height:100% + contain：
+   * 官方卡面 2048×1024（2:1），按 600 高撑满 → 1200 宽，
+   * 正好覆盖卡片左侧 85%，剩下的由右侧渐变自然过渡到文字区。
+   * `background-position: left bottom` 让人物站在卡片底边上，不悬空。
+   */
+  width: 100%;
+  height: 100%;
+  background-size: contain;
+  background-repeat: no-repeat;
+  background-position: left bottom;
+  /*
+   * 右侧渐隐：把图右边缘溶进背景，避免出现一条硬切线。
+   * 起点 56% —— 正好是卡片右下那条暗化带开始的位置。
+   */
+  -webkit-mask-image: linear-gradient(to right, #000 0%, #000 56%, rgba(0, 0, 0, 0.55) 72%, transparent 88%);
+  mask-image: linear-gradient(to right, #000 0%, #000 56%, rgba(0, 0, 0, 0.55) 72%, transparent 88%);
+  filter: drop-shadow(0 10px 34px rgba(0, 0, 0, 0.5));
+}
+
+/* 竖图（1031×1200）：同样铺满高度，横向只占 55%，靠左放 */
+.cdx-hero-art.is-tall {
+  width: 100%;
+  background-position: 22% bottom;
+  -webkit-mask-image: linear-gradient(to right, #000 0%, #000 40%, transparent 62%);
+  mask-image: linear-gradient(to right, #000 0%, #000 40%, transparent 62%);
+}
+
+.cdx-hero-art.is-wide {
+  width: 100%;
+  background-position: left bottom;
+}
+
+/* 立绘缺失时的底板 */
+.cdx-hero-none {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 46%;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  font-size: 12px;
+  letter-spacing: 0.2em;
+  background: radial-gradient(60% 50% at 50% 55%, var(--surface-3, #1e2430), transparent 70%);
+}
+
+/*
+ * 暗化层：从右往左压。
+ * 右侧信息区底下的亮度要降到 ~5%，否则白字压不住立绘的高光。
+ * 只在右侧 40% 才开始明显变暗，不糊人。
+ */
+.cdx-hero-veil {
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(
+      90deg,
+      transparent 0%,
+      transparent 30%,
+      color-mix(in srgb, var(--bg) 18%, transparent) 44%,
+      color-mix(in srgb, var(--bg) 74%, transparent) 56%,
+      color-mix(in srgb, var(--bg) 94%, transparent) 68%,
+      var(--bg) 100%
+    ),
+    linear-gradient(0deg, color-mix(in srgb, var(--bg) 52%, transparent) 0%, transparent 22%);
+}
+
+/* 立绘背后的光晕，让人从深底上浮起来 */
+.cdx-hero-glow {
+  position: absolute;
+  left: 16%;
+  top: 44%;
+  width: 380px;
+  height: 380px;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  background: radial-gradient(circle, color-mix(in srgb, var(--cdx-el, var(--accent)) 10%, transparent), transparent 66%);
+}
+
+/* ---- 顶部操作条 ---- */
+.cdx-detail-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  z-index: 9;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 13px 15px;
+  pointer-events: none;
+}
+
+.cdx-detail-bar > * {
+  pointer-events: auto;
+}
+
+.cdx-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 11px 5px 7px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--surface) 62%, transparent);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  color: var(--text-2);
+  font-size: 11px;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.cdx-back:hover {
+  color: var(--text);
+  border-color: var(--accent-line);
+}
+
+.cdx-fav {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--surface) 62%, transparent);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  color: var(--muted);
+  cursor: pointer;
+  transition: color 0.14s ease, border-color 0.14s ease, background 0.14s ease;
+}
+
+.cdx-fav:hover {
+  color: var(--gold-text, #d8bf8c);
+}
+
+.cdx-fav.on {
+  color: var(--gold-text, #d8bf8c);
+  border-color: color-mix(in srgb, var(--gold, #d8bf8c) 40%, transparent);
+  background: color-mix(in srgb, var(--gold, #d8bf8c) 13%, transparent);
+}
+
+.cdx-fav.on .icon {
+  fill: currentColor;
+}
+
+/* ---- 右侧信息区 ---- */
+.cdx-info {
+  position: absolute;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  z-index: 4;
+  /*
+   * 2026-12-08：520 → 604。
+   * 卡片拉满 1419 之后，520 的信息区只占右边三分之一，
+   * 剩下 385px 全成了中间那道黑缝。加宽到 604 让信息更舒展
+   * （面板两列各 267px，突破材料 8 个图标也不再挤），
+   * 同时把立绘区压到 815，两侧留白变成对称的 ~150px。
+   */
+  width: 604px;
+  /*
+   * 2026-12-08：纵向留白从 26/14 收到 20/10。
+   * 加了武器卡 + 圣遗物 + 配队之后内容涨到 620，超出 600 的卡高 20px，
+   * 底栏那行数据源会被裁掉。上下各让 6px、再把几处 margin-top 收 2px，
+   * 合计省出 ~26px，刚好落回卡内。
+   */
+  padding: 20px 26px 10px 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+
+.cdx-info-head {
+  flex: 0 0 auto;
+  padding-bottom: 4px;
+}
+
+.cdx-info-stars {
+  font-size: 11.5px;
+  letter-spacing: 4.5px;
+  color: var(--gold-text, #d8bf8c);
+  margin-bottom: 7px;
+  line-height: 1;
+}
+
+.cdx-info-name {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  min-width: 0;
+}
+
+.cdx-info-name h2 {
+  margin: 0;
+  font-size: 38px;
+  line-height: 1.02;
+  font-weight: 600;
+  letter-spacing: 0.5px;
+  color: var(--text);
+  text-shadow: 0 2px 18px rgba(0, 0, 0, 0.85);
+  white-space: nowrap;
+}
+
+.cdx-info-en {
+  font-size: 10.5px;
+  letter-spacing: 0.14em;
+  color: var(--muted);
+  text-transform: uppercase;
+  padding-bottom: 5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cdx-info-tags {
+  display: flex;
+  gap: 6px;
+  margin-top: 9px;
+  flex-wrap: wrap;
+}
+
+.cdx-tag {
+  padding: 3px 9px;
+  border-radius: 6px;
+  font-size: 11px;
+  line-height: 1.35;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--surface) 55%, transparent);
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+.cdx-tag.is-el {
+  color: var(--cdx-el, var(--accent));
+  border-color: color-mix(in srgb, var(--cdx-el, var(--accent)) 38%, transparent);
+  background: color-mix(in srgb, var(--cdx-el, var(--accent)) 10%, transparent);
+}
+
+.cdx-tag.is-gold {
+  color: var(--gold-text, #d8bf8c);
+  border-color: color-mix(in srgb, var(--gold, #d8bf8c) 32%, transparent);
+  background: color-mix(in srgb, var(--gold, #d8bf8c) 9%, transparent);
+}
+
+.cdx-tag.is-own {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 36%, transparent);
+  background: color-mix(in srgb, var(--accent) 9%, transparent);
+}
+
+/* ---- 面板数值：两列 ---- */
+.cdx-info-panel {
+  flex: 0 0 auto;
+  margin-top: 11px;
+}
+
+.cdx-panel-h {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  padding: 0 2px 6px;
+  font-size: 10.5px;
+  letter-spacing: 0.15em;
+  color: var(--muted);
+}
+
+.cdx-panel-h b {
+  color: var(--gold-text, #d8bf8c);
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.cdx-panel-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  column-gap: 22px;
+  border-top: 1px solid var(--line);
+}
+
+.cdx-prow {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  height: 25px;
+  font-size: 12px;
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
+  min-width: 0;
+}
+
+.cdx-prow .k {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cdx-prow .k i {
+  width: 3.5px;
+  height: 3.5px;
+  border-radius: 50%;
+  background: var(--line);
+  flex: 0 0 auto;
+}
+
+.cdx-prow .v {
+  color: var(--text);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.cdx-prow .v u {
+  text-decoration: none;
+  font-size: 9.5px;
+  font-weight: 400;
+  color: var(--muted);
+  margin-left: 1px;
+}
+
+.cdx-prow.is-gold .v {
+  color: var(--gold-text, #d8bf8c);
+}
+
+.cdx-prow.is-teal .v {
+  color: #7fd6c4;
+}
+
+.cdx-panel-empty {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 14px 2px;
+  font-size: 11.5px;
+  color: var(--muted);
+  border-top: 1px solid var(--line);
+}
+
+/* ---- 武器卡 ---- */
+
+/*
+ * 照 lolomi 那张图的做法：左侧图标，右边名字 + 精炼/等级/主词条。
+ * 只在有玩家数据时出现（图鉴里没有「这个角色该用什么武器」这种信息）。
+ */
+.cdx-weapon {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin-top: 8px;
+  padding: 7px 9px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--surface-2) 72%, transparent);
+}
+
+.cdx-weapon-ico {
+  flex: 0 0 auto;
+  width: 38px;
+  height: 38px;
+  border-radius: 7px;
+  overflow: hidden;
+  background: var(--surface-3, #1e2430);
+  display: grid;
+  place-items: center;
+}
+
+.cdx-weapon-ico img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+
+.cdx-weapon-copy {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.cdx-weapon-name {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cdx-weapon-stars {
+  color: var(--gold-text, #d8bf8c);
+  font-size: 8.5px;
+  letter-spacing: -0.5px;
+  flex: 0 0 auto;
+}
+
+.cdx-weapon-meta {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-top: 3px;
+  font-size: 10px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.cdx-weapon-main {
+  color: var(--text-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ---- 圣遗物 ---- */
+
+.cdx-relics {
+  flex: 0 0 auto;
+  margin-top: 7px;
+}
+
+.cdx-relics-h {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 5px;
+  font-size: 10px;
+  letter-spacing: 0.16em;
+  color: var(--muted);
+}
+
+.cdx-relics-h b {
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  color: var(--text-2);
+  font-size: 10px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cdx-relics-row {
+  display: flex;
+  gap: 5px;
+}
+
+.cdx-relic {
+  position: relative;
+  flex: 1 1 0;
+  aspect-ratio: 1;
+  max-width: 46px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--surface-2) 80%, transparent);
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  transition: border-color 0.14s ease;
+}
+
+.cdx-relic img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+
+.cdx-relic-lv {
+  position: absolute;
+  right: 1px;
+  bottom: 0;
+  font-size: 8.5px;
+  line-height: 11px;
+  padding: 0 2px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--bg) 84%, transparent);
+  color: var(--gold-text, #d8bf8c);
+  font-variant-numeric: tabular-nums;
+}
+
+.cdx-relic:hover {
+  border-color: color-mix(in srgb, var(--gold, #d8bf8c) 55%, transparent);
+}
+
+.cdx-relic::after {
+  content: attr(data-tip);
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 8px);
+  transform: translateX(-50%) translateY(4px);
+  min-width: 120px;
+  max-width: 220px;
+  width: max-content;
+  padding: 6px 9px;
+  border-radius: 7px;
+  border: 1px solid color-mix(in srgb, var(--gold, #d8bf8c) 30%, transparent);
+  background: color-mix(in srgb, var(--bg) 97%, transparent);
+  color: var(--text);
+  font-size: 10.5px;
+  line-height: 1.5;
+  text-align: left;
+  white-space: normal;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.7);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 0.14s ease, visibility 0.14s ease;
+  z-index: 70;
+}
+
+.cdx-relic:hover::after {
+  opacity: 1;
+  visibility: visible;
+}
+
+/* ---- 图标区（天赋 / 命座 / 材料） ---- */
+/*
+ * ★ 2026-12-08 重做：竖排（标签在上、图标在下）→ 横排（标签在左、图标在右）。
+ *
+ * 竖排时三行要 162px，而卡片 600 高里扣掉头部 93 + 面板 124 + 武器 54
+ * + 圣遗物 67 + 配队 71 + 底栏 24 之后只剩 68px ——
+ * 于是「命座 6」和「突破材料 8」两行文字直接叠在一起，材料行被裁到卡外。
+ *
+ * 横排每行只需 30px（图标高度），三行 90px，稳稳进一屏；
+ * 标签固定 52px，图标从左往右排，视觉上更像游戏内的技能栏。
+ */
+.cdx-info-icons {
+  flex: 0 0 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 8px;
+}
+
+.cdx-irow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.cdx-irow-h {
+  flex: 0 0 auto;
+  width: 52px;
+  display: flex;
+  align-items: baseline;
+  gap: 3px;
+  margin: 0;
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.cdx-irow-h b {
+  font-size: 9.5px;
+  letter-spacing: 0;
+  color: color-mix(in srgb, var(--muted) 88%, transparent);
+}
+
+.cdx-igrp {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.cdx-ico-more {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  height: 26px;
+  min-width: 26px;
+  padding: 0 5px;
+  border-radius: 7px;
+  border: 1px dashed var(--line-strong);
+  font-size: 9.5px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.cdx-irow-h b {
+  color: var(--gold-text, #d8bf8c);
+  font-weight: 500;
+  font-size: 10.5px;
+  letter-spacing: 0.04em;
+}
+
+.cdx-irow-h em {
+  margin-left: auto;
+  font-style: normal;
+  font-size: 9.5px;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+  opacity: 0.7;
+}
+
+/*
+ * 图标行容器。
+ *
+ * ★ 必须允许换行（2026-12-08 实测）：突破材料最多 13 个，
+ *   520 宽的信息区减掉 padding 只剩 472，13 × (34+5) = 507 > 472。
+ *   写 nowrap 时最后 1~2 个直接被 overflow:hidden 切掉 ——
+ *   截图里能看到「摩拉」半个图标挂在边上。
+ *   wrap 之后第二行只放溢出的一两个，视觉上比切断好得多。
+ */
+.cdx-igrp {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+  overflow: visible;
+}
+
+/*
+ * 图标：40×40，圆角 9。
+ * 为什么是 40：材料最多 13 个，520px 宽减掉 padding 后可用 472，
+ * 472 / 13 ≈ 36 —— 40 会溢出，所以材料行单独用 `flex-wrap:wrap` 兜底（见下）。
+ */
+/*
+ * 图标尺寸 30px。
+ * 52(标签) + 8(gap) + 8 个 30px 图标 + 7 个 4px 间距 = 328px，
+ * 在 472px 的信息区里还剩 144px 余量 —— 星铁 18 技能够用（只画前 8 + 「+10」）。
+ */
+.cdx-ico {
+  position: relative;
+  flex: 0 0 auto;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--surface-2) 80%, transparent);
+  display: grid;
+  place-items: center;
+  transition: border-color 0.14s ease, transform 0.14s ease, background 0.14s ease;
+}
+
+.cdx-ico img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+  border-radius: 8px;
+}
+
+.cdx-ico-none {
+  width: 60%;
+  height: 60%;
+  border-radius: 5px;
+  background: var(--surface-3, #1e2430);
+}
+
+/* 命座：圆形 + 点亮/熄灭 */
+.cdx-ico.is-round {
+  border-radius: 50%;
+  width: 30px;
+  height: 30px;
+}
+
+.cdx-ico.is-round img {
+  border-radius: 50%;
+}
+
+/*
+ * ★ 用户要求：「我有的命座和没有的命座，也可以做个光和亮」。
+ *   点亮 = 金色内描边（`box-shadow: inset`），熄灭 = 灰 + 半透明 + 去色。
+ *   不用实心圆角是因为命座图标本身就是圆的，再套个金色环更有「解锁」感。
+ */
+.cdx-ico.is-round .cdx-ico-on {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--gold, #d8bf8c) 55%, transparent);
+  pointer-events: none;
+}
+
+/* 命座数字图标（没有命座图片时用） */
+.cdx-ico-num {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1;
+  color: var(--gold-text, #d8bf8c);
+  font-variant-numeric: tabular-nums;
+  opacity: 0.92;
+}
+
+.cdx-ico.is-off .cdx-ico-num {
+  color: var(--muted);
+}
+
+/*
+ * 未解锁命座：0.34 太狠了。
+ * 用户的要求是「我有的命座和没有的命座，也可以做个光和亮」——
+ * 要的是**一眼分出亮/暗**，不是「暗到看不见」。
+ * 0.52 + grayscale(0.9) 能认出图案，同时和点亮那几颗（还带一圈光晕）区分明显。
+ */
+.cdx-ico.is-off {
+  opacity: 0.52;
+  filter: grayscale(0.9);
+}
+
+.cdx-ico.is-off:hover {
+  opacity: 0.78;
+}
+
+/* 技能等级：右下角 */
+.cdx-ico-lv {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  padding: 0 3px;
+  border-radius: 3px;
+  font-size: 9px;
+  line-height: 12px;
+  font-weight: 600;
+  background: color-mix(in srgb, var(--bg) 86%, transparent);
+  color: var(--gold-text, #d8bf8c);
+  font-variant-numeric: tabular-nums;
+}
+
+.cdx-ico-lv.is-max {
+  color: #7fd6c4;
+}
+
+/* 材料数量：右下角 */
+.cdx-ico-qty {
+  position: absolute;
+  right: 1px;
+  bottom: 0;
+  font-size: 9.5px;
+  font-weight: 600;
+  line-height: 12px;
+  color: var(--text);
+  text-shadow: 0 1px 3px #000, 0 0 5px #000;
+  font-variant-numeric: tabular-nums;
+}
+
+.cdx-ico-qty::before {
+  content: "\00d7";
+  font-weight: 400;
+  opacity: 0.75;
+  margin-right: 0.5px;
+}
+
+.cdx-ico:hover {
+  border-color: color-mix(in srgb, var(--gold, #d8bf8c) 55%, transparent);
+  background: color-mix(in srgb, var(--gold, #d8bf8c) 10%, transparent);
+  transform: translateY(-2px);
+  z-index: 60;
+}
+
+/*
+ * 悬浮说明。
+ * 用 ::after + attr(data-tip) —— 不用 title 属性，因为 title 有 1 秒延迟、
+ * 样式不可控、而且长文本会被系统截断。
+ */
+.cdx-ico::after {
+  content: attr(data-tip);
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 10px);
+  transform: translateX(-50%) translateY(4px);
+  min-width: 130px;
+  max-width: 240px;
+  width: max-content;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--gold, #d8bf8c) 30%, transparent);
+  background: color-mix(in srgb, var(--bg) 97%, transparent);
+  color: var(--text);
+  font-size: 11px;
+  line-height: 1.55;
+  text-align: left;
+  white-space: normal;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.7);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 0.14s ease, transform 0.14s ease, visibility 0.14s ease;
+  z-index: 70;
+}
+
+.cdx-ico:hover::after {
+  opacity: 1;
+  visibility: visible;
+  transform: translateX(-50%) translateY(0);
+}
+
+/* ---- 详情底部 ---- */
+.cdx-info-foot {
+  flex: 0 0 auto;
+  margin-top: auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 7px;
+  border-top: 1px solid color-mix(in srgb, var(--line) 60%, transparent);
+  font-size: 9.5px;
+  letter-spacing: 0.12em;
+  color: var(--muted);
+  opacity: 0.72;
+}
+
+.cdx-info-foot span:last-child {
+  text-align: right;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 60%;
+}
+
+/* ==================== 状态提示条 ==================== */
+
+.cdx-gap {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  margin: 0 0 12px;
+  padding: 8px 11px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  font-size: 11.5px;
+  color: var(--text-2);
+}
+
+.cdx-gap.is-warn {
+  border-color: color-mix(in srgb, var(--tier-red, #d05353) 40%, transparent);
+  background: color-mix(in srgb, var(--tier-red, #d05353) 8%, transparent);
+}
+
+.cdx-gap.is-tip {
+  border-color: color-mix(in srgb, var(--accent) 22%, transparent);
+  background: color-mix(in srgb, var(--accent) 6%, transparent);
+}
+
+.cdx-gap span {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.cdx-inline-link {
+  margin-left: 7px;
+  padding: 2px 9px;
+  border-radius: 5px;
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
+  background: transparent;
+  color: var(--accent);
+  font-size: 11px;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.cdx-inline-link:hover {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+
+/* ==================== 空态 / 加载 ==================== */
+
+.cdx-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 54px 20px;
+  text-align: center;
+  color: var(--muted);
+}
+
+.cdx-empty .icon {
+  width: 30px;
+  height: 30px;
+  opacity: 0.45;
+}
+
+.cdx-empty strong {
+  font-size: 13.5px;
+  font-weight: 550;
+  color: var(--text-2);
+}
+
+.cdx-empty p {
+  margin: 0;
+  font-size: 11.5px;
+  max-width: 420px;
+  line-height: 1.7;
+}
+
+.cdx-detail-loading {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  height: 420px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.cdx-detail-loading .icon {
+  width: 24px;
+  height: 24px;
+  animation: cdx-spin 1.1s linear infinite;
+}
+
+@keyframes cdx-spin {
+  to { transform: rotate(360deg); }
+}
+
+/* ==================== 窄窗适配 ==================== */
+
+/*
+ * 内容区 < 1120 时：详情卡不能固定 1080 宽（会溢出），
+ * 信息区按比例收到 46%，名字字号跟着降一档。
+ */
+@media (max-width: 1240px) {
+  .cdx-detail {
+    height: 560px;
+  }
+
+  .cdx-info {
+    width: 46%;
+    padding: 22px 20px 12px 18px;
+  }
+
+  .cdx-info-name h2 {
+    font-size: 32px;
+  }
+
+  .cdx-hero-art {
+    width: 62%;
+  }
+}
+
+@media (max-width: 980px) {
+  .cdx-grid {
+    grid-template-columns: repeat(auto-fill, minmax(74px, 1fr));
+  }
+
+  .cdx-search input {
+    width: 110px;
+  }
+
+  .cdx-detail {
+    height: 520px;
+  }
+
+  .cdx-info {
+    width: 50%;
+  }
+
+  .cdx-info-name h2 {
+    font-size: 28px;
+  }
+
+  /* 图标缩小，保证 13 个材料仍能排下 */
+  .cdx-ico {
+    width: 34px;
+    height: 34px;
+  }
+
+  .cdx-ico.is-round {
+    width: 33px;
+    height: 33px;
+  }
+}
+
+/* 减少动效 */
+@media (prefers-reduced-motion: reduce) {
+  .cdx-card,
+  .cdx-chip,
+  .cdx-ico {
+    transition: none;
+  }
+
+  .cdx-card:hover,
+  .cdx-ico:hover {
+    transform: none;
+  }
+
+  .cdx-sk {
+    animation: none;
+  }
+}
+
+/* 部分可用说明条（◐ 面顶部）                                           */
+/* ------------------------------------------------------------------ */
+
+/*
+ * 设计文档 §7.2：◐ 的面照常出现，进入后顶部说明条写清缺什么。
+ * 用金色是因为「部分可用」在这套 token 里就是 gold，和红色（失败）区分开。
+ */
+.game-banner {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 12px;
+  padding: 9px 12px;
+  border: 1px solid color-mix(in srgb, var(--gold) 32%, transparent);
+  border-radius: calc(var(--radius) - 6px);
+  background: color-mix(in srgb, var(--gold) 7%, transparent);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.game-banner strong {
+  flex: none;
+  color: var(--gold-text);
+  font-size: 11.5px;
+  font-weight: 650;
+}
+
+.game-banner span {
+  color: var(--text-2);
+}
+
+/* ------------------------------------------------------------------ */
+/* 占位面 / 空态 / 错误态                                              */
+/* ------------------------------------------------------------------ */
+
+.game-placeholder,
+.gc-empty,
+.gc-error {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 24px 20px;
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+}
+
+.game-placeholder h3,
+.gc-empty strong,
+.gc-error strong {
+  font-size: 13.5px;
+  font-weight: 650;
+}
+
+.game-placeholder p,
+.gc-empty p,
+.gc-error p {
+  margin: 0;
+  max-width: 58ch;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.65;
+}
+
+.game-empty-reason {
+  color: var(--gold-text) !important;
+}
+
+.game-placeholder-badge {
+  padding: 1px 8px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: 10px;
+  letter-spacing: 0.04em;
+}
+
+.gc-error {
+  border-style: solid;
+  border-color: var(--tier-red);
+}
+
+/* 概览底部留白，避免最后一行贴边 */
+.gc-overview {
+  padding-bottom: 22px;
+}
+
+/* ------------------------------------------------------------------ */
+/* 布局适配（§7.14）                                                   */
+/* ------------------------------------------------------------------ */
+
+/* 最小窗口 1024×640：rail 再收一点，网格掉到 3 列 */
+@media (max-width: 1180px) {
+  .game-rail {
+    flex: 0 0 84px;
+  }
+
+  .game-rail-thumb {
+    width: 36px;
+    height: 36px;
+  }
+
+  .gc-grid {
+    grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  }
+
+  .gc-hero {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .gc-hero-side {
+    align-items: flex-start;
+  }
+
+  .gc-hero-facts {
+    justify-content: flex-start;
+  }
+}
+
+/* 大屏：网格更宽、rail 稍宽 */
+@media (min-width: 1600px) {
+  .game-rail {
+    flex: 0 0 108px;
+  }
+
+  .game-rail-thumb {
+    width: 44px;
+    height: 44px;
+  }
+
+  .gc-grid {
+    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  }
+}
+
+/* 系统要求减少动效：去掉过渡与位移 */
+@media (prefers-reduced-motion: reduce) {
+  .game-rail-item,
+  .game-tab,
+  .gc-card,
+  .gc-chip {
+    transition: none;
+  }
+
+  .gc-card:hover {
+    transform: none;
+  }
+}
+
+/* ==================== 设置页：图鉴 UID 输入 ==================== */
+
+/*
+ * 三个 UID 并排。宽度给 86px —— 10 位 UID 在 11.5px 字号下正好放得下，
+ * 再宽会把「保存」按钮挤到下一行。
+ */
+.cdx-uid-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.cdx-uid-item {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.cdx-uid-item .text-input {
+  width: 86px;
+  height: 26px;
+  padding: 0 7px;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ==================== 详情页：配队推荐 ==================== */
+
+/*
+ * 放在武器/圣遗物下方、图标行上方。
+ * 每行 = 一个思路标签 + 四个角色头像（自己在最左，描边区分）。
+ */
+.cdx-team {
+  flex: 0 0 auto;
+  margin-top: 7px;
+  padding: 8px 10px 9px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--surface-2) 62%, transparent);
+}
+
+.cdx-team.is-empty {
+  border-style: dashed;
+  background: transparent;
+}
+
+.cdx-team.is-empty p {
+  margin: 4px 0 0;
+  font-size: 10.5px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.cdx-team-h {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+  font-size: 10px;
+  letter-spacing: 0.16em;
+  color: var(--muted);
+}
+
+.cdx-team-h em {
+  font-style: normal;
+  letter-spacing: 0.02em;
+  font-size: 9.5px;
+  color: color-mix(in srgb, var(--muted) 78%, transparent);
+}
+
+.cdx-team-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 0;
+}
+
+.cdx-team-tag {
+  flex: 0 0 auto;
+  width: 30px;
+  font-size: 10px;
+  color: var(--text-2);
+  letter-spacing: 0.06em;
+}
+
+.cdx-team-mates {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.cdx-team-mate {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.cdx-team-mate img,
+.cdx-team-mate i {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  object-fit: cover;
+  background: var(--surface-3, #1e2430);
+  display: block;
+  flex: 0 0 auto;
+}
+
+.cdx-team-mate.is-self img,
+.cdx-team-mate.is-self i {
+  box-shadow: 0 0 0 1.5px var(--cdx-el, var(--accent));
+}
+
+.cdx-team-mate b {
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--text-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 56px;
+}
+
+.cdx-team-mate.is-self b {
+  color: var(--text);
+}
+
+/* ==================== 详情页：角色档案 ==================== */
+
+/*
+ * 一行身份卡（称号 / 所属 / 命之座 / CV）+ 一行简介。
+ * 纵向只占 ~34px：facts 行 15px + desc 行 14px + 间距 5px。
+ * 600 高的卡里挤得下，靠的是前面把图标行从竖排改横排省出的空间。
+ */
+.cdx-profile {
+  flex: 0 0 auto;
+  margin-top: 7px;
+  padding-top: 7px;
+  border-top: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
+}
+
+.cdx-profile-facts {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: nowrap;
+  overflow: hidden;
+  font-size: 10px;
+  line-height: 1.4;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+.cdx-profile-facts > span {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cdx-profile-facts i {
+  font-style: normal;
+  font-size: 9px;
+  letter-spacing: 0.08em;
+  color: color-mix(in srgb, var(--muted) 82%, transparent);
+  flex: 0 0 auto;
+}
+
+.cdx-profile-desc {
+  margin: 4px 0 0;
+  font-size: 10.5px;
+  line-height: 1.45;
+  color: var(--muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 1;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* ================================================================== */
+/* 角色详情 v21 —— L 形（左：上立绘 + 下档案/配队；右：信息流）          */
+/* ------------------------------------------------------------------ */
+/*  ┌───────────────┬──────────────────────────────────────────┐      */
+/*  │   立绘 46%    │ 名字 ★★★★★ [火][智识][称号]                │      */
+/*  │   （留白少）   ├─────────────────────┬────────────────────┤      */
+/*  ├───────────────┤ 面板（2列×4行）      │ 武器 + 圣遗物       │      */
+/*  │ 档案（称号/CV）│ 伤害 4 KPI           │ （2列网格·带评分）  │      */
+/*  │ 配队 4 套      │ 参考推荐（武器/遗物/  │ 伤害计算表          │      */
+/*  │               │  加点）              │                    │      */
+/*  │               │ 突破材料 + 天赋/命座  │                    │      */
+/*  └───────────────┴─────────────────────┴────────────────────┘      */
+/* 三列 grid；左列定宽；右两列按 1.15:1 分配。整卡高度 = 内容高，      */
+/* 但用 max-height + 内部滚动兜住，避免撑破窗口。                       */
+/* ================================================================== */
+
+.cdx-detail{
+  --cdx-pad:16px;
+  position:relative;
+  display:grid;
+  grid-template-columns:clamp(300px,30%,420px) minmax(0,1fr);
+  width:100%; min-height:0;
+  border-radius:14px; overflow:hidden;
+  border:1px solid var(--line);
+  background:
+    radial-gradient(80% 64% at 18% 14%, color-mix(in srgb, var(--cdx-el,var(--accent)) 15%, transparent), transparent 62%),
+    linear-gradient(155deg, var(--surface-2) 0%, var(--surface) 58%, var(--bg) 100%);
+}
+
+/* ══ 左列：上立绘 / 下档案+配队 ══ */
+.cdx-left-col{
+  display:flex; flex-direction:column;
+  min-width:0; min-height:0;
+  border-right:1px solid color-mix(in srgb, var(--line) 70%, transparent);
+  background:
+    radial-gradient(64% 44% at 50% 26%, color-mix(in srgb, var(--cdx-el,var(--accent)) 32%, transparent), transparent 72%),
+    linear-gradient(172deg, color-mix(in srgb, var(--surface) 96%, var(--cdx-el,var(--accent))) 0%, var(--surface) 42%, color-mix(in srgb, var(--bg) 90%, #000) 100%);
+}
+
+/* 立绘：占左列上方，尽量撑满、少留白 */
+.cdx-hero{
+  position:relative;
+  flex:1 1 auto;
+  min-height:0;
+  overflow:hidden;
+}
+.cdx-hero-img{
+  position:absolute; left:50%; bottom:0;
+  transform:translateX(-50%);
+  width:100%; height:100%;
+  object-fit:contain; object-position:center bottom;
+  pointer-events:none; user-select:none;
+  filter:
+    drop-shadow(0 12px 30px rgba(0,0,0,.55))
+    drop-shadow(0 0 26px color-mix(in srgb, var(--cdx-el,var(--accent)) 24%, transparent));
+}
+/* 立绘底部压暗，让人「站」在暗处，不是飘着 */
+.cdx-hero::after{
+  content:''; position:absolute; left:0; right:0; bottom:0; height:22%;
+  pointer-events:none;
+  background:linear-gradient(0deg, color-mix(in srgb, var(--bg) 92%, #000) 0%, transparent 100%);
+}
+.cdx-hero-none{ position:absolute; inset:0; display:grid; place-items:center; color:var(--muted); font-size:13px; }
+.cdx-hero-art,.cdx-hero-veil,.cdx-hero-glow{ display:none; }
+
+/* 左列下方：档案 + 配队 */
+.cdx-hero-foot{
+  position:relative;
+  flex:0 0 auto;
+  max-height:42%;
+  overflow-y:auto; scrollbar-width:thin;
+  padding:12px 14px 14px;
+  display:flex; flex-direction:column; gap:10px;
+  border-top:1px solid color-mix(in srgb, var(--line) 52%, transparent);
+  background:linear-gradient(180deg, color-mix(in srgb, var(--bg) 40%, transparent), color-mix(in srgb, var(--bg) 78%, transparent));
+}
+.cdx-hero-foot::-webkit-scrollbar{ width:4px; }
+.cdx-hero-foot::-webkit-scrollbar-thumb{ background:var(--line-strong); border-radius:2px; }
+.cdx-hero-foot .cdx-team-grid{ grid-template-columns:1fr; }
+.cdx-hero-foot .cdx-team-card{ padding:6px 8px; }
+.cdx-hero-foot .cdx-team-card-mates img,
+.cdx-hero-foot .cdx-team-card-mates i{ width:26px; height:26px; }
+.cdx-hero-foot .cdx-profile-desc{ -webkit-line-clamp:2; }
+
+/* ══ 右：信息区 3 列 ══ */
+.cdx-info{
+  position:relative;
+  display:grid;
+  min-width:0; min-height:0;
+  padding:14px 16px 12px;
+  gap:10px 14px;
+  grid-template-columns:minmax(0,1.18fr) minmax(0,.92fr);
+  grid-template-rows:auto minmax(0,1fr) auto;
+  grid-template-areas:
+    'head head'
+    'main side'
+    'foot foot';
+  overflow:hidden;
+}
+
+.cdx-main,.cdx-side{
+  min-width:0; min-height:0;
+  display:flex; flex-direction:column; gap:10px;
+  overflow-y:auto; scrollbar-width:thin; overscroll-behavior:contain;
+}
+.cdx-main{ grid-area:main; }
+.cdx-side{ grid-area:side; }
+.cdx-main::-webkit-scrollbar,.cdx-side::-webkit-scrollbar{ width:4px; }
+.cdx-main::-webkit-scrollbar-thumb,.cdx-side::-webkit-scrollbar-thumb{ background:var(--line-strong); border-radius:2px; }
+
+/* ---------- 顶部条 ---------- */
+.cdx-detail-bar{
+  position:absolute; left:0; right:0; top:0; z-index:20;
+  display:flex; align-items:center; justify-content:space-between;
+  padding:12px 14px; pointer-events:none;
+}
+.cdx-detail-bar > *{ pointer-events:auto; }
+.cdx-bar-right{ display:flex; align-items:center; gap:8px; }
+.cdx-back{
+  display:inline-flex; align-items:center; gap:6px;
+  height:32px; padding:0 13px 0 9px; border-radius:999px;
+  border:1px solid var(--line-strong);
+  background:color-mix(in srgb, var(--bg) 72%, transparent);
+  backdrop-filter:blur(12px); -webkit-backdrop-filter:blur(12px);
+  color:var(--text-2); font-size:13px; font-family:inherit; cursor:pointer;
+}
+.cdx-back:hover{ color:var(--text); border-color:var(--accent-line); }
+.cdx-fav{
+  display:grid; place-items:center; width:32px; height:32px; border-radius:999px;
+  border:1px solid var(--line-strong);
+  background:color-mix(in srgb, var(--bg) 72%, transparent);
+  backdrop-filter:blur(12px); -webkit-backdrop-filter:blur(12px);
+  color:var(--muted); cursor:pointer;
+}
+.cdx-fav.on{ color:var(--gold-text); border-color:color-mix(in srgb, var(--gold) 52%, transparent); background:color-mix(in srgb, var(--gold) 16%, transparent); }
+.cdx-fav.on .icon{ fill:currentColor; }
+.cdx-bar-meta{
+  font-size:12px; color:var(--text-2); font-variant-numeric:tabular-nums; white-space:nowrap;
+  padding:5px 11px; border-radius:999px; border:1px solid var(--line);
+  background:color-mix(in srgb, var(--bg) 72%, transparent);
+  backdrop-filter:blur(12px); -webkit-backdrop-filter:blur(12px);
+}
+
+/* ---------- 标题 ---------- */
+.cdx-info-head{ grid-area:head; min-width:0; }
+.cdx-head-line{ display:flex; align-items:baseline; gap:12px; min-width:0; }
+.cdx-head-line h2{ margin:0; font-size:clamp(26px,2.3vw,34px); line-height:1.08; font-weight:650; letter-spacing:.5px; color:var(--text); white-space:nowrap; text-shadow:0 2px 22px rgba(0,0,0,.72); }
+.cdx-info-stars{ font-size:14px; letter-spacing:3px; color:var(--gold-text); white-space:nowrap; }
+.cdx-info-tags{ display:flex; flex-wrap:wrap; gap:7px; margin-top:9px; }
+.cdx-tag{ padding:3px 11px; border-radius:999px; font-size:12.5px; line-height:1.45; border:1px solid var(--line); background:color-mix(in srgb, var(--surface-2) 74%, transparent); color:var(--text-2); white-space:nowrap; }
+.cdx-tag.is-el{ color:var(--cdx-el,var(--accent)); border-color:color-mix(in srgb, var(--cdx-el,var(--accent)) 42%, transparent); background:color-mix(in srgb, var(--cdx-el,var(--accent)) 12%, transparent); }
+.cdx-tag.is-gold{ color:var(--gold-text); border-color:color-mix(in srgb, var(--gold) 34%, transparent); background:color-mix(in srgb, var(--gold) 10%, transparent); }
+.cdx-tag.is-own{ color:var(--accent); border-color:color-mix(in srgb, var(--accent) 38%, transparent); background:color-mix(in srgb, var(--accent) 10%, transparent); }
+
+/* ---------- 块标题 ---------- */
+.cdx-block-h{ display:flex; align-items:baseline; gap:8px; margin-bottom:7px; font-size:12px; letter-spacing:.09em; color:var(--muted); white-space:nowrap; min-width:0; }
+.cdx-block-h b{ font-weight:600; color:var(--gold-text); font-size:12.5px; flex:0 0 auto; }
+.cdx-block-h em{ margin-left:auto; font-style:normal; font-size:11px; color:color-mix(in srgb, var(--muted) 82%, transparent); overflow:hidden; text-overflow:ellipsis; }
+
+/* ---------- 面板 ---------- */
+.cdx-panel{ min-width:0; }
+.cdx-panel .cdx-panel-grid{ display:grid; grid-template-columns:1fr 1fr; column-gap:22px; border-top:1px solid color-mix(in srgb, var(--line) 76%, transparent); }
+.cdx-panel .cdx-prow{ display:flex; align-items:baseline; gap:8px; height:29px; padding:0; min-width:0; border-bottom:1px solid color-mix(in srgb, var(--line) 44%, transparent); }
+.cdx-panel .cdx-prow .k{ flex:1 1 auto; min-width:0; font-size:13px; color:var(--text-2); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.cdx-panel .cdx-prow .k i{ display:none; }
+.cdx-panel .cdx-prow .v{ flex:0 0 auto; font-size:15.5px; font-weight:650; color:var(--text); font-variant-numeric:tabular-nums; white-space:nowrap; }
+.cdx-panel .cdx-prow .b{ flex:0 0 auto; min-width:80px; font-size:10.5px; color:color-mix(in srgb, var(--muted) 88%, transparent); font-variant-numeric:tabular-nums; white-space:nowrap; text-align:right; }
+.cdx-panel .cdx-prow .b i{ font-style:normal; color:#7fd6a8; margin-left:2px; }
+.cdx-panel .cdx-prow.is-crit .v{ color:var(--gold-text); }
+.cdx-panel-empty{ display:flex; align-items:center; gap:8px; padding:16px 2px; font-size:13px; color:var(--muted); border-top:1px solid var(--line); }
+
+/* ---------- 伤害 KPI ---------- */
+.cdx-dmg-grid{ display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:7px; }
+.cdx-dmg-kpi{ padding:8px 10px; border-radius:9px; border:1px solid color-mix(in srgb, var(--line) 84%, transparent); background:color-mix(in srgb, var(--surface-2) 48%, transparent); min-width:0; }
+.cdx-dmg-kpi i{ display:block; font-style:normal; font-size:11px; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.cdx-dmg-kpi b{ display:block; margin-top:2px; font-size:18px; font-weight:680; font-variant-numeric:tabular-nums; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.cdx-dmg-kpi.is-main{ border-color:color-mix(in srgb, var(--cdx-el,var(--accent)) 40%, transparent); background:color-mix(in srgb, var(--cdx-el,var(--accent)) 9%, transparent); }
+.cdx-dmg-kpi.is-main b{ font-size:20px; color:var(--cdx-el,var(--accent)); }
+.cdx-dmg-note{ display:none; }
+
+/* ---------- 突破材料 ---------- */
+.cdx-material{ min-width:0; }
+.cdx-mat-wall{ display:flex; flex-wrap:wrap; gap:7px 11px; align-items:flex-start; }
+.cdx-mat{ display:inline-flex; flex-direction:column; align-items:center; gap:3px; width:38px; flex:0 0 auto; }
+.cdx-mat .cdx-ico{ width:34px; height:34px; border-radius:8px; }
+.cdx-mat em{ font-style:normal; font-size:10.5px; line-height:12px; color:var(--gold-text); font-variant-numeric:tabular-nums; max-width:38px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.cdx-mat.is-done em{ color:#7fd6a8; }
+.cdx-mstage-chips{ display:flex; flex-wrap:wrap; gap:5px; margin-top:8px; }
+.cdx-mstage-chip{ display:inline-flex; align-items:baseline; gap:5px; padding:2px 8px; border-radius:999px; border:1px solid color-mix(in srgb, var(--line) 84%, transparent); background:color-mix(in srgb, var(--surface-2) 50%, transparent); font-size:10.5px; white-space:nowrap; }
+.cdx-mstage-chip.is-passed{ opacity:.46; }
+.cdx-mstage-chip i{ font-style:normal; color:var(--gold-text); font-variant-numeric:tabular-nums; }
+.cdx-mstage-chip.is-passed i{ color:var(--muted); }
+.cdx-mstage-chip b{ font-weight:500; color:var(--muted); }
+
+/* ---------- 天赋 / 命座 ---------- */
+.cdx-marks{ display:flex; flex-direction:column; gap:8px; padding-top:9px; border-top:1px solid color-mix(in srgb, var(--line) 56%, transparent); }
+.cdx-irow{ display:flex; align-items:center; gap:9px; min-width:0; }
+.cdx-irow-h{ flex:0 0 auto; width:50px; display:flex; align-items:baseline; gap:4px; font-size:12px; color:var(--muted); white-space:nowrap; }
+.cdx-irow-h b{ font-size:11px; color:color-mix(in srgb, var(--muted) 86%, transparent); }
+.cdx-igrp{ display:flex; align-items:center; gap:6px; min-width:0; flex:1 1 auto; flex-wrap:wrap; }
+.cdx-ico{ position:relative; flex:0 0 auto; width:40px; height:40px; border-radius:9px; border:1px solid color-mix(in srgb, var(--line) 92%, transparent); background:color-mix(in srgb, var(--surface-2) 78%, transparent); display:grid; place-items:center; overflow:hidden; transition:border-color .14s, transform .14s; }
+.cdx-ico:hover{ border-color:color-mix(in srgb, var(--cdx-el,var(--accent)) 46%, transparent); transform:translateY(-1px); }
+.cdx-ico img{ width:100%; height:100%; object-fit:cover; display:block; }
+.cdx-ico.is-round{ border-radius:999px; }
+.cdx-ico.is-round img{ border-radius:999px; }
+.cdx-ico.is-off{ opacity:.56; filter:grayscale(.68); }
+.cdx-ico:not(.is-off).is-round{ border-color:color-mix(in srgb, var(--gold) 46%, transparent); }
+.cdx-ico-num{ font-size:17px; font-weight:650; color:var(--text-2); }
+.cdx-ico-lv{ position:absolute; right:2px; bottom:1px; font-size:10px; font-weight:600; color:var(--gold-text); text-shadow:0 1px 3px rgba(0,0,0,.9); font-variant-numeric:tabular-nums; }
+.cdx-ico-lv.is-max{ color:#ffd76e; }
+.cdx-ico-more{ flex:0 0 auto; display:grid; place-items:center; height:40px; min-width:40px; padding:0 8px; border-radius:9px; border:1px dashed var(--line-strong); font-size:12px; color:var(--muted); }
+.cdx-ico-qty{ position:absolute; right:1px; bottom:0; font-size:9.5px; line-height:11px; padding:0 3px; border-radius:3px; background:color-mix(in srgb, var(--bg) 86%, transparent); color:var(--gold-text); }
+
+/* ---------- 武器 / 圣遗物（右列 2 列网格） ---------- */
+.cdx-rl{ min-width:0; }
+.cdx-rl-grid{ display:grid; grid-template-columns:1fr 1fr; gap:6px; align-content:start; }
+.cdx-rl-card{ min-width:0; padding:8px 9px; border-radius:9px; border:1px solid color-mix(in srgb, var(--line) 86%, transparent); background:color-mix(in srgb, var(--surface-2) 52%, transparent); overflow:hidden; }
+.cdx-rl-card.is-weapon{ grid-column:span 2; border-color:color-mix(in srgb, var(--gold) 36%, transparent); background:color-mix(in srgb, var(--gold) 8%, transparent); }
+.cdx-rl-top{ display:flex; align-items:center; gap:6px; min-width:0; }
+.cdx-rl-top img{ width:30px; height:30px; border-radius:7px; object-fit:cover; flex:0 0 auto; background:color-mix(in srgb, var(--surface-3,#1e2430) 72%, transparent); }
+.cdx-rl-name{ flex:1 1 auto; min-width:0; font-size:11.5px; color:var(--text); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.cdx-rl-score{ flex:0 0 auto; font-size:10px; font-weight:600; padding:1px 6px; border-radius:999px; color:#8fd0ff; background:color-mix(in srgb, #8fd0ff 15%, transparent); font-variant-numeric:tabular-nums; }
+.cdx-rl-score.is-sss,.cdx-rl-score.is-ss{ color:var(--gold-text); background:color-mix(in srgb, var(--gold) 16%, transparent); }
+.cdx-rl-score.is-s{ color:#b98cff; background:color-mix(in srgb, #b98cff 15%, transparent); }
+.cdx-rl-score.is-a{ color:#7fd6a8; background:color-mix(in srgb, #7fd6a8 13%, transparent); }
+.cdx-rl-lv,.cdx-rl-refine{ flex:0 0 auto; font-size:10px; color:var(--muted); font-variant-numeric:tabular-nums; }
+.cdx-rl-main{ margin-top:4px; font-size:10.5px; color:var(--text-2); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.cdx-rl-main.is-gold{ color:var(--gold-text); }
+.cdx-rl-subs{ display:block; margin-top:3px; font-size:10px; line-height:1.5; color:color-mix(in srgb, var(--muted) 92%, transparent); }
+.cdx-rl-subs > span{ display:block; max-width:100%; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.cdx-rl-subs b{ font-weight:600; color:var(--text-2); }
+.cdx-rl-subs .is-crit b{ color:var(--gold-text); }
+.cdx-rl-subs i{ font-style:normal; margin-right:3px; font-size:9px; color:#7fd6a8; }
+.cdx-rl-subs .is-none{ color:color-mix(in srgb, var(--muted) 60%, transparent); }
+
+/* ---------- 伤害计算表 ---------- */
+.cdx-dmgt{ min-width:0; }
+.cdx-dmgt-head{
+  display:grid; grid-template-columns:minmax(0,1fr) 54px 78px 78px;
+  gap:4px; padding:0 2px 5px;
+  font-size:10px; letter-spacing:.06em; color:var(--muted);
+  border-bottom:1px solid color-mix(in srgb, var(--line) 70%, transparent);
+}
+.cdx-dmgt-head span:not(:first-child){ text-align:right; }
+.cdx-dmgrow{
+  display:grid; grid-template-columns:minmax(0,1fr) 54px 78px 78px;
+  gap:4px; align-items:baseline;
+  padding:3px 2px; font-size:11px;
+  border-bottom:1px solid color-mix(in srgb, var(--line) 30%, transparent);
+}
+.cdx-dmgrow-k{ color:var(--text-2); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.cdx-dmgrow-r{ color:var(--muted); text-align:right; font-variant-numeric:tabular-nums; }
+.cdx-dmgrow-v{ color:var(--gold-text); text-align:right; font-weight:600; font-variant-numeric:tabular-nums; }
+.cdx-dmgrow-e{ color:var(--text-2); text-align:right; font-variant-numeric:tabular-nums; }
+.cdx-dmgt-note{ margin:6px 0 0; font-size:9.5px; line-height:1.4; color:color-mix(in srgb, var(--muted) 70%, transparent); }
+
+/* ---------- 参考推荐 ---------- */
+.cdx-rec{ min-width:0; }
+.cdx-rec-row{ display:grid; grid-template-columns:44px minmax(0,1fr); gap:8px; align-items:baseline; padding:3px 0; border-bottom:1px solid color-mix(in srgb, var(--line) 26%, transparent); }
+.cdx-rec-k{ font-size:11px; color:var(--muted); white-space:nowrap; }
+.cdx-rec-v{ display:flex; flex-wrap:wrap; gap:10px; min-width:0; }
+.cdx-rec-item{ display:inline-flex; align-items:baseline; gap:3px; font-size:11.5px; color:var(--text-2); white-space:nowrap; }
+.cdx-rec-item i{ font-style:normal; display:inline-grid; place-items:center; width:14px; height:14px; border-radius:4px; background:color-mix(in srgb, var(--cdx-el,var(--accent)) 20%, transparent); color:var(--cdx-el,var(--accent)); font-size:9px; font-weight:700; }
+
+/* ---------- 档案 ---------- */
+.cdx-profile{ min-width:0; }
+.cdx-profile-facts{ display:flex; flex-wrap:wrap; gap:5px 13px; font-size:11.5px; color:var(--text-2); }
+.cdx-profile-facts > span{ display:inline-flex; align-items:baseline; gap:5px; white-space:nowrap; }
+.cdx-profile-facts i{ font-style:normal; font-size:10px; color:var(--muted); }
+.cdx-profile-desc{ margin:7px 0 0; font-size:11.5px; line-height:1.55; color:var(--muted); display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+
+/* ---------- 配队 ---------- */
+.cdx-team{ min-width:0; }
+.cdx-team-grid{ display:grid; grid-template-columns:1fr 1fr; gap:6px; }
+.cdx-team-card{ padding:8px 9px; border-radius:9px; border:1px solid color-mix(in srgb, var(--line) 82%, transparent); background:color-mix(in srgb, var(--surface-2) 46%, transparent); min-width:0; }
+.cdx-team-card-h{ display:flex; align-items:baseline; gap:6px; margin-bottom:6px; font-size:11.5px; white-space:nowrap; }
+.cdx-team-card-h b{ font-weight:600; color:var(--text); }
+.cdx-team-card-h em{ font-style:normal; font-size:10px; color:var(--muted); overflow:hidden; text-overflow:ellipsis; }
+.cdx-team-card-mates{ display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:4px; align-items:start; }
+.cdx-team-mate{ display:flex; flex-direction:column; align-items:center; gap:2px; min-width:0; }
+.cdx-team-mate img,.cdx-team-mate i{ width:32px; height:32px; border-radius:999px; object-fit:cover; flex:0 0 auto; display:block; background:color-mix(in srgb, var(--surface-3,#1e2430) 72%, transparent); border:1px solid color-mix(in srgb, var(--line) 90%, transparent); }
+.cdx-team-mate.is-self img,.cdx-team-mate.is-self i{ border-color:color-mix(in srgb, var(--cdx-el,var(--accent)) 70%, transparent); box-shadow:0 0 0 2px color-mix(in srgb, var(--cdx-el,var(--accent)) 26%, transparent); }
+.cdx-team-mate b{ width:100%; font-size:9.5px; line-height:11px; font-weight:500; color:var(--text-2); text-align:center; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.cdx-team-mate.is-self b{ color:var(--text); }
+
+/* ---------- 底部 / 状态 ---------- */
+.cdx-info-foot{ grid-area:foot; display:flex; align-items:center; justify-content:space-between; gap:12px; padding-top:8px; border-top:1px solid color-mix(in srgb, var(--line) 54%, transparent); font-size:11px; color:color-mix(in srgb, var(--muted) 86%, transparent); }
+.cdx-info-foot span:last-child{ overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:56%; text-align:right; }
+.cdx-detail-loading{ display:flex; align-items:center; gap:10px; padding:60px 4px; color:var(--muted); font-size:14px; }
+.cdx-empty{ display:flex; flex-direction:column; align-items:center; gap:10px; padding:70px 20px; text-align:center; color:var(--muted); }
+.cdx-empty strong{ font-size:15px; color:var(--text-2); font-weight:600; }
+.cdx-empty p{ font-size:13px; margin:0; }
+.cdx-gap{ display:flex; align-items:baseline; gap:8px; margin:0 0 12px; padding:10px 13px; border-radius:10px; border:1px solid var(--line); background:var(--surface-2); font-size:12.5px; color:var(--text-2); }
+
+/* ---------- 断点 ---------- */
+@media (max-width:1440px){
+  .cdx-detail{ grid-template-columns:clamp(260px,27%,340px) minmax(0,1fr); }
+  .cdx-info{ grid-template-columns:minmax(0,1.14fr) minmax(0,.9fr); gap:8px 12px; }
+  .cdx-panel .cdx-prow{ height:27px; }
+  .cdx-panel .cdx-prow .v{ font-size:14.5px; }
+}
+@media (max-width:1200px){
+  .cdx-detail{ grid-template-columns:clamp(220px,24%,280px) minmax(0,1fr); }
+  .cdx-info{ grid-template-columns:minmax(0,1fr) minmax(0,.86fr); gap:8px 10px; padding:12px 13px 10px; }
+  .cdx-panel .cdx-prow .k{ font-size:12px; }
+  .cdx-panel .cdx-prow .v{ font-size:13.5px; }
+  .cdx-dmg-grid{ gap:5px; }
+  .cdx-dmg-kpi b{ font-size:16px; }
+  .cdx-dmg-kpi.is-main b{ font-size:18px; }
+  .cdx-rl-grid{ grid-template-columns:1fr; }
+  .cdx-rl-card.is-weapon{ grid-column:span 1; }
+}
+
+/* ==================================================================== */
+/* 游戏页左栏收窄：104px → 78px，腾出的宽度给养成卡                      */
+/* ==================================================================== */
+.game-rail { flex: 0 0 78px; gap: 1px; }
+.game-rail-item { padding: 3px 3px 4px; gap: 2px; border-radius: 9px; }
+.game-rail-thumb { width: 26px; height: 26px; border-radius: 7px; }
+.game-rail-name { font-size: 9.5px; line-height: 1.2; }

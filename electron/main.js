@@ -11141,6 +11141,9 @@ function installIpc() {
     isEndfieldLegacyWorkRoot,
     WEGAME_LAUNCH_URI,
     ensureEndfieldChannelRuntime,
+    // 蓝原本体一致性修复定义在本文件；games-ipc 的 repair-game 分支需要显式注入，
+    // 否则点击修复会在调用时抛 ReferenceError。
+    repairAzurGame,
     breakSharedPersistentState,
     launchPreflightNotice,
     findNteGame,

@@ -1,0 +1,2212 @@
+/* ==================================================================== */
+/* 游戏页 · 养成面（growth）                                            */
+/* -------------------------------------------------------------------- */
+/* 1:1 对照参考图「角色养成攻略卡」：                                    */
+/*                                                                      */
+/*  ┌──────────┬──────────────────────────────┬──────┬────────────────┐  */
+/*  │ 立绘     │ 光锥①  光锥②  光锥③  光锥④  │ 关键 │ 隧洞遗器 │位面 │  */
+/*  │          │ 首选   毕业   毕业   毕业    │ 星魂 │ ×4      │×2   │  */
+/*  │ 元素 名字├──────────────┬───────────────┤ 1 2  ├────────────────┤  */
+/*  │ 星级     │ 推荐配队      │ 备选配队      │ 3 4  │ 主词条 4 行    │  */
+/*  │ 命途·元素│ 4 头像+职责   │ 4 头像+职责   │ 5 6  ├────────────────┤  */
+/*  └──────────┴──────────────┴───────────────┴──────┴────────────────┘  */
+/*                                                                      */
+/* 高度策略：卡片撑满可用高度，多余高度全部给「立绘」，其余三栏贴顶。     */
+/* ==================================================================== */
+
+.gr {
+  display: flex;
+  flex-direction: column;
+  /*
+   * 卡片填满可用高度（#game-main 约 658px）：
+   * 之前用 height:auto，卡片只有 411px，下方空出 240px。
+   * 这里让 .gr 撑满容器、.gc 吃剩余高度，多出来的高度全给立绘。
+   */
+  height: 100%;
+  /*
+   * ★ min-height 从 560 改成 0（2026-12-09 修）。
+   *
+   * 原值 560 是「#game-main 约 658px」时的经验值，但**真实窗口是 1180×720**，
+   * #game-main 只有 508px 高 → .gr 被 min-height 顶着 560，
+   * 底部 52px 溢出，星魂推荐整行被裁掉（截图里只剩上半个数字）。
+   *
+   * 改成 0 后由 flex 自己分配：容器多高卡片就多高，
+   * 窗口再小也是内部压缩而不是整块越界。
+   */
+  min-height: 0;
+  padding: 0;
+}
+
+.gr-loading,
+.gr-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  height: 100%;
+  text-align: center;
+  color: var(--muted);
+}
+
+.gr-loading { flex-direction: row; font-size: 13.5px; }
+.gr-empty strong { font-size: 15px; color: var(--text-2); font-weight: 600; }
+.gr-empty p { margin: 0; font-size: 13px; line-height: 1.6; max-width: 460px; }
+.gr-none { margin: 0; font-size: 11px; color: var(--muted); }
+
+/* ---------- 未选中：角色选择 ---------- */
+.gr-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--line);
+  flex: 0 0 auto;
+}
+
+.gr-head-copy { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.gr-title { font-size: 15.5px; font-weight: 650; }
+.gr-sub { font-size: 12.5px; color: var(--muted); }
+
+.gr-search {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 32px;
+  padding: 0 11px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  color: var(--muted);
+  min-width: 200px;
+  flex: 0 0 auto;
+}
+
+.gr-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--text);
+  font-size: 12.5px;
+  font-family: inherit;
+}
+
+.gr-group { margin-top: 14px; flex: 0 0 auto; }
+
+.gr-group-h {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  font-size: 11.5px;
+  letter-spacing: .1em;
+  color: var(--muted);
+}
+
+.gr-group-h b {
+  font-weight: 600;
+  font-size: 10.5px;
+  color: var(--gold);
+  background: color-mix(in srgb, var(--gold) 12%, transparent);
+  padding: 1px 6px;
+  border-radius: 999px;
+}
+
+.gr-group-h i { flex: 1; height: 1px; background: var(--line); }
+.gr-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+
+.gr-chip {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  width: 72px;
+  padding: 7px 4px 8px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-family: inherit;
+  cursor: pointer;
+  transition: border-color .14s, background .14s, transform .14s;
+}
+
+.gr-chip:hover { border-color: var(--line-strong); background: var(--surface-3); transform: translateY(-2px); }
+.gr-chip.is-gold { border-color: color-mix(in srgb, var(--gold) 30%, transparent); }
+
+.gr-chip img,
+.gr-chip i {
+  width: 46px;
+  height: 46px;
+  min-width: 46px;
+  min-height: 46px;
+  border-radius: 50%;
+  object-fit: cover;
+  display: block;
+  background: var(--surface-3);
+}
+
+.gr-chip b {
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 13px;
+  max-width: 66px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ---------- 选中：换人条 ---------- */
+.gr-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding-bottom: 9px;
+  border-bottom: 1px solid var(--line);
+  flex: 0 0 auto;
+}
+
+.gr-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 30px;
+  padding: 0 11px 0 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 12px;
+  font-family: inherit;
+  cursor: pointer;
+  flex: 0 0 auto;
+}
+
+.gr-back:hover { color: var(--text); border-color: var(--line-strong); }
+
+.gr-strip {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  flex: 1;
+  min-width: 0;
+  scrollbar-width: thin;
+}
+
+.gr-strip::-webkit-scrollbar { height: 4px; }
+.gr-strip::-webkit-scrollbar-thumb { background: var(--line-strong); border-radius: 2px; }
+
+.gr-strip-item {
+  flex: 0 0 auto;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  background: var(--surface-2);
+  cursor: pointer;
+  overflow: hidden;
+  transition: border-color .14s, transform .14s;
+}
+
+.gr-strip-item:hover { transform: translateY(-2px); border-color: var(--line-strong); }
+.gr-strip-item.is-on { border-color: var(--accent); }
+
+.gr-strip-item img,
+.gr-strip-item i {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  object-fit: cover;
+  display: block;
+  background: var(--surface-3);
+}
+
+/* ==================================================================== */
+/* 主卡：四栏，撑满剩余高度                                             */
+/* ==================================================================== */
+
+.gc {
+  flex: 1 1 auto;
+  display: grid;
+  grid-template-columns: 190px minmax(0, 1.62fr) 86px minmax(0, 1.12fr);
+  gap: 14px;
+  margin-top: 10px;
+  padding: 14px;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--line) 90%, transparent);
+  background:
+    radial-gradient(120% 100% at 0% 0%, rgba(96, 132, 196, .1), transparent 55%),
+    linear-gradient(160deg, var(--surface-2) 0%, var(--surface) 62%, var(--bg) 100%);
+  align-items: stretch;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* ---------- 列 1：立绘 ---------- */
+.gc-art {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  height: 100%;
+}
+
+.gc-art-frame {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 300px;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--accent) 26%, var(--line));
+  background:
+    radial-gradient(70% 60% at 50% 26%, color-mix(in srgb, var(--accent) 18%, transparent), transparent 72%),
+    linear-gradient(170deg, var(--surface-3) 0%, var(--surface) 70%, var(--bg) 100%);
+}
+
+.gc-art-frame img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  /* contain：官方 preview 是 750×1624 的竖图，cover 会把人裁得只剩上半身 */
+  object-fit: contain;
+  object-position: center bottom;
+  display: block;
+}
+
+.gc-art-meta { flex: 0 0 auto; padding-top: 8px; min-width: 0; }
+
+.gc-art-line { display: flex; align-items: center; gap: 6px; min-width: 0; }
+
+.gc-el {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 700;
+  color: #0d1218;
+  background: linear-gradient(150deg, #9fd8ff, #6aa9e0);
+}
+
+.gc-art-line b {
+  font-size: 15px;
+  font-weight: 650;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.gc-rarity {
+  display: block;
+  margin-top: 2px;
+  font-size: 10px;
+  letter-spacing: .5px;
+  color: var(--gold);
+}
+
+.gc-role {
+  display: block;
+  margin-top: 3px;
+  font-style: normal;
+  font-size: 10px;
+  line-height: 1.35;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ---------- 列 2：光锥 + 配队 ---------- */
+.gc-mid {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  justify-content: flex-start;
+}
+
+.gc-cones {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  flex: 0 0 auto;
+}
+
+/* 一张卡：左图右字，右侧放「为什么推荐」 */
+.gc-cone {
+  display: flex;
+  align-items: stretch;
+  gap: 7px;
+  min-width: 0;
+  padding: 5px 6px 5px 5px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--line) 82%, transparent);
+  background: color-mix(in srgb, var(--surface-3) 34%, transparent);
+}
+
+.gc-cone.is-main {
+  border-color: color-mix(in srgb, #ff6b8a 42%, transparent);
+  background: linear-gradient(120deg, rgba(214, 67, 94, .14), color-mix(in srgb, var(--surface-3) 34%, transparent));
+}
+
+.gc-cone-img {
+  position: relative;
+  flex: 0 0 auto;
+  width: 38px;
+  aspect-ratio: 3 / 4;
+  border-radius: 6px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  background: var(--surface-3);
+}
+
+.gc-cone.is-main .gc-cone-img {
+  border-color: color-mix(in srgb, #ff6b8a 55%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, #ff6b8a 20%, transparent);
+}
+
+.gc-cone-img img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+
+.gc-cone-tag {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  text-align: center;
+  font-size: 8px;
+  line-height: 12px;
+  font-weight: 700;
+  letter-spacing: .02em;
+  color: #fff;
+}
+
+.gc-cone-tag.is-best { background: linear-gradient(90deg, #d6435e, #b52c46); }
+.gc-cone-tag.is-grad { background: linear-gradient(90deg, #c99a3f, #a87c26); }
+.gc-cone-tag.is-alt { background: linear-gradient(90deg, #4a7fb5, #38618f); }
+.gc-cone-tag.is-tmp { background: rgba(90, 98, 112, .9); }
+
+.gc-cone-body {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.gc-cone b {
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.gc-cone-star {
+  font-size: 8px;
+  letter-spacing: 0;
+  color: var(--gold);
+}
+
+/* 推荐原因：最多两行，超出省略 */
+.gc-cone-why {
+  font-size: 8.5px;
+  line-height: 1.3;
+  color: var(--text-2);
+  font-style: normal;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.gc-teams {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  min-width: 0;
+  flex: 0 0 auto;
+}
+
+.gc-team {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 8px 9px 9px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
+  background: color-mix(in srgb, var(--surface-3) 46%, transparent);
+}
+
+.gc-team-h {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-bottom: 7px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.gc-team-h::before {
+  content: '✦';
+  color: var(--accent);
+  font-size: 9px;
+  flex: 0 0 auto;
+}
+
+.gc-team-mates { display: flex; gap: 9px; align-items: flex-start; }
+
+.gc-mate {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 0;
+}
+
+.gc-mate img,
+.gc-mate i {
+  width: 38px;
+  height: 38px;
+  min-width: 38px;
+  min-height: 38px;
+  border-radius: 50%;
+  object-fit: cover;
+  display: block;
+  background: var(--surface-3);
+  border: 1px solid var(--line);
+}
+
+.gc-mate.is-self img,
+.gc-mate.is-self i {
+  border-color: color-mix(in srgb, var(--accent) 62%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+.gc-mate b {
+  width: 100%;
+  font-size: 9.5px;
+  font-weight: 600;
+  color: var(--text-2);
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.gc-mate em {
+  font-style: normal;
+  font-size: 8.5px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.gc-mate.is-self em { color: var(--accent); }
+
+.gc-team p {
+  margin: auto 0 0;
+  padding-top: 6px;
+  border-top: 1px solid color-mix(in srgb, var(--line) 48%, transparent);
+  font-size: 9px;
+  line-height: 1.5;
+  color: color-mix(in srgb, var(--muted) 88%, transparent);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* ---------- 列 3：星魂（官方图标 2×3） ---------- */
+.gc-rank {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 7px;
+  min-width: 0;
+  padding: 9px 7px 8px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--line) 76%, transparent);
+  background: color-mix(in srgb, var(--surface-3) 40%, transparent);
+  align-self: start;
+}
+
+.gc-rank-title {
+  font-size: 11px;
+  line-height: 1.3;
+  text-align: center;
+  letter-spacing: .04em;
+  color: var(--text-2);
+  font-weight: 600;
+}
+
+.gc-rank-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 5px;
+  width: 100%;
+}
+
+/* 一格 = 图标 + 等级角标 + 名字 */
+.gc-rank-cell {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+  padding: 3px 2px 4px;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--surface-2) 62%, transparent);
+  border: 1px solid transparent;
+  opacity: .48;
+  filter: grayscale(.85);
+}
+
+/* 关键星魂：点亮 */
+.gc-rank-cell.is-key {
+  opacity: 1;
+  filter: none;
+  border-color: color-mix(in srgb, #d6435e 55%, transparent);
+  background: linear-gradient(170deg, rgba(214, 67, 94, .18), rgba(214, 67, 94, .04));
+  box-shadow: 0 1px 7px rgba(200, 55, 88, .18);
+}
+
+.gc-rank-ico {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--surface-3) 70%, transparent);
+}
+
+.gc-rank-ico img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.gc-rank-ico b {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-2);
+}
+
+/* 等级角标：右下角小圆点数字 */
+.gc-rank-lv {
+  position: absolute;
+  top: 1px;
+  right: 3px;
+  min-width: 12px;
+  height: 12px;
+  padding: 0 2px;
+  border-radius: 6px;
+  font-size: 8.5px;
+  line-height: 12px;
+  text-align: center;
+  font-weight: 700;
+  color: #fff;
+  background: rgba(18, 20, 26, .82);
+}
+
+.gc-rank-cell.is-key .gc-rank-lv { background: linear-gradient(140deg, #e8506f, #b9314e); }
+
+.gc-rank-cell em {
+  font-size: 9px;
+  line-height: 1.15;
+  color: var(--text-2);
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+  font-style: normal;
+}
+
+.gc-rank-cell.is-key em { color: #ffd9e1; }
+
+.gc-rank-why {
+  margin: 0;
+  font-size: 9px;
+  line-height: 1.3;
+  text-align: center;
+  color: color-mix(in srgb, var(--accent) 88%, #fff);
+}
+
+.gc-rank-why b {
+  font-weight: 700;
+  margin-right: 2px;
+}
+
+/* ---------- 列 4：遗器 + 词条 + 加点 ---------- */
+.gc-equip {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  height: 100%;
+}
+
+.gc-relic-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  flex: 0 0 auto;
+}
+
+.gc-relic-box {
+  min-width: 0;
+  padding: 8px 9px 9px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--line) 78%, transparent);
+  background: color-mix(in srgb, var(--surface-3) 42%, transparent);
+}
+
+.gc-sec-h {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin-bottom: 6px;
+  font-size: 10.5px;
+  letter-spacing: .06em;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+.gc-relic-imgs { display: flex; gap: 6px; }
+
+.gc-relic-img {
+  position: relative;
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--surface-3);
+  border: 1px solid var(--line);
+  flex: 0 0 auto;
+}
+
+.gc-relic-img img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.gc-relic-img b {
+  position: absolute;
+  right: 1px;
+  bottom: 0;
+  font-size: 8.5px;
+  line-height: 11px;
+  padding: 0 2px;
+  border-radius: 3px;
+  background: rgba(10, 12, 18, .82);
+  color: var(--gold);
+}
+
+.gc-relic-box em {
+  display: block;
+  margin-top: 6px;
+  font-style: normal;
+  font-size: 9.5px;
+  line-height: 1.45;
+  color: var(--muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.gc-relic-box em b {
+  display: block;
+  color: var(--text-2);
+  font-weight: 600;
+  font-size: 10px;
+  margin-bottom: 2px;
+}
+
+/* 主词条 */
+.gc-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 8px;
+  border-top: 1px solid color-mix(in srgb, var(--line) 56%, transparent);
+  flex: 0 0 auto;
+}
+
+.gc-stat-row {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-2);
+  min-width: 0;
+}
+
+.gc-stat-row i {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 19px;
+  height: 19px;
+  border-radius: 4px;
+  font-style: normal;
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--gold);
+  background: color-mix(in srgb, var(--gold) 14%, transparent);
+}
+
+.gc-stat-row span {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ---------- 技能加点（图标 + 顺序） ---------- */
+.gc-skill {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: auto;
+  padding-top: 8px;
+  border-top: 1px solid color-mix(in srgb, var(--line) 56%, transparent);
+  flex: 0 0 auto;
+}
+
+.gc-skill-row {
+  display: grid;
+  grid-template-columns: 22px 30px minmax(0, 1fr) auto 34px;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 6px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--surface-2) 58%, transparent);
+}
+
+.gc-skill-row.is-first {
+  background: linear-gradient(90deg, rgba(214, 67, 94, .16), color-mix(in srgb, var(--surface-2) 58%, transparent));
+}
+
+.gc-skill-ico {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--surface-3) 66%, transparent);
+}
+
+.gc-skill-ico img { width: 100%; height: 100%; object-fit: cover; display: block; }
+
+.gc-skill-ico b { font-size: 11px; color: var(--text-2); }
+
+.gc-skill-row > b {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.gc-skill-row > em {
+  font-size: 10px;
+  color: var(--text-2);
+  font-style: normal;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.gc-skill-prio {
+  font-size: 9px;
+  line-height: 1;
+  padding: 3px 5px;
+  border-radius: 5px;
+  font-style: normal;
+  font-weight: 600;
+  color: var(--text-2);
+  background: color-mix(in srgb, var(--surface-3) 70%, transparent);
+  white-space: nowrap;
+}
+
+.gc-skill-row.is-first .gc-skill-prio {
+  color: #fff;
+  background: linear-gradient(90deg, #d6435e, #b52c46);
+}
+
+.gc-skill-row > u {
+  font-size: 10px;
+  text-decoration: none;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: var(--gold);
+  font-weight: 600;
+}
+
+/* ---------- 底部 ---------- */
+.gr-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 8px;
+  flex: 0 0 auto;
+  font-size: 10.5px;
+  color: color-mix(in srgb, var(--muted) 84%, transparent);
+}
+
+
+/* ---------- 推荐理由 ---------- */
+.gc-why {
+  margin: 1px 0 0;
+  font-size: 9.5px;
+  line-height: 1.4;
+  color: var(--text-2);
+  padding: 5px 7px;
+  border-radius: 6px;
+  border-left: 2px solid color-mix(in srgb, var(--accent) 62%, transparent);
+  background: color-mix(in srgb, var(--surface-3) 52%, transparent);
+}
+
+.gc-why b {
+  color: var(--accent);
+  font-weight: 700;
+  margin-right: 3px;
+}
+
+.gc-team-why {
+  margin: 1px 0 0 !important;
+  font-size: 8.5px;
+  line-height: 1.34;
+  color: color-mix(in srgb, var(--text-2) 84%, transparent);
+}
+
+.gc-team-why b {
+  color: var(--accent);
+  font-weight: 700;
+  margin-right: 3px;
+}
+
+.gc-team-why.is-sub {
+  color: color-mix(in srgb, var(--muted) 88%, transparent);
+}
+
+.gc-relic-why {
+  color: var(--text-2);
+  font-size: 9.5px;
+  line-height: 1.4;
+}
+
+/* ---------- 图标兜底 ---------- */
+.gc img.is-dead { visibility: hidden; }
+
+/* ---------- 断点 ---------- */
+@media (max-width: 1440px) {
+  .gc { grid-template-columns: 170px minmax(0, 1.55fr) 80px minmax(0, 1.08fr); gap: 12px; }
+  .gc-cone-img { min-height: 84px; }
+}
+
+/*
+ * ≤1240 的窄窗版式。
+ *
+ * ★ 2026-12-09 修死区：原来这里声明了 'art mid equip' / 'art rank equip'
+ *   两行区域，但 **.gc-rank 后来被改成 is-strip 塞进右列 .gc-equip 里了**，
+ *   整份文档里再没有任何元素声明 grid-area: rank →
+ *   第二行变成一个永远空着的 210px 死格，中列光锥/配队下面就是那块空白。
+ *
+ *   现在改成两列（立绘 + 内容），中列与右列左右并排，
+ *   星魂随右列走，不再有死区。
+ */
+@media (max-width: 1240px) {
+  .gc {
+    grid-template-columns: 150px minmax(0, 1.15fr) minmax(0, 1fr);
+    grid-template-areas: 'art mid equip';
+  }
+  .gc-art { grid-area: art; }
+  .gc-mid { grid-area: mid; }
+  .gc-equip { grid-area: equip; }
+  .gc-rank-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+}
+
+@media (max-width: 980px) {
+  .gr { height: auto; min-height: 0; }
+  .gc {
+    grid-template-columns: 1fr;
+    grid-template-areas: 'art' 'mid' 'rank' 'equip';
+  }
+  .gc-art-frame { min-height: 220px; }
+  .gc-cones { grid-template-columns: repeat(4, 1fr); }
+}
+
+/* ---------- 关键星魂：数字 + 名字 ---------- */
+.gc-rank-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  padding-top: 2px;
+}
+
+.gc-rank-list span {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  min-width: 0;
+  font-size: 9.5px;
+  line-height: 1.4;
+  color: var(--text-2);
+}
+
+.gc-rank-list i {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 15px;
+  height: 15px;
+  border-radius: 4px;
+  font-style: normal;
+  font-size: 9px;
+  font-weight: 700;
+  color: #fff;
+  background: linear-gradient(150deg, #e8506f, #b9314e);
+}
+
+.gc-rank-list b {
+  min-width: 0;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 右栏：主词条和技能等级之间不留大空（技能等级贴底） */
+.gc-equip { justify-content: flex-start; }
+.gc-stat { flex: 0 0 auto; }
+.gc-skilllv { margin-top: auto; }
+
+/* 配队职责：允许完整两字 */
+.gc-mate em { overflow: visible; text-overflow: clip; }
+
+/* ---------- 关键星魂：数字 + 名字合一（去掉重复列表） ---------- */
+.gc-rank-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-width: 0;
+  padding: 6px 3px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--surface-2) 90%, transparent);
+  border: 1px solid color-mix(in srgb, var(--line) 90%, transparent);
+}
+
+/* 星魂名只给「关键」那几格，允许两行，不截断成「开…」 */
+.gc-rank-cell span {
+  font-size: 8.5px;
+  line-height: 1.25;
+  color: var(--muted);
+  width: 100%;
+  text-align: center;
+  white-space: normal;
+  word-break: break-all;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.gc-rank-cell b {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-2);
+  line-height: 1.1;
+}
+
+.gc-rank-cell span {
+  font-size: 8.5px;
+  line-height: 1.2;
+  color: var(--muted);
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.gc-rank-cell.is-key {
+  background: linear-gradient(150deg, #e8506f, #b9314e);
+  border-color: transparent;
+  box-shadow: 0 1px 6px rgba(214, 60, 92, .28);
+}
+
+.gc-rank-cell.is-key b { color: #fff; }
+.gc-rank-cell.is-key span { color: rgba(255, 255, 255, .9); }
+
+/* 星魂列跟着卡片高度，格子均匀分布 */
+.gc-rank { justify-content: flex-start; }
+.gc-rank-grid { gap: 5px; }
+
+/* ---------- 中列/右列内容贴顶，多余高度只给立绘 ---------- */
+.gc-mid { justify-content: flex-start; }
+.gc-teams { margin-top: auto; }           /* 配队贴底，光锥贴顶 */
+.gc-equip { justify-content: space-between; }  /* 词条居中分布 */
+.gc-rank { justify-content: flex-start; }
+.gc-rank-grid { margin-top: auto; margin-bottom: auto; }  /* 星魂格垂直居中 */
+
+/* ==================================================================== */
+/* 养成卡 · 空白分配定稿                                                 */
+/* ==================================================================== */
+/*
+ * 截图实测（1568×847）：卡片 658px，内容约 470px，多出 190px 被
+ * `justify-content: space-between` 摊成两处大空档（中列光锥↔配队、右列词条↔技能）。
+ * 参考图的做法是**把图片做大**，而不是留白。
+ * 所以：光锥图加高、遗器格加高、行距放大，把多余高度吃掉。
+ */
+.gc-cone-img { min-height: 148px; }
+.gc-cone b { min-height: 32px; font-size: 11.5px; }
+.gc-cone-star { font-size: 10px; }
+
+/* 遗器图标再大一档 */
+.gc-relic-img { width: 52px; height: 52px; min-width: 52px; min-height: 52px; }
+.gc-relic-box em { font-size: 10px; -webkit-line-clamp: 4; }
+.gc-relic-box em b { font-size: 10.5px; }
+
+/* 主词条行高放大，把右列撑起来 */
+.gc-stat { gap: 6px; }
+.gc-stat-row { font-size: 12.5px; line-height: 1.7; }
+
+/* 配队贴底，光锥贴顶，中间空档自然消失 */
+.gc-mid { justify-content: flex-start; }
+.gc-teams { margin-top: auto; }
+.gc-team { padding: 10px 11px 11px; }
+.gc-mate img, .gc-mate i { width: 42px; height: 42px; }
+
+/* 右列：词条在上、技能贴底 */
+.gc-equip { justify-content: flex-start; }
+.gc-skilllv { margin-top: auto; padding-top: 12px; }
+.gc-skilllv-item { padding: 7px 4px; }
+.gc-skilllv-item b { font-size: 17px; }
+.gc-skilllv-item span { font-size: 10.5px; }
+
+/* 星魂格居中分布，填满竖直空间 */
+.gc-rank { justify-content: flex-start; }
+.gc-rank-grid { margin: auto 0; }
+.gc-rank-cell { padding: 7px 3px; }
+.gc-rank-cell b { font-size: 15px; }
+.gc-rank-cell span { font-size: 9px; }
+
+/* ==================================================================== */
+/* 养成卡 · 吃掉剩余空白（截图实测 gap: 中列143px / 右列100px）           */
+/* ==================================================================== */
+
+/* 中列：光锥图加高 60px，配队卡加高，把 143px 空档吃掉 */
+.gc-cone-img { min-height: 200px; }
+.gc-cone b { min-height: 34px; font-size: 12px; }
+.gc-team { padding: 12px 12px 13px; }
+.gc-team-h { font-size: 12px; margin-bottom: 9px; }
+.gc-mate img, .gc-mate i { width: 46px; height: 46px; min-width: 46px; min-height: 46px; }
+.gc-mate b { font-size: 10.5px; }
+.gc-mate em { font-size: 9.5px; }
+.gc-team p { font-size: 10px; line-height: 1.6; -webkit-line-clamp: 3; }
+
+/* 右列：主词条行距加大，遗器图标再大一档，把 100px 吃掉 */
+.gc-stat-row { font-size: 13px; line-height: 2; }
+.gc-stat-row i { width: 21px; height: 21px; font-size: 10.5px; }
+.gc-relic-img { width: 56px; height: 56px; min-width: 56px; min-height: 56px; }
+.gc-relic-box em { font-size: 10.5px; line-height: 1.55; }
+
+/* 立绘同步长高 */
+.gc-art-frame { min-height: 380px; }
+
+/* 星魂格也放大 */
+.gc-rank-cell { padding: 10px 4px; }
+.gc-rank-cell b { font-size: 17px; }
+.gc-rank-cell span { font-size: 9.5px; }
+
+/* ==================================================================== */
+/* 养成卡 · 最终定稿（消除剩余空档）                                     */
+/* ==================================================================== */
+/*
+ * 实测：中列 gap 107px、右列 gap 139px。
+ * 根因是四栏都被拉伸到卡片高度，但内容不够高。
+ * 解法：**卡片高度由最高的那栏决定**（立绘），其余三栏内容自然排列，
+ *      剩余空档用「内容放大」吃掉，而不是弹性分配。
+ */
+.gc { align-items: stretch; }
+
+/* 三栏都贴顶，不参与 space-between */
+.gc-mid, .gc-equip, .gc-rank { justify-content: flex-start; }
+.gc-teams, .gc-skilllv { margin-top: 0; }
+
+/* 中列：光锥之后是配队，间距固定 14px，多余高度由光锥图吃掉 */
+.gc-mid { gap: 14px; }
+.gc-cones { flex: 1 1 auto; align-content: start; }
+.gc-cone-img { min-height: 0; height: 100%; max-height: 260px; }
+.gc-cone { height: 100%; }
+
+/* 右列：遗器 → 词条 → 技能，三段均分剩余高度 */
+.gc-equip { gap: 12px; }
+.gc-stat { flex: 1 1 auto; justify-content: center; }
+.gc-skilllv { flex: 0 0 auto; }
+
+/* 星魂：格子撑满列高 */
+.gc-rank-grid { flex: 1 1 auto; align-content: center; }
+
+/* ==================================================================== */
+/* 养成卡 · 截图复核修正（1568×847 实拍）                               */
+/* ==================================================================== */
+
+/*
+ * ① 立绘框里人只占中间一条，上下各空 110px。
+ *    实测：框 170×480（比例 0.35），官方 preview 是 750×1624（比例 0.46）。
+ *    contain 后按宽度贴合，高度只有 369，剩下 111px 全空。
+ *    修法：框的长宽比直接跟图片一致（0.462），人正好铺满。
+ */
+.gc-art-frame {
+  aspect-ratio: 750 / 1624;
+  min-height: 0;
+  max-height: none;
+  flex: 0 0 auto;
+}
+
+/* 名字区补足左列剩余空间 */
+.gc-art-meta { flex: 1 1 auto; display: flex; flex-direction: column; gap: 2px; }
+
+/* ② 星魂列加宽到 122px，6 个格子每个约 50px，名字「开拓！」可完整显示 */
+.gc { grid-template-columns: 178px minmax(0, 1.56fr) 122px minmax(0, 1.04fr); }
+
+/* 星魂格：名字允许两行，字号 9.5，不再被截成「开…」 */
+.gc-rank-cell { padding: 6px 2px; }
+.gc-rank-cell span {
+  font-size: 9.5px;
+  line-height: 1.25;
+  -webkit-line-clamp: 2;
+  word-break: break-all;
+  text-overflow: clip;
+  white-space: normal;
+}
+
+/* ③ 中列：光锥加高，把与配队之间的 135px 空档吃掉 */
+.gc-cone-img { min-height: 250px; }
+.gc-mid { gap: 12px; }
+
+/* ④ 右列：遗器效果多给一行，压缩与主词条的 110px 空档 */
+.gc-relic-box em { -webkit-line-clamp: 5; font-size: 10px; }
+.gc-equip { gap: 10px; }
+.gc-stat { justify-content: flex-start; }
+.gc-skilllv { margin-top: auto; }
+
+/* ⑤ 左列名字/星级/定位字号上调，填满下半截 */
+.gc-art-line b { font-size: 17px; }
+.gc-rarity { font-size: 11px; }
+.gc-role { font-size: 11px; }
+
+/* ---------- 右列：主词条 + 副词条 + 技能等级紧凑排布 ---------- */
+.gc-equip { justify-content: flex-start; gap: 9px; }
+.gc-stat { flex: 0 0 auto; gap: 3px; }
+.gc-stat.is-sub { border-top: 1px dashed color-mix(in srgb, var(--line) 60%, transparent); padding-top: 7px; }
+.gc-stat.is-sub .gc-stat-row i { color: #7fd6a8; background: color-mix(in srgb, #7fd6a8 14%, transparent); }
+.gc-skilllv { margin-top: 3px; padding-top: 9px; flex: 0 0 auto; }
+.gc-relic-box em { -webkit-line-clamp: 5; }
+
+/* ==================================================================== */
+/* 养成卡 · 图片显示修复（实测 img naturalWidth>0 但看起来空白）          */
+/* ==================================================================== */
+/*
+ * 根因：光锥图标是**方形 128×128**，但容器 aspect-ratio 设成 1/1.28（竖长），
+ *  `object-fit: cover` 把方图裁成中间一条竖条，视觉上像空框。
+ * 遗器图标同理。
+ * 修法：改 contain（完整显示），容器比例按官方卡面 3:4 保留。
+ */
+.gc-cone-img {
+  aspect-ratio: 3 / 4;
+  min-height: 0;
+}
+.gc-cone-img img {
+  object-fit: contain;
+  padding: 3px;
+}
+
+/* 遗器图标：方形，contain 完整显示 */
+.gc-relic-img img { object-fit: contain; padding: 2px; }
+
+/* 角色立绘：contain 保证全身，底部对齐 */
+.gc-art-frame img {
+  object-fit: contain;
+  object-position: center bottom;
+}
+
+/* 配队头像：圆形 contain（官方是方形半身像，contain 后不裁脸） */
+.gc-mate img { object-fit: cover; object-position: center 18%; }
+
+/* 头像条 */
+.gr-strip-item img { object-fit: cover; object-position: center 18%; }
+
+/* ==================================================================== */
+/* 养成卡 · 2026-12-09 图标化重排（本段为最终覆盖，上面历史规则一律让位） */
+/* ==================================================================== */
+/*
+ * 本轮改动：
+ *   ① 星魂由「大数字」改为 6 个官方图标，关键 3 个点亮
+ *   ② 技能由「类型+数字」改为「图标 + 先后顺序 + 目标等级」
+ *   ③ 光锥改成 2×2 卡片，每张带推荐理由
+ *   ④ 配队补「思路」和每个队友的理由
+ * 上面几十段是历次微调留下的，很多互相冲突（比如把光锥图 min-height 顶到 250px），
+ * 这里统一按新结构重设，不再参与「用图片撑高度」的老逻辑。
+ */
+
+/* ① 立绘：框吃满整列，人身自然放大（contain 不裁） */
+.gc-art-frame {
+  aspect-ratio: auto;
+  min-height: 0;
+  flex: 1 1 auto;
+}
+
+/* ② 星魂：2 列 × 3 行，圆形图标 */
+.gc-rank { gap: 6px; padding: 8px 6px; align-self: stretch; }
+.gc-rank-grid { margin: 0; align-content: start; gap: 6px 5px; }
+.gc-rank-cell { padding: 4px 2px 5px; gap: 3px; }
+.gc-rank-ico { width: 32px; height: 32px; }
+/* 未点亮的不能压太暗：姬子 5 魂的图标本身就是深色，一压就成空框（截图实锤） */
+.gc-rank-cell { opacity: .66; filter: grayscale(.5); }
+.gc-rank-cell.is-key { opacity: 1; filter: none; }
+.gc-rank-cell em { font-size: 9px; }
+.gc-rank-why { font-size: 8.5px; line-height: 1.3; }
+
+/* ③ 光锥：2×2，左图右字 */
+.gc-cones { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; flex: 0 0 auto; align-content: start; }
+.gc-cone { height: auto; gap: 7px; padding: 5px 6px 5px 5px; }
+.gc-cone-img {
+  width: 38px;
+  height: 50px;
+  min-height: 0;
+  max-height: none;
+  aspect-ratio: auto;
+  flex: 0 0 auto;
+}
+.gc-cone b { min-height: 0; font-size: 10.5px; line-height: 1.2; white-space: nowrap; text-overflow: ellipsis; }
+.gc-cone-star { font-size: 8px; }
+
+/* ④ 配队：贴顶排列，理由两行封顶 */
+.gc-mid { gap: 10px; justify-content: flex-start; }
+.gc-teams { margin-top: 0; gap: 8px; }
+.gc-team { padding: 8px 9px 9px; }
+.gc-team-h { font-size: 11px; margin-bottom: 6px; }
+.gc-mate img, .gc-mate i { width: 38px; height: 38px; min-width: 38px; min-height: 38px; }
+.gc-team p { font-size: 9px; line-height: 1.4; margin-top: 2px; }
+.gc-team-why { -webkit-line-clamp: 2; display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; }
+
+/* ⑤ 右列：遗器 → 词条 → 技能，全部贴顶，行高收紧 */
+.gc-equip { gap: 8px; justify-content: flex-start; }
+.gc-relic-row { gap: 8px; }
+.gc-relic-box { padding: 7px 8px 8px; }
+.gc-relic-img { width: 44px; height: 44px; min-width: 44px; min-height: 44px; }
+.gc-relic-box em { font-size: 9.5px; line-height: 1.45; -webkit-line-clamp: 3; }
+.gc-relic-box em b { font-size: 10px; }
+.gc-stat { flex: 0 0 auto; gap: 2px; }
+.gc-stat-row { font-size: 11.5px; line-height: 1.65; }
+.gc-stat-row i { width: 18px; height: 18px; font-size: 10px; }
+.gc-stat.is-sub { padding-top: 6px; }
+.gc-skill { margin-top: 2px; padding-top: 7px; flex: 0 0 auto; }
+.gc-skill-row { grid-template-columns: 20px 26px minmax(0, 1fr) auto 32px; gap: 5px; padding: 2px 5px; }
+.gc-skill-ico { width: 20px; height: 20px; }
+.gc-skill-row > b { font-size: 10.5px; }
+.gc-skill-row > em { font-size: 9.5px; }
+.gc-skill-prio { font-size: 8.5px; padding: 2px 4px; }
+.gc-skill-row > u { font-size: 9.5px; }
+
+/* ⑥ 底部说明 */
+.gr-foot { padding-top: 6px; font-size: 10px; }
+
+/* 2026-12-09 第二轮：吃掉中列/左列剩余空白，同时把字号抬上去 */
+/* 左列：名字区不再抢高度，立绘框吃满整列 */
+.gc-art-meta { flex: 0 0 auto; padding-top: 6px; }
+.gc-art-frame { flex: 1 1 auto; min-height: 300px; }
+
+/* 中列：光锥卡加高、字号加大；两张配队卡均分剩余高度，不在底部留洞 */
+.gc-cone { padding: 7px 8px 7px 6px; gap: 8px; }
+.gc-cone-img { width: 46px; height: 62px; }
+.gc-cone b { font-size: 11.5px; }
+.gc-cone-star { font-size: 8.5px; }
+.gc-cone-why { font-size: 9.5px; line-height: 1.35; -webkit-line-clamp: 3; }
+.gc-teams { flex: 1 1 auto; display: flex; flex-direction: column; gap: 8px; }
+.gc-team { flex: 1 1 auto; display: flex; flex-direction: column; justify-content: center; padding: 9px 10px 10px; }
+.gc-team-h { font-size: 11.5px; margin-bottom: 7px; }
+.gc-mate img, .gc-mate i { width: 44px; height: 44px; min-width: 44px; min-height: 44px; }
+.gc-mate b { font-size: 10.5px; }
+.gc-team p { font-size: 9.5px; line-height: 1.45; }
+.gc-team-why { font-size: 9.5px; -webkit-line-clamp: 2; }
+.gc-team-why.is-sub { -webkit-line-clamp: 3; }
+
+/* 2026-12-09 第三轮：中列不再被拉伸到溢出（实测超出 37px 被裁） */
+.gc-teams { flex: 0 0 auto; gap: 7px; }
+.gc-team { flex: 0 0 auto; padding: 8px 9px 9px; }
+.gc-mate img, .gc-mate i { width: 42px; height: 42px; min-width: 42px; min-height: 42px; }
+.gc-team p { font-size: 9px; }
+.gc-team-why.is-sub { -webkit-line-clamp: 2; }
+.gc-cone { padding: 6px 7px 6px 6px; }
+.gc-cone-img { width: 44px; height: 58px; }
+
+/* 2026-12-09 第四轮：中列底边贴到卡片内边距，星魂整体居中 */
+.gc-cone-img { width: 44px; height: 54px; }
+.gc-cone { padding: 5px 7px 5px 6px; }
+.gc-teams { gap: 6px; }
+.gc-team { padding: 7px 9px 8px; }
+.gc-rank { justify-content: center; gap: 8px; }
+.gc-rank-grid { flex: 0 0 auto; margin: 0; }
+
+/* ==================================================================== */
+/* 养成卡 · 矮窗口自适应（1280×800 实测：技能第 4 行、备选配队被裁）        */
+/* ==================================================================== */
+@media (max-height: 900px) {
+  .gc-art-frame { min-height: 240px; }
+  /* 右列：图标与行距整体收一档 */
+  .gc-relic-img { width: 38px; height: 38px; min-width: 38px; min-height: 38px; }
+  .gc-relic-box em { -webkit-line-clamp: 2; font-size: 9px; }
+  .gc-stat-row { font-size: 11px; line-height: 1.42; }
+  .gc-stat-row i { width: 17px; height: 17px; font-size: 9.5px; }
+  .gc-skill-row { padding: 1px 5px; }
+  .gc-skill { padding-top: 5px; gap: 3px; }
+  /* 中列：光锥卡和配队卡各收一档，理由保留两行 */
+  .gc-cone-img { width: 40px; height: 50px; }
+  .gc-cone-why { -webkit-line-clamp: 2; font-size: 9px; }
+  .gc-mate img, .gc-mate i { width: 36px; height: 36px; min-width: 36px; min-height: 36px; }
+  .gc-team { padding: 6px 8px 7px; }
+  .gc-team p { font-size: 8.5px; line-height: 1.35; }
+  .gc-team-why { font-size: 9px; }
+  .gc-teams { gap: 5px; }
+}
+
+@media (max-height: 800px) {
+  .gc-relic-img { width: 34px; height: 34px; min-width: 34px; min-height: 34px; }
+  .gc-stat-row { font-size: 10.5px; line-height: 1.36; }
+  .gc-skill-row > b { font-size: 10px; }
+  .gc-cone-img { width: 36px; height: 45px; }
+  .gc-mate img, .gc-mate i { width: 32px; height: 32px; min-width: 32px; min-height: 32px; }
+  .gc-team p { display: none; }        /* 名字行在头像下已有，矮窗口去掉重复那行 */
+  .gc-rank-ico { width: 28px; height: 28px; }
+}
+
+/* 2026-12-09 第五轮：星魂名允许两行（6 字星魂名原来被截成「群星岸…」）；矮窗口别把理由一起藏了 */
+.gc-rank-cell em {
+  white-space: normal;
+  word-break: break-all;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  font-size: 8.5px;
+  line-height: 1.18;
+  text-align: center;
+}
+.gc-rank-ico { width: 34px; height: 34px; }
+.gc-rank-grid { gap: 7px 6px; }
+
+@media (max-height: 800px) {
+  .gc-team > p:not(.gc-team-why) { display: none; }
+  .gc-team p { display: block; }
+}
+
+@media (max-height: 820px) {
+  .gc-team-why.is-sub { -webkit-line-clamp: 1; }
+  .gc-teams { gap: 5px; }
+  .gc-team { padding: 5px 8px 6px; }
+}
+@media (max-height: 820px) {
+  .gc-mate img, .gc-mate i { width: 30px; height: 30px; min-width: 30px; min-height: 30px; }
+  .gc-mate b { font-size: 9.5px; }
+  .gc-team-h { margin-bottom: 4px; }
+  .gc-cone-why { -webkit-line-clamp: 2; }
+}
+
+/* 2026-12-09 收口：小字统一抬到 9.5~10px（用户要求「字不能小」） */
+@media (max-height: 900px) {
+  .gc-relic-box em { font-size: 10px; line-height: 1.4; }
+  .gc-cone-why { font-size: 9.5px; line-height: 1.32; }
+  .gc-team-why { font-size: 9.5px; }
+  .gc-team p { font-size: 9px; }
+}
+
+/* 2026-12-09 遗器理由被名字挤掉（实测 name 占满 2 行配额，why 整段被裁） */
+.gc-relic-box em { -webkit-line-clamp: none; overflow: visible; }
+.gc-relic-box em b {
+  display: block;
+  font-size: 10px;
+  line-height: 1.35;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.gc-relic-box .gc-relic-why {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  margin-top: 2px;
+  font-size: 10px;
+  line-height: 1.38;
+  color: var(--text-2);
+}
+
+/* ==================================================================== */
+/* 2026-12-09 第六轮：字号放大、星魂收窄、立绘按图片比例铺满            */
+/* ==================================================================== */
+/*
+ * 用户反馈：
+ *   ① 字好小、都挤在一起        → 全表字号 +1~1.5px，行距放宽
+ *   ② 下面还有一些位置          → 右列还剩 75px、中列 26px，正好用来放字号
+ *   ③ 星魂占的位置也多          → 列宽 122 → 92，图标 34 → 30
+ *   ④ 角色竖长图可以显示全身    → preview 是 376×512，容器却是 178×450，
+ *                                contain 后只剩 178×242，上下各有 100px 空。
+ *                                改成「列宽 232 + 容器按 376/512 比例」，
+ *                                人物从 242 高放大到 316 高，且完整不裁。
+ */
+
+/* ① 列宽：立绘加宽、星魂收窄 */
+.gc { grid-template-columns: 232px minmax(0, 1.52fr) 92px minmax(0, 1.16fr); gap: 12px; }
+
+/* ② 立绘：容器比例跟图片一致，整列垂直居中 */
+.gc-art { justify-content: center; gap: 8px; }
+.gc-art-frame {
+  flex: 0 0 auto;
+  width: 100%;
+  aspect-ratio: 376 / 512;
+  min-height: 0;
+}
+.gc-art-line b { font-size: 19px; }
+.gc-rarity { font-size: 12px; }
+.gc-role { font-size: 12px; }
+
+/* ③ 星魂：窄列，图标缩一档，名字仍两行 */
+.gc-rank { padding: 7px 5px; gap: 6px; }
+.gc-rank-ico { width: 30px; height: 30px; }
+.gc-rank-cell { padding: 4px 2px; }
+.gc-rank-cell em { font-size: 9px; line-height: 1.15; }
+.gc-rank-why { font-size: 9px; }
+.gc-rank-title { font-size: 11px; }
+
+/* ④ 光锥：名字与理由放大 */
+.gc-cone { padding: 7px 8px 7px 7px; gap: 8px; }
+.gc-cone-img { width: 50px; height: 67px; }
+.gc-cone b { font-size: 12.5px; }
+.gc-cone-star { font-size: 9.5px; }
+.gc-cone-why { font-size: 10.5px; line-height: 1.42; -webkit-line-clamp: 3; }
+
+/* ⑤ 配队：字号放大 */
+.gc-team { padding: 9px 10px 10px; }
+.gc-team-h { font-size: 12.5px; margin-bottom: 7px; }
+.gc-mate img, .gc-mate i { width: 46px; height: 46px; min-width: 46px; min-height: 46px; }
+.gc-mate b { font-size: 11.5px; }
+.gc-mate em { font-size: 10px; }
+.gc-team p { font-size: 10px; line-height: 1.5; }
+.gc-team-why { font-size: 10px; line-height: 1.45; }
+
+/* ⑥ 右列：遗器与词条放大 */
+.gc-relic-img { width: 48px; height: 48px; min-width: 48px; min-height: 48px; }
+.gc-relic-box em b { font-size: 11px; }
+.gc-relic-box .gc-relic-why { font-size: 10.5px; line-height: 1.45; -webkit-line-clamp: 3; }
+.gc-stat-row { font-size: 12.5px; line-height: 1.62; }
+.gc-stat-row i { width: 20px; height: 20px; font-size: 11px; }
+.gc-skill-row { grid-template-columns: 22px 30px minmax(0, 1fr) auto 36px; gap: 6px; padding: 2px 6px; }
+.gc-skill-ico { width: 22px; height: 22px; }
+.gc-skill-row > b { font-size: 11.5px; }
+.gc-skill-row > em { font-size: 10.5px; }
+.gc-skill-prio { font-size: 9.5px; padding: 2px 5px; }
+.gc-skill-row > u { font-size: 10.5px; }
+
+/* ==================================================================== */
+/* 矮窗口：只在小屏回退，别在 879 高就提前缩字                            */
+/* ==================================================================== */
+@media (max-height: 900px) {
+  .gc-cone-img { width: 44px; height: 59px; }
+  .gc-cone b { font-size: 12px; }
+  .gc-cone-why { font-size: 10px; -webkit-line-clamp: 2; }
+  .gc-mate img, .gc-mate i { width: 40px; height: 40px; min-width: 40px; min-height: 40px; }
+  .gc-mate b { font-size: 11px; }
+  .gc-team p { font-size: 9.5px; }
+  .gc-team-why { font-size: 9.5px; }
+  .gc-team-why.is-sub { -webkit-line-clamp: 2; }
+  .gc-relic-img { width: 42px; height: 42px; min-width: 42px; min-height: 42px; }
+  .gc-relic-box .gc-relic-why { font-size: 10px; -webkit-line-clamp: 2; }
+  .gc-stat-row { font-size: 12px; line-height: 1.5; }
+  .gc-stat-row i { width: 19px; height: 19px; font-size: 10.5px; }
+  .gc-skill-row > b { font-size: 11px; }
+  .gc-skill-row > em { font-size: 10px; }
+}
+
+@media (max-height: 800px) {
+  .gc-art-line b { font-size: 17px; }
+  .gc-cone-img { width: 40px; height: 54px; }
+  .gc-cone-why { -webkit-line-clamp: 2; font-size: 9.5px; }
+  .gc-mate img, .gc-mate i { width: 34px; height: 34px; min-width: 34px; min-height: 34px; }
+  .gc-mate b { font-size: 10.5px; }
+  .gc-team > p:not(.gc-team-why) { display: none; }
+  .gc-team-why.is-sub { -webkit-line-clamp: 1; }
+  .gc-relic-img { width: 38px; height: 38px; min-width: 38px; min-height: 38px; }
+  .gc-stat-row { font-size: 11px; line-height: 1.42; }
+  .gc-skill-row > b { font-size: 10.5px; }
+  .gc-skill-row > em { font-size: 9.5px; }
+  .gc-rank-ico { width: 26px; height: 26px; }
+}
+
+/* 2026-12-09 第七轮：中列还差 31px，把宽度挪给中列并微收配队内边距 */
+.gc { grid-template-columns: 232px minmax(0, 1.66fr) 92px minmax(0, 1.06fr); }
+@media (max-height: 900px) {
+  .gc-cone { padding: 6px 7px 6px 6px; }
+  .gc-cone-img { width: 42px; height: 56px; }
+  .gc-team { padding: 7px 9px 8px; }
+  .gc-teams { gap: 6px; }
+}
+
+/* 头像下面已经写了名字，那行「A · B · C」是重复信息，矮屏直接省掉 */
+@media (max-height: 900px) {
+  .gc-team > p:not(.gc-team-why) { display: none; }
+  .gc-team { padding: 6px 9px 7px; }
+  .gc-mate img, .gc-mate i { width: 38px; height: 38px; min-width: 38px; min-height: 38px; }
+}
+
+/* 星魂列：既然竖向还有空，就把格子和图标撑起来（原来 30px 太小） */
+.gc-rank { justify-content: center; gap: 9px; }
+.gc-rank-ico { width: 36px; height: 36px; }
+.gc-rank-cell { padding: 6px 2px 7px; gap: 4px; }
+.gc-rank-cell em { font-size: 9.5px; }
+.gc-rank-why { font-size: 9.5px; }
+@media (max-height: 900px) {
+  .gc-rank-ico { width: 34px; height: 34px; }
+  .gc-rank-cell { padding: 5px 2px 6px; }
+}
+
+/* 新角色（SP / 8xxx 编号）提示：攻略资料可能滞后 */
+.gc-new {
+  font-style: normal;
+  font-size: 10px;
+  line-height: 1.35;
+  padding: 3px 6px;
+  border-radius: 5px;
+  color: #ffcf8a;
+  background: rgba(240, 198, 116, .12);
+  border: 1px solid rgba(240, 198, 116, .3);
+}
+
+/* ==================================================================== */
+/* 2026-12-09 第八轮：矮屏收口（放在最后，确保覆盖上面的放大规则）        */
+/* ==================================================================== */
+@media (max-height: 820px) {
+  .gc-art-line b { font-size: 17px; }
+  .gc-cone-img { width: 38px; height: 51px; }
+  .gc-cone b { font-size: 11px; }
+  .gc-cone-why { font-size: 9.5px; line-height: 1.35; -webkit-line-clamp: 2; }
+  .gc-team { padding: 5px 8px 6px; }
+  .gc-teams { gap: 5px; }
+  .gc-mate img, .gc-mate i { width: 32px; height: 32px; min-width: 32px; min-height: 32px; }
+  .gc-mate b { font-size: 10px; }
+  .gc-mate em { font-size: 9px; }
+  .gc-team-h { font-size: 11px; margin-bottom: 5px; }
+  .gc-team p { font-size: 9px; line-height: 1.35; }
+  .gc-team-why { font-size: 9px; line-height: 1.35; -webkit-line-clamp: 2; }
+  .gc-team-why.is-sub { -webkit-line-clamp: 1; }
+  .gc-relic-img { width: 36px; height: 36px; min-width: 36px; min-height: 36px; }
+  .gc-relic-box em b { font-size: 10px; }
+  .gc-relic-box .gc-relic-why { font-size: 9.5px; line-height: 1.35; -webkit-line-clamp: 2; }
+  .gc-stat-row { font-size: 11px; line-height: 1.4; }
+  .gc-stat-row i { width: 17px; height: 17px; font-size: 9.5px; }
+  .gc-skill-row { grid-template-columns: 20px 26px minmax(0, 1fr) auto 32px; padding: 1px 5px; }
+  .gc-skill-ico { width: 18px; height: 18px; }
+  .gc-skill-row > b { font-size: 10.5px; }
+  .gc-skill-row > em { font-size: 9.5px; }
+  .gc-skill-prio { font-size: 9px; padding: 2px 4px; }
+  .gc-skill-row > u { font-size: 9.5px; }
+  .gc-rank-ico { width: 26px; height: 26px; }
+  .gc-rank-cell { padding: 3px 2px 4px; gap: 2px; }
+  .gc-rank-cell em { font-size: 8.5px; }
+}
+@media (max-height: 820px) {
+  .gc-mid { gap: 8px; }
+  .gc-cone { padding: 4px 6px; }
+  .gc-cone-img { width: 36px; height: 46px; }
+  .gc-team { padding: 4px 8px 5px; }
+  .gc-mate img, .gc-mate i { width: 30px; height: 30px; min-width: 30px; min-height: 30px; }
+}
+@media (max-height: 820px) {
+  .gc-team { padding: 3px 8px 4px; }
+  .gc-teams { gap: 4px; }
+}
+
+/* 攻略配队：右上角标「攻略 · 版本」，成员带已有/未拥有状态 */
+.gc-guide-tag {
+  font-style: normal;
+  font-size: 8.5px;
+  line-height: 1;
+  padding: 2px 4px;
+  margin-left: 5px;
+  border-radius: 4px;
+  color: #0b1220;
+  background: linear-gradient(90deg, #8ed0ff, #5fa8e0);
+  font-weight: 700;
+}
+.gc-guide-ver {
+  font-size: 8.5px;
+  font-weight: 500;
+  color: var(--text-2);
+  margin-left: 3px;
+}
+.gc-mate.is-lack { opacity: .55; }
+.gc-mate.is-lack em { color: #ff9a9a; }
+
+/* ==================================================================== */
+/* 2026-12-09 第九轮：三列 + 星魂横排 + 主副词条并排 + 去掉重复返回      */
+/* ==================================================================== */
+/*
+ * ① 星魂不再单占一列（92px 竖着空一大截），改成右列底部横排 6 格
+ * ② 主词条 / 副词条并排两栏，8 行压成 4 行，省下的高度给字号
+ * ③ 左上「换角色」和右下「返回角色列表」是同一个功能，删掉右下那个
+ * ④ 卡片内边距收紧，整体往下多留空间
+ */
+.gc { grid-template-columns: 232px minmax(0, 1.24fr) minmax(0, 1.46fr); gap: 12px; padding: 12px; }
+
+/* 星魂横排条 */
+.gc-rank.is-strip {
+  /* 纵向：标题一行在上，6 个格子一行在下（2026-12-09，横排标题） */
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  margin-top: auto;
+  padding: 7px 9px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--line) 76%, transparent);
+  background: color-mix(in srgb, var(--surface-3) 40%, transparent);
+}
+.gc-rank.is-strip /*
+ * 「星魂推荐」小标题。
+ *
+ * ★ 2026-12-09 最终版：横排，独占一行（不是竖排、不是挤在格子左边）。
+ *
+ * 踩过的两个坑：
+ *   ① 写死 width:32px（还被压到 24px）→ 四个字在 24px 里折成两行，
+ *      看起来像「星魂」「推荐」上下堆叠；
+ *   ② 改成 writing-mode:vertical-rl 竖排 → 用户当场否掉：
+ *      「不该是横排吗？竖排是什么东西？」
+ *
+ * 现在：.gc-rank.is-strip 改 flex-direction:column，
+ * 标题单独一行横排（341px 宽足够放四个字），格子另起一行 6 列。
+ */
+.gc-rank-title {
+  flex: 0 0 auto;
+  width: auto;
+  flex-shrink: 0;
+  font-size: 9.5px;
+  line-height: 1.2;
+  text-align: left;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  writing-mode: horizontal-tb;
+}
+.gc-rank.is-strip .gc-rank-grid {
+  flex: 1 1 auto;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 5px;
+  margin: 0;
+}
+.gc-rank.is-strip .gc-rank-cell {
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 5px;
+  padding: 3px 4px;
+  min-width: 0;
+}
+.gc-rank.is-strip .gc-rank-ico { width: 28px; height: 28px; flex: 0 0 auto; }
+.gc-rank.is-strip .gc-rank-lv { top: -1px; right: -1px; }
+.gc-rank.is-strip .gc-rank-cell em {
+  font-size: 9.5px;
+  line-height: 1.2;
+  text-align: left;
+  white-space: normal;
+  -webkit-line-clamp: 2;
+}
+.gc-rank.is-strip .gc-rank-why {
+  flex: 0 0 auto;
+  width: 66px;
+  margin: 0;
+  text-align: center;
+  font-size: 9px;
+  line-height: 1.25;
+}
+
+/* 主副词条并排 */
+.gc-stat-wrap { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
+.gc-stat-h { font-size: 10px; color: var(--text-2); margin-bottom: 3px; letter-spacing: .03em; }
+.gc-stat { flex: 0 0 auto; }
+.gc-stat.is-sub { border-top: 0; padding-top: 0; }
+.gc-stat.is-sub .gc-stat-h { color: #7fd6a8; }
+
+/* 页脚只剩说明文字 */
+.gr-foot { justify-content: flex-start; }
+
+/* 省出来的高度给字号 */
+.gc-stat-row { font-size: 13px; line-height: 1.72; }
+.gc-skill-row > b { font-size: 12px; }
+.gc-skill-row > em { font-size: 11px; }
+.gc-relic-box em b { font-size: 11.5px; }
+.gc-relic-box .gc-relic-why { font-size: 11px; -webkit-line-clamp: 3; }
+.gc-mate b { font-size: 12px; }
+.gc-team-why { font-size: 10.5px; }
+.gc-cone b { font-size: 13px; }
+.gc-cone-why { font-size: 11px; }
+
+@media (max-height: 900px) {
+  .gc { padding: 10px; }
+  .gc-stat-row { font-size: 12.5px; line-height: 1.6; }
+  .gc-skill-row > b { font-size: 11.5px; }
+  .gc-cone b { font-size: 12.5px; }
+  .gc-cone-why { font-size: 10.5px; }
+  .gc-mate b { font-size: 11.5px; }
+}
+@media (max-height: 820px) {
+  .gc-stat-row { font-size: 11.5px; line-height: 1.48; }
+  .gc-skill-row > b { font-size: 11px; }
+  .gc-skill-row > em { font-size: 10px; }
+  .gc-relic-box em b { font-size: 10.5px; }
+  .gc-relic-box .gc-relic-why { font-size: 10px; -webkit-line-clamp: 2; }
+  .gc-rank.is-strip .gc-rank-ico { width: 24px; height: 24px; }
+  .gc-rank.is-strip .gc-rank-cell em { font-size: 9px; }
+  .gc-cone-why { font-size: 9.5px; }
+}
+
+/* 2026-12-09 第十轮：列宽比例给反了（中列 498 / 右列 587），换回来并让中列贴底 */
+.gc { grid-template-columns: 232px minmax(0, 1.46fr) minmax(0, 1.12fr); }
+.gc-mid { min-height: 0; }
+.gc-teams { flex: 1 1 auto; min-height: 0; }
+.gc-team { flex: 1 1 auto; min-height: 0; }
+/* 遗器两块略收，别把右列撑得比中列还宽 */
+.gc-relic-img { width: 44px; height: 44px; min-width: 44px; min-height: 44px; }
+.gc-relic-box .gc-relic-why { -webkit-line-clamp: 2; }
+/* 右列比内容多出 5px 被容器裁掉：收紧间距与星魂条高度 */
+.gc-equip { gap: 6px; }
+.gc-rank.is-strip { padding: 5px 9px; }
+.gc-rank.is-strip .gc-rank-cell { padding: 2px 4px; }
+.gc-rank.is-strip .gc-rank-ico { width: 26px; height: 26px; }
+
+/* 2026-12-09 第十一轮：把卡片下面剩的 54px 用起来，队伍文字放大 */
+.game-page { margin-bottom: -32px; }
+.gr { height: 100%; }
+/* 队伍推荐字号上一档 */
+.gc-team-h { font-size: 13px; }
+.gc-mate b { font-size: 12.5px; }
+.gc-mate em { font-size: 10.5px; }
+.gc-team p { font-size: 10.5px; }
+.gc-team-why { font-size: 11px; line-height: 1.5; }
+.gc-team-why.is-sub { font-size: 10.5px; }
+.gc-mate img, .gc-mate i { width: 46px; height: 46px; min-width: 46px; min-height: 46px; }
+
+@media (max-height: 900px) {
+  .gc-team-h { font-size: 12.5px; }
+  .gc-mate b { font-size: 12px; }
+  .gc-team-why { font-size: 10.5px; }
+  .gc-team-why.is-sub { font-size: 10px; }
+  .gc-mate img, .gc-mate i { width: 42px; height: 42px; min-width: 42px; min-height: 42px; }
+}
+@media (max-height: 820px) {
+  .game-page { margin-bottom: 0; }
+  .gc-mate b { font-size: 11px; }
+  .gc-team-why { font-size: 10px; }
+}
+/* 负 margin 撑不开 flex 容器，改从 #view 的底部留白里拿 */
+.game-page { margin-bottom: 0; }
+#view:has(.game-page) { padding-bottom: 20px; }
+
+/* 星魂横排条：格子改竖排（图标在上、名字两行），窄列里名字才不被挤掉 */
+.gc-rank.is-strip .gc-rank-cell {
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 2px;
+  padding: 3px 2px 4px;
+}
+.gc-rank.is-strip .gc-rank-cell em {
+  text-align: center;
+  font-size: 9px;
+  line-height: 1.15;
+  -webkit-line-clamp: 2;
+  width: 100%;
+}
+.gc-rank.is-strip .gc-rank-title { font-size: 9.5px; }
+.gc-rank.is-strip .gc-rank-why { width: 56px; font-size: 8.5px; }
+@media (max-width: 1400px) {
+  .gc-rank.is-strip .gc-rank-why { display: none; }
+}
+/* 星魂条收口：点亮提示挤成三行且被裁，直接去掉（亮起的格子本身说明了）；名字提亮 */
+.gc-rank.is-strip .gc-rank-why { display: none; }
+.gc-rank.is-strip .gc-rank-grid { gap: 4px; }
+.gc-rank.is-strip .gc-rank-cell { opacity: .78; }
+.gc-rank.is-strip .gc-rank-cell em { font-size: 9.5px; color: var(--text-2); }
+.gc-rank.is-strip .gc-rank-cell.is-key em { color: #ffd9e1; }
+/* 右列四块均分剩余高度，星魂条不再贴底留一条大缝 */
+.gc-equip { justify-content: space-between; }
+.gc-rank.is-strip { margin-top: 0; }
+
+/* ==================================================================== */
+/* 深渊三模式标签页                                                     */
+/* ==================================================================== */
+.gc-mode { display: flex; flex-direction: column; gap: 6px; min-height: 0; height: 100%; }
+.gc-mode-tabs {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex: 0 0 auto;
+}
+.gc-mode-tab {
+  height: 24px;
+  padding: 0 10px;
+  border-radius: 7px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-2);
+  background: color-mix(in srgb, var(--surface-3) 60%, transparent);
+  border: 1px solid transparent;
+  cursor: pointer;
+}
+.gc-mode-tab.is-on {
+  color: #1a1014;
+  background: linear-gradient(90deg, #ff9db4, #e8557a);
+  border-color: transparent;
+}
+.gc-mode-src {
+  margin-left: auto;
+  font-size: 9.5px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.gc-mode-list { display: flex; flex-direction: column; gap: 6px; min-height: 0; }
+.gc-mode-team {
+  padding: 6px 9px 7px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
+  background: color-mix(in srgb, var(--surface-3) 34%, transparent);
+}
+.gc-mt-h { display: flex; align-items: center; gap: 6px; }
+.gc-mt-h b { font-size: 12px; font-weight: 600; color: var(--text); }
+.gc-tier {
+  font-style: normal;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1;
+  padding: 3px 5px;
+  border-radius: 4px;
+  color: #1a1014;
+  background: #b9b3a8;
+}
+.gc-tier.is-ex { background: linear-gradient(90deg, #ffd479, #f0b34a); }
+.gc-tier.is-ss { background: linear-gradient(90deg, #c9a7ff, #a97ef0); color: #16101f; }
+.gc-tier.is-s { background: linear-gradient(90deg, #9fd0ff, #6fa8e0); color: #0d1620; }
+.gc-mt-mates { display: flex; gap: 8px; margin-top: 5px; }
+.gc-mt-mate { display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 0; width: 56px; }
+.gc-mt-mate img, .gc-mt-mate i {
+  width: 34px; height: 34px; border-radius: 50%; object-fit: cover;
+  object-position: center 18%;
+  background: var(--surface-2);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--line) 70%, transparent);
+}
+.gc-mt-mate em {
+  font-style: normal;
+  font-size: 9.5px;
+  line-height: 1.15;
+  color: var(--text-2);
+  text-align: center;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.gc-mt-mate.is-lack { opacity: .55; }
+.gc-mt-mate.is-lack em { color: #ff9a9a; }
+.gc-mt-note { margin: 4px 0 0; font-size: 9.5px; color: var(--muted); }
+
+/* 模式面板挤扁了光锥：光锥固定高度，模式列表自己收 */
+.gc-cones { flex: 0 0 auto; }
+.gc-mode-list { overflow: hidden; }
+.gc-mode-team { padding: 5px 8px 6px; }
+.gc-mt-mates { margin-top: 4px; gap: 6px; }
+.gc-mt-mate { width: 50px; }
+.gc-mt-mate img, .gc-mt-mate i { width: 30px; height: 30px; }
+.gc-mt-mate em { font-size: 9px; }
+.gc-mt-note { margin-top: 3px; font-size: 9px; }
+.gc-mode-tab { height: 22px; font-size: 11px; padding: 0 9px; }
+.gc-mode-hit { margin: 0; font-size: 10px; line-height: 1.35; color: var(--text-2); }
+.gc-mode-hit b { color: var(--accent); font-weight: 700; }
+.gc-mt-mate.is-self img, .gc-mt-mate.is-self i {
+  box-shadow: 0 0 0 2px #ff8fa8, inset 0 0 0 1px transparent;
+}
+.gc-mt-mate.is-self em { color: #ffd9e1; font-weight: 600; }
+.gc-mode-extra {
+  margin: 2px 0 0;
+  font-size: 10px;
+  line-height: 1.4;
+  color: var(--muted);
+  padding: 5px 8px;
+  border-radius: 6px;
+  border-left: 2px solid color-mix(in srgb, var(--accent) 50%, transparent);
+  background: color-mix(in srgb, var(--surface-3) 40%, transparent);
+}
+.gc-mode-extra b { color: var(--accent); margin-right: 4px; font-weight: 700; }
+
+/* 模式版本号与替换位 */
+.gc-mode-ver {
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 1;
+  padding: 3px 6px;
+  border-radius: 5px;
+  color: #0d1620;
+  background: linear-gradient(90deg, #9fd0ff, #6fa8e0);
+  white-space: nowrap;
+}
+.gc-mt-mate { position: relative; }
+.gc-mt-alt {
+  position: absolute;
+  top: -3px;
+  right: 2px;
+  font-style: normal;
+  font-size: 8px;
+  line-height: 1;
+  padding: 2px 3px;
+  border-radius: 4px;
+  color: #1a1014;
+  background: #ffd479;
+  font-weight: 700;
+}
+.gc-mt-note { font-size: 9.5px; color: var(--text-2); }
+.gc-mt-by {
+  font-style: normal;
+  font-size: 8.5px;
+  color: var(--muted);
+  padding: 2px 4px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--surface-3) 70%, transparent);
+  white-space: nowrap;
+}
+/* 新角色取不到立绘时，用首字兜底，别留一个空框 */
+.gc-art-frame::after {
+  content: attr(data-initial);
+  position: absolute;
+  inset: 0;
+  display: none;
+  place-items: center;
+  font-size: 64px;
+  font-weight: 700;
+  color: color-mix(in srgb, var(--text-2) 45%, transparent);
+}
+.gc-art-frame.is-empty::after { display: grid; }
+
+/* ==================================================================== */
+/* 三列全部按比例缩放（立绘原来是固定 232px，窗口变窄时它不让位）        */
+/* ==================================================================== */
+.gc {
+  grid-template-columns: minmax(150px, 0.58fr) minmax(0, 1.46fr) minmax(0, 1.12fr);
+}
+/* 立绘框跟着列宽走，高度由 flex 撑满，图片 contain 居中 */
+.gc-art-frame { width: 100%; max-width: 100%; }
+
+@media (max-width: 1440px) {
+  .gc { grid-template-columns: minmax(140px, 0.55fr) minmax(0, 1.46fr) minmax(0, 1.14fr); gap: 10px; }
+}
+@media (max-width: 1240px) {
+  .gc { grid-template-columns: minmax(126px, 0.52fr) minmax(0, 1.48fr) minmax(0, 1.16fr); gap: 9px; padding: 10px; }
+  .gc-art-line b { font-size: 16px; }
+  .gc-art-meta { padding-top: 4px; }
+}
+@media (max-width: 1120px) {
+  .gc { grid-template-columns: minmax(112px, 0.5fr) minmax(0, 1.5fr) minmax(0, 1.18fr); }
+  .gc-cone b { font-size: 11.5px; }
+  .gc-cone-why { font-size: 9.5px; -webkit-line-clamp: 2; }
+  .gc-mt-mate { width: 44px; }
+  .gc-mt-mate img, .gc-mt-mate i { width: 26px; height: 26px; }
+  .gc-mode-tab { padding: 0 7px; font-size: 10.5px; }
+  .gc-mode-src { display: none; }
+}
+@media (max-height: 790px) {
+  .gc { padding: 8px; gap: 8px; }
+  .gc-cone { padding: 4px 6px; }
+  .gc-cone-img { width: 32px; height: 43px; }
+  .gc-cone b { font-size: 11px; }
+  .gc-cone-why { font-size: 9px; -webkit-line-clamp: 2; }
+  .gc-mode-tab { height: 20px; font-size: 10.5px; }
+  .gc-mode-hit { font-size: 9px; }
+  .gc-mode-team { padding: 4px 7px 5px; }
+  .gc-mt-mate { width: 40px; }
+  .gc-mt-mate img, .gc-mt-mate i { width: 24px; height: 24px; }
+  .gc-mt-mate em { font-size: 8.5px; }
+  .gc-mt-note { font-size: 8.5px; }
+  .gc-relic-img { width: 32px; height: 32px; min-width: 32px; min-height: 32px; }
+  .gc-relic-box em b { font-size: 10px; }
+  .gc-relic-box .gc-relic-why { font-size: 9px; -webkit-line-clamp: 2; }
+  .gc-stat-row { font-size: 10.5px; line-height: 1.35; }
+  .gc-stat-row i { width: 16px; height: 16px; font-size: 9px; }
+  .gc-skill-row { padding: 0 5px; }
+  .gc-skill-row > b { font-size: 10px; }
+  .gc-skill-row > em { font-size: 9px; }
+  .gc-skill-row > u { font-size: 9px; }
+  .gc-rank.is-strip { padding: 3px 7px; }
+  .gc-rank.is-strip .gc-rank-ico { width: 22px; height: 22px; }
+  .gc-rank.is-strip .gc-rank-cell em { font-size: 8px; }
+  .gc-art-line b { font-size: 15px; }
+}
+.gc-mode-cross { margin: 0; font-size: 8.5px; line-height: 1.3; color: color-mix(in srgb, var(--muted) 92%, transparent); }
+
+/* 一图流实测阵容表：队伍名/主C/轮次（不做四人组，避免认错头像） */
+.gc-sheet { display: flex; flex-direction: column; gap: 3px; margin-top: 1px; }
+.gc-sheet-row { display: flex; align-items: baseline; gap: 6px; }
+.gc-sheet-h {
+  flex: 0 0 auto;
+  font-size: 9px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.gc-sheet-h i { font-style: normal; margin-left: 4px; opacity: .75; }
+.gc-sheet-list { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
+.gc-sheet-list b {
+  font-size: 9px;
+  font-weight: 600;
+  color: var(--text-2);
+  padding: 2px 5px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--surface-3) 60%, transparent);
+  white-space: nowrap;
+}
+.gc-sheet-list b em {
+  font-style: normal;
+  margin-left: 3px;
+  color: var(--gold);
+  font-size: 8.5px;
+}
+.gc-sheet-list b.is-self {
+  color: #ffd9e1;
+  background: rgba(214, 67, 94, .22);
+  box-shadow: inset 0 0 0 1px rgba(214, 67, 94, .5);
+}
+
+/* 窄窗口：中列/右列改为上下堆叠的最小可用版式 */
+@media (max-width: 1080px) {
+  .gc {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-areas: "art mid" "equip equip";
+    align-items: start;
+    overflow: auto;
+  }
+  .gc-art { grid-area: art; }
+  .gc-mid { grid-area: mid; }
+  .gc-equip { grid-area: equip; }
+  .gc-art-frame { max-height: 320px; }
+}
+/* 阵容表收口：只留两行、chip 更小 */
+.gc-sheet { gap: 2px; }
+.gc-sheet-list b { font-size: 8.5px; padding: 1px 4px; }
+.gc-sheet-list b em { font-size: 8px; }
+.gc-sheet-h { font-size: 8.5px; }
+.gc-sheet-row { gap: 5px; }
+/* 星魂条被压缩导致名字被裁：给最小高度并禁止收缩 */
+.gc-rank.is-strip { flex: 0 0 auto; min-height: 74px; }
+.gc-rank.is-strip .gc-rank-grid { align-items: stretch; }
+@media (max-height: 780px) {
+  .gc-rank.is-strip { min-height: 66px; }
+  .gc-sheet-row:nth-child(n + 2) { display: none; }
+}
+/*
+ * 720 高的小窗压缩档。
+ *
+ * ★ 2026-12-09 修正：原来这一档把星魂名（em）和技能名（em）直接 display:none，
+ *   因为当时 .gr 有 min-height:560，容器只有 508 时溢出 52px，只能靠隐藏内容硬压。
+ *   那个 min-height 才是根因，已经改成 0。现在高度由 flex 分配，
+ *   这笔「隐藏」就该还回去 —— 用户看不到角色名和技能名，等于白做。
+ *
+ * 现在只压尺寸，不删内容：
+ *   · 星魂条保留名字，字号降到 8px、允许两行
+ *   · 技能行保留技能名，只是更紧凑
+ *   · 遗器图和词条仍压一档（这两个纯装饰性，压了不影响信息）
+ */
+@media (max-height: 745px) {
+  .gc-rank.is-strip { min-height: 62px; padding: 4px 8px; }
+  .gc-rank.is-strip .gc-rank-title { font-size: 9px; }
+  /* 名字保留，只是更小、允许断行 */
+  .gc-rank.is-strip .gc-rank-cell em {
+    font-size: 7.5px;
+    line-height: 1.1;
+    -webkit-line-clamp: 2;
+    word-break: break-all;
+  }
+  .gc-rank-ico { width: 26px; height: 26px; }
+  .gc-relic-img { width: 30px; height: 30px; min-width: 30px; min-height: 30px; }
+  .gc-relic-box .gc-relic-why { -webkit-line-clamp: 1; }
+  .gc-stat-row { font-size: 10px; line-height: 1.3; }
+  .gc-skill-row > b { font-size: 9.5px; }
+  .gc-skill-row > u { font-size: 9px; }
+  /* 技能名保留（原来 display:none），只缩字号 */
+  .gc-skill-row > em {
+    font-size: 9px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .gc-mt-note { display: none; }
+
+  /* 右列 430 → 402：四块之间只留 3px，块内边距各收 2~3px */
+  .gc-equip { gap: 2px; }
+  .gc-skill { padding-top: 1px; margin-top: 0; gap: 2px; }
+  .gc-rank.is-strip { padding: 1px 8px; }
+  .gc-stat-row { line-height: 1.05; font-size: 9.5px; }
+  .gc-relic-row { gap: 5px; }
+  .gc-relic-why { -webkit-line-clamp: 1; }
+}
+/* 队伍卡被 flex 压扁成 0 高（矮窗下内容看不见）：给最小高度、禁止收缩 */
+/*
+ * ★ 2026-12-09 修：配队列表被 flex 压成 0 高，队伍卡溢出容器、
+ *   和下面「额外说明」叠在一起（截图里「按版本公式组队」压在头像上）。
+ *
+ * 根因：.gc-mode 是 height:100% 的 flex 列，.gc-mode-list 参与收缩，
+ *       min-height:0 + 没有 flex 基准 → 实际高度算成 0，
+ *       而 .gc-mode-team 是 flex:0 0 auto，只能溢出到容器外。
+ *
+ * 修法：列表给 flex:0 0 auto（不参与压缩，按内容撑高），
+ *       同时把「额外说明」放到列表后面、由父容器的 overflow 兜底。
+ *       如果整体放不下，宁可让 .gc-teams 自己滚，也不让两块叠在一起。
+ */
+.gc-mode-list {
+  flex: 0 0 auto;
+  overflow: visible;
+  display: flex;
+  flex-direction: column;
+}
+.gc-mode-team { flex: 0 0 auto; min-height: 62px; }

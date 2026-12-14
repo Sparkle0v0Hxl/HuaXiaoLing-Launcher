@@ -354,6 +354,7 @@ function installGamesIpc(ctx) {
     nevernessChannels, normalizeGame, publicGame, repairServerChannels, detectionChannel,
     serverForDetected, pruneStaleRunning, isEndfieldLegacyWorkRoot, WEGAME_LAUNCH_URI,
     ensureEndfieldChannelRuntime, breakSharedPersistentState, launchPreflightNotice, findNteGame, findNteLauncher,
+    repairAzurGame,
     listRunningImages, activateWindowByImage, clearNteLingeringLauncher, splitArgs,
     startWithShellExecute, spawn, trackGameProcess, autoClickNtePredownload, autoClickNteStart,
     wuwaLaunch,
