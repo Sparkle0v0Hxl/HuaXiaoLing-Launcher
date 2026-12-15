@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="675" viewBox="0 0 1200 675">
+  <defs>
+    <linearGradient id="wuwa-sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0b1420"/>
+      <stop offset=".55" stop-color="#14304a"/>
+      <stop offset="1" stop-color="#081422"/>
+    </linearGradient>
+    <linearGradient id="wuwa-glow" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#9fd8ff" stop-opacity="0"/>
+      <stop offset=".5" stop-color="#9fd8ff" stop-opacity=".85"/>
+      <stop offset="1" stop-color="#ffd9a0" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="wuwa-fade" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#081422" stop-opacity="0"/>
+      <stop offset="1" stop-color="#081422" stop-opacity=".85"/>
+    </linearGradient>
+    <radialGradient id="wuwa-sun" cx=".5" cy=".5" r=".5">
+      <stop offset="0" stop-color="#fff4dd" stop-opacity=".9"/>
+      <stop offset="1" stop-color="#ffd9a0" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1200" height="675" fill="url(#wuwa-sky)"/>
+  <circle cx="900" cy="170" r="120" fill="url(#wuwa-sun)"/>
+  <circle cx="900" cy="170" r="34" fill="#fff4dd" opacity=".8"/>
+  <g fill="#0d1c2c" stroke="#9fd8ff" stroke-opacity=".16">
+    <path d="M0 480h96v195H0zM120 440h62v235h-62zM196 505h80v170h-80zM292 400h56v275h-52zM360 462h102v213h-102zM478 428h48v247h-48zM540 372h76v303h-76zM632 452h90v223h-90zM738 342h62v333h-62zM816 470h110v205h-110zM942 408h76v267h-76zM1034 452h92v223h-92zM1142 392h58v283h-58z"/>
+  </g>
+  <g fill="#9fd8ff" opacity=".55">
+    <rect x="132" y="465" width="26" height="4"/><rect x="132" y="480" width="38" height="3"/>
+    <rect x="308" y="428" width="22" height="3"/><rect x="308" y="442" width="32" height="3"/>
+    <rect x="556" y="400" width="30" height="3"/><rect x="556" y="415" width="20" height="3"/>
+    <rect x="748" y="368" width="24" height="3"/><rect x="748" y="384" width="36" height="3"/>
+    <rect x="1006" y="486" width="30" height="3"/><rect x="1006" y="502" width="20" height="3"/>
+  </g>
+  <path d="M0 528 C250 478 430 566 660 520 S990 436 1200 498" fill="none" stroke="url(#wuwa-glow)" stroke-width="2"/>
+  <path d="M0 556 C310 508 530 596 775 546 S1040 476 1200 528" fill="none" stroke="url(#wuwa-glow)" stroke-width="1" opacity=".6"/>
+  <g fill="#ffd9a0" opacity=".5">
+    <circle cx="220" cy="156" r="1.6"/><circle cx="590" cy="96" r="1.2"/><circle cx="1058" cy="196" r="1.4"/>
+    <circle cx="770" cy="226" r="1"/><circle cx="350" cy="256" r="1.2"/>
+  </g>
+  <path d="M0 546 H1200 V675 H0 Z" fill="url(#wuwa-fade)"/>
+  <path d="M78 610 H236" stroke="#9fd8ff" stroke-width="2" opacity=".8"/>
+  <path d="M78 624 H176" stroke="#ffd9a0" stroke-width="1" opacity=".55"/>
+</svg>

@@ -195,34 +195,27 @@ function applyOfficialOverrides(chars, owned) {
  * 读不到就返回空串 —— 调用方（isIndexFresh）会退化成「只按有无判断」，
  * 不会因为版本为空就每次强制重拉。
  */
-async function resolveGameVersion(game, state = null) {
+async function resolveGameVersion(game) {
   try {
-    let games = Array.isArray(state && state.games) ? state.games : null;
-    if (!games) {
-      const { getStore } = module.exports.__ctx || {};
-      const store = getStore && getStore();
-      games = (store && store.data && store.data.games) || [];
-    }
+    const { getStore } = module.exports.__ctx || {};
+    const store = getStore && getStore();
+    const games = (store && store.data && store.data.games) || [];
     const hit = games.find((g) => g && (g.builtinKey === game || g.key === game || g.id === game));
     if (!hit) return '';
+    // 旧实现把 exe 当目录且只用 utf8；改为优先 root，并兼容国际服 UTF-16 ini。
     const candidates = [
       hit.root,
       hit.installPath,
       hit.dir,
       hit.workDir,
-      ...(Array.isArray(hit.servers) ? hit.servers.flatMap((s) => [s && s.root, s && s.path && path.dirname(s.path)]) : []),
+      ...(Array.isArray(hit.servers) ? hit.servers.flatMap((s) => [s && s.root, s && s.path, s && s.path && path.dirname(s.path)]) : []),
+      hit.path,
       hit.path && path.dirname(hit.path),
-      typeof hit.path === 'string' && /config\.ini$/i.test(hit.path) ? path.dirname(hit.path) : '',
     ];
     for (const dir of candidates) {
       if (!dir) continue;
-      // 与更新/预下载共用 ini 解码，兼容国际服 UTF-16 config.ini。
       const config = clientChannel.readClientConfig(dir);
       const value = config && config.fields ? String(config.fields.get('game_version') || '').trim() : '';
-      /*
-       * 只认「数字开头、≤24 字符、无空格」的版本号。
-       * 活动名写进 versionName 时不能拿它当版本，否则缓存天天失效。
-       */
       if (/^\d[\w.]{0,23}$/.test(value)) return value;
     }
     return '';
@@ -262,24 +255,33 @@ function installCodexIpc(ctx) {
     }
   };
 
-  // 只合并已经落盘的官方角色数据。打开图鉴不应为了覆盖索引再请求一次米游社。
-  const cachedOfficialOwned = async (game, uidInput = '') => {
+  // 只读取已落盘的官方角色数据来修正静态索引，不为合并额外发网络请求。
+  const withOfficialOverrides = async (game, chars, uid = '') => {
     try {
-      let uid = String(uidInput || '').trim();
-      if (!uid) {
+      let targetUid = String(uid || '').trim();
+      if (!targetUid) {
         const s = getStore && getStore().data && getStore().data.settings;
-        uid = String((s && s.codex && s.codex.uid && s.codex.uid[game]) || '').trim();
+        targetUid = String((s && s.codex && s.codex.uid && s.codex.uid[game]) || '').trim();
       }
-      if (!uid) return [];
-      const player = await readPlayerFile(game, uid).catch(() => null);
-      return player && Array.isArray(player.owned) ? player.owned : [];
+      if (!targetUid) return chars;
+      const player = await readPlayerFile(game, targetUid).catch(() => null);
+      const owned = player && Array.isArray(player.owned) ? player.owned : [];
+      return applyOfficialOverrides(chars, owned);
     } catch {
-      return [];
+      return chars;
     }
   };
 
-  const withOfficialOverrides = async (game, chars, uid = '') =>
-    applyOfficialOverrides(chars, await cachedOfficialOwned(game, uid));
+  // 玩家数据晚于索引返回时，把合并后的索引随本次 player 响应带回，避免首次仍显示内部代号。
+  const officialIndexPayload = async (game, owned) => {
+    try {
+      const index = await readIndexFile(game);
+      if (!index || !Array.isArray(index.chars) || !index.chars.length) return {};
+      return { indexChars: applyOfficialOverrides(index.chars, owned) };
+    } catch {
+      return {};
+    }
+  };
 
   /*
    * 这个模块的处理器**只在开关打开时才有意义**，但注册本身是一次性的。
@@ -336,8 +338,7 @@ function installCodexIpc(ctx) {
         fingerprint: stamp.fingerprint,
         gaps: result.gaps,
       };
-      // 落盘失败不影响本次返回（只是下次还得重拉）。盘上保留静态原始索引，
-      // 本次响应才合并当前账号的官方角色名/星级/图标。
+      // 盘上保留静态索引；本次响应合并当前账号的官方数据。
       await writeIndexFile(game, payload).catch(() => {});
       const chars = await withOfficialOverrides(game, result.chars, input.uid);
       return { ok: true, ...payload, chars, count: chars.length, fromCache: false };
@@ -381,7 +382,7 @@ function installCodexIpc(ctx) {
     if (!key) return { ok: false, error: '没有指定角色' };
     if (game !== 'starrail') return { ok: false, error: '这款游戏的养成建议还没接入' };
     try {
-      // 与图鉴共用版本化磁盘索引；缓存不可用/过期时才回退拉取，避免每个角色都重拉。
+      // 复用图鉴的版本化磁盘索引，避免每点一个角色就重新拉全量 characters.json。
       const cachedIndex = await readIndexFile(game);
       const gameVersion = await resolveGameVersion(game).catch(() => '');
       let idx = cachedIndex;
@@ -389,7 +390,6 @@ function installCodexIpc(ctx) {
         const result = await sources.codexIndex(game);
         idx = result;
         const stamp = stampOf(result.chars);
-        // 第一次进入养成页也把索引落盘，后续切换角色直接复用，不必等玩家先开图鉴。
         await writeIndexFile(game, {
           game,
           chars: result.chars,
@@ -663,7 +663,7 @@ function installCodexIpc(ctx) {
       return { ok: false, error: `这款游戏还没有接入图鉴：${game || '(空)'}` };
     }
     try {
-      const result = await sources.codexIndex(game);
+      const result = await sources.codexIndex(game, { force: true });
       const before = await readIndexFile(game);
       /*
        * gameVersion 要和 codex:index 的写入口径一致：读得到就记，读不到就是空串。
@@ -681,8 +681,9 @@ function installCodexIpc(ctx) {
         gaps: result.gaps,
       };
       await writeIndexFile(game, payload);
-      const added = before && Array.isArray(before.chars) ? result.chars.length - before.chars.length : result.chars.length;
-      return { ok: true, ...payload, added };
+      const chars = await withOfficialOverrides(game, result.chars, input.uid);
+      const added = before && Array.isArray(before.chars) ? result.chars.length - before.chars.length : chars.length;
+      return { ok: true, ...payload, chars, count: chars.length, added };
     } catch (error) {
       return { ok: false, error: humanizeCodexError(error) };
     }
@@ -702,7 +703,6 @@ function installCodexIpc(ctx) {
       };
       if (game) {
         await fsp.rm(indexPath(game), { force: true });
-        // detail 文件名是 `<game>_<id>.json`（key 里的冒号会被替换成下划线）。
         const detailFiles = await fsp.readdir(detailDir).catch(() => []);
         await Promise.all(detailFiles
           .filter((name) => name.startsWith(`${game}_`) && name.endsWith('.json'))
@@ -722,7 +722,7 @@ function installCodexIpc(ctx) {
           cleared.push(f.replace(/\.json$/, ''));
         }
       }
-      // 旧实现漏掉了 detail 子目录，导致「清空图鉴缓存」后离线详情仍被读回。
+      // 旧实现漏掉 detail 子目录，清空索引后旧详情仍会被读回。
       await fsp.rm(detailDir, { recursive: true, force: true }).catch(() => {});
       playerMemo.clear();
       return { ok: true, cleared };
@@ -931,7 +931,8 @@ function installCodexIpc(ctx) {
       const data = fromRoster(game, rosterRes);
       playerMemo.set(memoKey, { data, at: Date.now() });
       await writePlayerFile(game, uid, data);
-      return { ok: true, ...data, fromCache: rosterRes.fromCache === true };
+      const indexPayload = await officialIndexPayload(game, data.owned);
+      return { ok: true, ...data, ...indexPayload, fromCache: rosterRes.fromCache === true };
     }
 
     /* ── ② 官方拿不到 → Enka 兜底（仅原神 / 星铁）── */

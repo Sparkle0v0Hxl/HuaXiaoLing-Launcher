@@ -92,6 +92,55 @@ function Copy-FileReplacing([string]$Source, [string]$Destination) {
     if (Test-Path -LiteralPath $Destination) {
         # 去掉只读属性，否则 Copy-Item -Force 也会失败
         try { (Get-Item -LiteralPath $Destination).Attributes = 'Normal' } catch { }
+        # ---- B: atomic replace (park-and-write) for resources\app.asar ----
+        # An old launcher instance may still read app.asar through a read-only
+        # memory map. An in-place Copy-Item truncates that same file object and
+        # can feed mixed old-header/new-data bytes to WebAssembly.instantiate.
+        # Rename the old file aside, then write a brand-new file at the same path:
+        # the old handle keeps a complete old file, new processes read the new one.
+        $destNorm = ([string]$Destination).Replace('/', '\')
+        if ($destNorm.EndsWith('\resources\app.asar', [System.StringComparison]::OrdinalIgnoreCase)) {
+            $parked = "$Destination.updating"
+            $parkedLeaf = Split-Path -Leaf $parked
+            $destLeaf = Split-Path -Leaf $Destination
+            try { Remove-Item -LiteralPath $parked -Force -ErrorAction SilentlyContinue } catch { }
+            try {
+                Rename-Item -LiteralPath $Destination -NewName $parkedLeaf -ErrorAction Stop
+            } catch {
+                # Rename not allowed (e.g. an exclusive handle). Wait-ForMainProcess
+                # already ensured no launcher process is alive on this path, so the
+                # original in-place copy is safe here; degrade instead of failing.
+                Write-Step "[warn] app.asar rename failed, fallback to in-place copy"
+                Copy-Item -LiteralPath $Source -Destination $Destination -Force
+                return
+            }
+            try {
+                Copy-Item -LiteralPath $Source -Destination $Destination -Force -ErrorAction Stop
+            } catch {
+                # Put the OLD file back no matter what: without app.asar the launcher
+                # cannot start. Remove any partial new file, rename the parked copy
+                # back, and if that is blocked too, copy it back instead.
+                if (Test-Path -LiteralPath $Destination) {
+                    try { Remove-Item -LiteralPath $Destination -Force -ErrorAction SilentlyContinue } catch { }
+                }
+                if (-not (Test-Path -LiteralPath $Destination)) {
+                    try {
+                        Rename-Item -LiteralPath $parked -NewName $destLeaf -Force -ErrorAction Stop
+                    } catch {
+                        try { Copy-Item -LiteralPath $parked -Destination $Destination -Force -ErrorAction Stop } catch { }
+                    }
+                }
+                Write-Step "[warn] app.asar atomic replace failed, old file restored"
+                throw
+            }
+            try {
+                Remove-Item -LiteralPath $parked -Force -ErrorAction Stop
+            } catch {
+                Write-Step "[warn] could not remove parked file, left for manual cleanup: $parked"
+            }
+            return
+        }
+        # ---- end B ----
     }
     Copy-Item -LiteralPath $Source -Destination $Destination -Force
 }

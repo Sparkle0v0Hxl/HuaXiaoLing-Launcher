@@ -952,6 +952,25 @@ function serverRow(game, server) {
     hasCap('repair') &&
     usable &&
     (!server.caps || server.caps.repair !== false);
+  /*
+   * 蓝色星原（2026-12-12）：清单我们解、文件我们下 —— 更新与预下载都由后端
+   * azur-predownload.js 实现（版本号读官方启动器缓存，清单 AES 解密，CDN 免签）。
+   * 这里只放「检查更新」按钮，入口样式和米哈游那排完全一致；预下载入口由
+   * cardPredownloadEntry / startDockPredownload 按 caps.predownload 自动渲染。
+   */
+  const canAzurCheck =
+    String(game.builtinKey || '') === 'azurpromilia' &&
+    Boolean(server.channel) &&
+    Boolean(server.root || server.path);
+  /*
+   * 白银之城（2026-12-13）：官服 / B服 / 国际服 三条渠道各有一个官方安装包。
+   * 没装好的行给「下载安装包」，装好的行不给 —— 已经能启动的渠道不需要再下 233MB。
+   * 安装包由官方出（官服 / 国际服 233MB，B服 1.1GB），我们只负责下载与调度。
+   */
+  const canSilverInstaller =
+    String(game.builtinKey || '') === 'silverpalace' &&
+    Boolean(server.channel) &&
+    !usableIndependent;
   const fileName = server.path ? server.path.split(/[\\/]/).pop() : '';
   const primaryAction = usableIndependent
     ? server.active
@@ -1010,6 +1029,21 @@ function serverRow(game, server) {
         <div class="st-sub" title="${esc(server.path || server.packPath || '')}">${esc(sub)}</div>
       </div>
       <div class="st-tools">
+        ${
+          /*
+           * 蓝色星原的「检查更新」= 和米哈游那排同一个位置、同一个刷新图标，
+           * 点下去走 predownload:check（版本号读官方启动器缓存、清单自己解密），
+           * 有更新就打开预下载面板，没有就直接说「已是最新」。
+           */
+          canAzurCheck
+            ? `<button class="st-tool" data-action="azur-check" data-game="${esc(game.id)}" data-server="${esc(server.id)}" title="检查更新（蓝色星原：读官方清单比对，不启动官方启动器）">${icon('refresh')}</button>`
+            : ''
+        }
+        ${
+          canSilverInstaller
+            ? `<button class="st-tool" data-action="silver-installer" data-game="${esc(game.id)}" data-server="${esc(server.id)}" title="下载${esc(server.name)}官方安装包（装好后用自动检测指进来）">${icon('download')}</button>`
+            : ''
+        }
         ${
           /*
            * 2026-12-03 修：这里原本是两个三元表达式用逗号连在一个 ${} 里 ——

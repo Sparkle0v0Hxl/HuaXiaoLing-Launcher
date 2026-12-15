@@ -172,9 +172,8 @@ function installThemePackIpc(ctx) {
       if (!themePack.ART_NAME_SET.has(name)) return { ok: false, error: '这个文件名不在主题包白名单里' };
       const id = activePackId(store());
       /*
-       * 内置包也能改：写到老平铺布局 userData/art-pack/<name>.png，
-       * 协议解析顺序里它排在「选定主题包之后、内置图之前」，所以覆盖生效但不破坏安装包。
-       * 自定义包（含 character-face.png）统一写包内 _custom，不污染其它主题。
+       * 内置包写到老平铺布局；自定义包（含 character-face.png）写自己的 _custom，
+       * 既让所选主题包的头像生效，也不污染其它主题。
        */
       const useFlat = !id;
 

@@ -2904,6 +2904,44 @@ async function __act_update_sophon(action, id, element, event) {
         return;
 }
 
+/** azur-check
+ *  蓝色星原「检查更新」：走 predownload:check（版本号读官方启动器缓存、清单本地解密），
+ *  有更新就打开预下载面板，没有就直接说结论。
+ *  与米哈游那排的 update-sophon 同一个位置、同一个图标、同一套面板。 */
+async function __act_azur_check(action, id, element, event) {
+  const gameId = element.dataset.game;
+  const serverId = element.dataset.server;
+  const game = state.games.find((item) => item.id === gameId);
+  if (!game) {
+    toast('没有找到这个游戏', 'error');
+    return;
+  }
+  if (game.running) {
+    toast('蓝色星原正在运行，先关掉游戏再检查更新', 'info');
+    return;
+  }
+  const bridge = predownloadApi();
+  if (!bridge) {
+    toast('这个版本没有接入预下载接口', 'error');
+    return;
+  }
+  element.classList.add('is-locked');
+  try {
+    toast('正在检查蓝色星原更新…', 'info');
+    const info = await bridge.check({ gameId, serverId });
+    if (info && (info.state === 'available' || info.state === 'update' || info.state === 'done')) {
+      openPredownloadModal(gameId, serverId);
+      return;
+    }
+    toast((info && info.reason) || '已经是最新版本', 'success');
+    repaintServerRows();
+  } catch (error) {
+    toast(humanError(error), 'error');
+  } finally {
+    element.classList.remove('is-locked');
+  }
+}
+
 /** open-predownload
  *  原 case 体（L2184–L2193），逐字搬出，仅末尾 break → return。 */
 async function __act_open_predownload(action, id, element, event) {
@@ -4452,6 +4490,54 @@ async function __act_repair_game(action, id, element, event) {
         await repairGameFlow(game, element?.dataset?.server);
         return;
       }
+}
+
+/**
+ * silver-installer
+ *
+ * 白银之城的官服 / B服 / 国际服 三条渠道各自只有一个官方安装包，没有公开的整包清单
+ * （游戏本体走官方启动器私有接口，全程 Lys 加密）。所以这一行没装的时候，
+ * 给的是「下载官方安装包」—— 官网那颗按钮做的事，我们只是把它接到任务队列里，
+ * 顺带带上断点续传、限速和进度。
+ *
+ * 下完之后安装包在「下载」页，点开就是官方安装器；装完再用「自动检测」把客户端指进来。
+ */
+async function __act_silver_installer(action, id, element, event) {
+  const game = (state.games || []).find((item) => item.id === (element?.dataset?.game || id));
+  const server = ((game && game.servers) || []).find((item) => item.id === (element?.dataset?.server || ''));
+  const channel = String((server && server.channel) || 'official');
+  const label = (server && server.name) || (game && game.name) || '白银之城';
+  if (!api.silver || typeof api.silver.downloadInstaller !== 'function') {
+    toast('这个版本的启动器还没接安装包下载，请先去官网手动下载', 'error');
+    return;
+  }
+  element?.classList.add('is-busy');
+  try {
+    const result = await api.silver.downloadInstaller(channel);
+    if (!result || !result.ok) {
+      toast((result && result.error) || '下载安装包失败', 'error');
+      /* 链接失效时把官网入口直接给出去，不让人卡在一句报错上 */
+      const site = result && result.site;
+      if (site && api.openExternal) {
+        try {
+          await api.openExternal(site);
+        } catch {
+          /* 打不开官网也不影响这句提示 */
+        }
+      }
+      return;
+    }
+    const total = result.probe && result.probe.size ? fmtBytes(result.probe.size) : '';
+    if (result.reused) {
+      toast(label + '的安装包已经在下载队列里了' + (total ? '（' + total + '）' : ''), 'success');
+    } else {
+      toast('已开始下载' + label + '官方安装包' + (total ? '（' + total + '）' : '') + '，进度看「下载」页', 'success');
+    }
+  } catch (error) {
+    toast((error && error.message) || '下载安装包失败', 'error');
+  } finally {
+    element?.classList.remove('is-busy');
+  }
 }
 
 /** release-endfield-packs
@@ -6463,6 +6549,8 @@ async function handleAction(action, id, element, event = null) {
       return __act_prepare_sophon(action, id, element, event);
     case "update-sophon":
       return __act_update_sophon(action, id, element, event);
+    case "azur-check":
+      return __act_azur_check(action, id, element, event);
     case "open-predownload":
       return __act_open_predownload(action, id, element, event);
     case "predownload-open":
@@ -6615,6 +6703,8 @@ async function handleAction(action, id, element, event = null) {
       return __act_repair_arknights_game(action, id, element, event);
     case "repair-game":
       return __act_repair_game(action, id, element, event);
+    case "silver-installer":
+      return __act_silver_installer(action, id, element, event);
     case "release-endfield-packs":
       return __act_release_endfield_packs(action, id, element, event);
     case "release-arknights-packs":

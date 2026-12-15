@@ -422,11 +422,7 @@ function probe(game) {
 const DETECT_BUDGET = 20000;
 const BUDGET_TIMEOUT = Symbol('detectBudgetTimeout');
 
-/**
- * 让每个 await 都受同一个 deadline 约束。旧实现只在循环顶部看时间，
- * 一次卡住的 reg query（值名读取单次允许 30s）仍会突破总预算。
- * 超时返回 BUDGET_TIMEOUT；底层子进程由 reg() 自己的 timeout 回收，不阻塞本次返回。
- */
+/** 给每个 reg 查询的等待都套上同一 deadline；旧实现只在两次查询之间检查。 */
 function withinBudget(promise, deadline) {
   const remaining = deadline - Date.now();
   if (remaining <= 0) return Promise.resolve(BUDGET_TIMEOUT);
@@ -486,7 +482,6 @@ async function detectUncached(game) {
   const seen = new Set();
   const candidates = [];
   for (const vendor of vendors) {
-    // 总预算：183 个厂商逐个 reg query 也很慢，超时就停止收集
     if (Date.now() > deadline) { budgetExceeded = true; break; }
     if (IGNORE_KEY.test(vendor)) continue;
     const kids = await withinBudget(cachedSubKeys(vendor), deadline);
@@ -541,6 +536,7 @@ async function detectUncached(game) {
     }
   }
   if (!candidates.length) {
+    if (budgetExceeded) return detectTimeoutResult(game, tokens);
     return { ok: false, reason: `没有找到 ${game?.name || ''} 的画质配置`, tokens };
   }
 

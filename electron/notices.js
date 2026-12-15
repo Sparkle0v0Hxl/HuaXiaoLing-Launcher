@@ -458,8 +458,121 @@ async function fetchAzurNotices() {
   return items;
 }
 
-async function fetchGameNotices(gameKey, force = false) {
-  const cached = noticeCache.get(gameKey);
+/*
+ * 白银之城（Silver Palace，乐元素 / Happy Elements）—— 2026-12-13 接入。
+ *
+ * 官网是 Nuxt 3，但页面只是壳（8.6 KB，正文异步拉）。真正的数据接口在
+ * 站点同源的 PHP 后端上，且**完全公开、不需要签名**：
+ *
+ *   GET https://www.silverpalace.cn/server/index.php/home/news_list
+ *       ?lang=zh-cn&page=1&size=N[&type=news|events|announcements]
+ *   GET .../home/news_detail?id=<id>
+ *
+ * 返回 { code:0, desc:"ok", data:{ list:[{id,title,cover,desc,banner_img,
+ *          category,show_time,tag,publish_date}], total_page, current_page } }
+ * category 三种：news（资讯）/ events（活动）/ announcements（公告）。
+ * 详情页 URL 是 /zh-cn/newsDetail?id=<id>（实测 200，路径式 /newsDetail/31 是 404）。
+ *
+ * 注意：其它语言（en-us / zh-tw / ja-jp）目前 list 都是空数组 —— 国服才有内容，
+ * 所以这里固定 lang=zh-cn，别按系统语言去猜。
+ */
+const SILVER_API_BASE = 'https://www.silverpalace.cn/server/index.php';
+const SILVER_NOTICE_PAGE = 'https://www.silverpalace.cn/zh-cn/newsDetail?id=';
+
+/*
+ * 白银之城公告有两个发布源（2026-12-13 实测）：
+ *   · 国服 / B服 —— www.silverpalace.cn（B站渠道是「官B同服」，公告同一份）
+ *   · 国际服     —— silverpalace.elementagames.com，四语齐全
+ *
+ * 两个站是同一套 PHP 接口（/server/index.php/home/news_list），只是域名和 lang 不同，
+ * 所以这里只按渠道换 base + lang，取数逻辑完全共用。
+ *
+ * 实测（2026-12-13）：
+ *   elementagames.com 的 en-us / zh-tw / ja-jp / zh-cn 四种语言列表**都有内容**；
+ *   leyuansu.com 那个镜像除 zh-cn 外全是空数组，所以镜像不用于国际服。
+ */
+const SILVER_SOURCES = {
+  official: { base: 'https://www.silverpalace.cn', lang: 'zh-cn' },
+  bilibili: { base: 'https://www.silverpalace.cn', lang: 'zh-cn' },
+  global: { base: 'https://silverpalace.elementagames.com', lang: 'en-us' },
+};
+
+/** 系统语言 → 国际服公告语言。国际服只发布了这四种。 */
+function silverGlobalLang(locale) {
+  const raw = String(locale || '').toLowerCase();
+  if (raw.startsWith('zh-tw') || raw.startsWith('zh-hk') || raw.startsWith('zh-hant')) return 'zh-tw';
+  if (raw.startsWith('zh')) return 'zh-cn';
+  if (raw.startsWith('ja')) return 'ja-jp';
+  return 'en-us';
+}
+
+/**
+ * 抓白银之城官方公告。
+ *
+ * @param {string} [channel] 渠道键（official / bilibili / global）；缺省按官服
+ * @param {string} [locale]  系统语言，仅国际服用它挑语言
+ */
+async function fetchSilverNotices(channel, locale) {
+  const key = String(channel || 'official');
+  const source = SILVER_SOURCES[key] || SILVER_SOURCES.official;
+  /* B服与官服同一份公告，但 link 也指向国服站，行为一致；国际服走自己的域名 */
+  const lang = key === 'global' ? silverGlobalLang(locale) : source.lang;
+  const query = new URLSearchParams({ lang, page: '1', size: '10' }).toString();
+  const response = await fetch(`${source.base}/server/index.php/home/news_list?${query}`, {
+    headers: {
+      'user-agent': BROWSER_UA,
+      accept: 'application/json',
+      referer: `${source.base}/${lang}/news`,
+      'accept-language': lang === 'zh-cn' ? 'zh-CN,zh;q=0.9' : 'en-US,en;q=0.9',
+    },
+    signal: AbortSignal.timeout(15000),
+  });
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  const json = await response.json();
+  if (!json || json.code !== 0) {
+    throw new Error(`公告接口返回 ${json && json.code}：${(json && json.desc) || '未知错误'}`);
+  }
+  const rows = Array.isArray(json.data?.list) ? json.data.list : [];
+  const typeLabels = { news: '资讯', events: '活动', announcements: '公告' };
+  const items = [];
+  for (const row of rows) {
+    if (!row?.id || !row?.title) continue;
+    items.push({
+      title: String(row.title),
+      link: `${source.base}/${lang}/newsDetail?id=${row.id}`,
+      /* publish_date 已经是 YYYY-MM-DD；show_time 是秒级时间戳，做兜底 */
+      date: row.publish_date || (row.show_time ? new Date(Number(row.show_time) * 1000).toISOString().slice(0, 10) : ''),
+      type: typeLabels[String(row.category || '')] || '公告',
+      image: row.cover ? String(row.cover) : (row.banner_img ? String(row.banner_img) : ''),
+    });
+    if (items.length >= 8) break;
+  }
+  return items;
+}
+/** 系统语言（国际服公告按它挑语言）。只有主进程能拿到 electron.app，拿不到就交给默认值。 */
+function systemLocale() {
+  try {
+    const { app } = require('electron');
+    return (app && typeof app.getLocale === 'function' && app.getLocale()) || '';
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * @param {string} gameKey
+ * @param {boolean} force 跳过缓存
+ * @param {{channel?:string, locale?:string}} [options]
+ *        渠道 / 语言。白银之城三个渠道的公告源不同（官服与 B服 共用国服站、
+ *        国际服走 elementagames.com 的四语接口），所以必须把渠道传进来；
+ *        其它游戏不关心这两个参数。
+ */
+async function fetchGameNotices(gameKey, force = false, options = {}) {
+  const channel = String((options && options.channel) || 'official');
+  const locale = (options && options.locale) || systemLocale();
+  /* 白银之城的缓存按渠道分开，免得切服后还看到上一个渠道的公告 */
+  const cacheKey = gameKey === 'silverpalace' ? `${gameKey}:${channel}` : gameKey;
+  const cached = noticeCache.get(cacheKey);
   if (!force && cached && Date.now() - cached.at < NOTICE_CACHE_TTL) return cached.items;
   let items = [];
   try {
@@ -474,12 +587,14 @@ async function fetchGameNotices(gameKey, force = false) {
     else if (gameKey === 'wutheringwaves') items = await fetchKuroNotices();
     // 蓝色星原：蛮啾公告系统（官网 /home/news 同源，2026-11-26）
     else if (gameKey === 'azurpromilia') items = await fetchAzurNotices();
+    // 白银之城：官网 PHP 接口（2026-12-13 接入，免签名）
+    else if (gameKey === 'silverpalace') items = await fetchSilverNotices(channel, locale);
   } catch (error) {
     console.warn(`官方公告读取失败（${gameKey}）：`, error.message);
     items = [];
   }
   items = items.slice(0, 8);
-  noticeCache.set(gameKey, { at: Date.now(), items });
+  noticeCache.set(cacheKey, { at: Date.now(), items });
   return items;
 }
 
@@ -494,6 +609,9 @@ module.exports = {
   fetchKuroNotices,
   azurSignHeaders,
   fetchAzurNotices,
+  fetchSilverNotices,
+  SILVER_API_BASE,
+  SILVER_NOTICE_PAGE,
   fetchGameNotices,
   BROWSER_UA,
   BH3_GAME_CONTENT_URL,

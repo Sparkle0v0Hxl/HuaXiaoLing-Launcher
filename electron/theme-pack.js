@@ -274,12 +274,11 @@ function resolveAsset(userData, packId, name, bundledRoot) {
   const candidates = [];
   if (chosen) {
     // 自定义包：用户替换层优先，其次包自带原图，再到老平铺层，最后内置。
-    // 平铺层保留给老用户在内置包状态下替换的图，避免升级后丢失；不会由自定义包写入。
+    // 平铺层保留老版本在内置包状态下替换的图；自定义包的修改写 _custom，不跨包串图。
     candidates.push(path.join(root, chosen, CUSTOM_DIR, file));
     candidates.push(path.join(root, chosen, file));
     candidates.push(path.join(root, file));
   } else {
-    // 内置包（chosen 为空）：走平铺层，再回落内置。
     candidates.push(path.join(root, file));
   }
   candidates.push(path.join(String(bundledRoot || ''), file));

@@ -734,7 +734,7 @@ const HSR_PATH = {
 };
 
 async function hsrIndex(options = {}) {
-  // 与 hsrDetail 共用同一份 characters 原始表；手动更新时强制重拉。
+  // 与 hsrDetail 共用 characters 原始表；手动更新可强制绕过会话缓存。
   if (options && options.force === true) hsrMemo.delete('characters');
   const raw = await hsrCached('characters');
   const chars = [];
@@ -1715,11 +1715,11 @@ function supportsCodex(gameKey) {
 }
 
 /** 取某款游戏的图鉴索引（全部角色）。 */
-async function codexIndex(gameKey) {
+async function codexIndex(gameKey, options = {}) {
   const key = String(gameKey || '');
   const fn = INDEXERS[key];
   if (!fn) throw new Error(`这款游戏还没有接入图鉴：${key || '(空)'}`);
-  const chars = await fn();
+  const chars = await fn(options);
   /*
    * 数据版本：优先用运行时抓到的游戏版本（ipc 层从 config.ini 读），
    * 这里再兜一层「资料最后更新日」—— 拿不到版本号时，

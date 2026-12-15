@@ -76,10 +76,11 @@ const CAPS = {
    * 判据是「后端有没有修复实现」：米哈游走 Sophon 逐 chunk 校验，
    * 终末地 / 方舟走官方逐文件清单，鸣潮走 bundle 清单逐文件 size+md5。
    * 异环（neverness）不在表内：没有常态修复，本体修复交给官方启动器，
-   * 只在拉不到更新时才提示。光荚（azurpromilia）同样没有修复实现。
+   * 只在拉不到更新时才提示。蓝色星原 2026-12-12 起有清单，已接入逐文件 md5 修复。
+   * 白银之城 2026-12-13 起有免签清单（AES-192-CBC 密钥已解），走自实现逐文件 md5 修复。
    * 具体渠道能不能修由 server.caps.repair 把关（权威表在 game-channels.js）。
    */
-  repair: ['genshin', 'starrail', 'zzz', 'bh3', 'hyg', 'endfield', 'arknights', 'wutheringwaves'],
+  repair: ['genshin', 'starrail', 'zzz', 'bh3', 'hyg', 'endfield', 'arknights', 'wutheringwaves', 'azurpromilia', 'silverpalace'],
 
   /*
    * 抽卡记录同步（官方增量同步）。
@@ -136,6 +137,8 @@ const CAPS = {
     'bh3',
     'wutheringwaves',
     'azurpromilia',
+    // 白银之城（2026-12-13 接入，官网 PHP 公告接口公开可用）
+    'silverpalace',
     'hyg',
   ],
 };

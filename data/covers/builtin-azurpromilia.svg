@@ -1,0 +1,85 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="600" height="800" viewBox="0 0 600 800">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2=".3" y2="1">
+      <stop stop-color="#08161f"/><stop offset=".5" stop-color="#0e2c3c"/><stop offset="1" stop-color="#04101a"/>
+    </linearGradient>
+    <linearGradient id="skyGlow" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="#5fc7e8" stop-opacity=".55"/><stop offset="1" stop-color="#5fc7e8" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="island" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="#1d5a72"/><stop offset="1" stop-color="#0a2333"/>
+    </linearGradient>
+    <linearGradient id="cloud" x1="0" y1="0" x2="1" y2="0">
+      <stop stop-color="#bfeaf7" stop-opacity=".0"/><stop offset=".5" stop-color="#bfeaf7" stop-opacity=".35"/><stop offset="1" stop-color="#bfeaf7" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="fade" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="#04101a" stop-opacity="0"/><stop offset=".62" stop-color="#04101a" stop-opacity=".82"/><stop offset="1" stop-color="#04101a"/>
+    </linearGradient>
+    <radialGradient id="halo" cx=".5" cy=".42" r=".55">
+      <stop stop-color="#7fe0f5" stop-opacity=".28"/><stop offset="1" stop-color="#7fe0f5" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="blur" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="22"/></filter>
+  </defs>
+
+  <rect width="600" height="800" fill="url(#bg)"/>
+  <ellipse cx="300" cy="320" rx="280" ry="240" fill="url(#halo)"/>
+  <rect x="0" y="0" width="600" height="330" fill="url(#skyGlow)" opacity=".5"/>
+
+  <!-- 远景浮岛 -->
+  <g opacity=".38" filter="url(#blur)">
+    <ellipse cx="140" cy="250" rx="86" ry="34" fill="#2a7d99"/>
+    <ellipse cx="470" cy="196" rx="66" ry="26" fill="#2a7d99"/>
+  </g>
+
+  <!-- 主浮岛：倒锥形岩体 + 顶面 -->
+  <g>
+    <path d="M300 286 L392 330 L360 386 L300 462 L240 386 L208 330 Z" fill="url(#island)" opacity=".92"/>
+    <path d="M208 330 L392 330 L360 386 L240 386 Z" fill="#27708a" opacity=".85"/>
+    <path d="M240 386 L360 386 L300 462 Z" fill="#0d2f42" opacity=".9"/>
+    <ellipse cx="300" cy="330" rx="92" ry="30" fill="#2f88a6" opacity=".55"/>
+    <ellipse cx="300" cy="330" rx="92" ry="30" fill="none" stroke="#7fe0f5" stroke-width="1.1" opacity=".55"/>
+  </g>
+
+  <!-- 岛上的塔/遗迹剪影 -->
+  <g fill="#081a26" opacity=".9">
+    <rect x="286" y="268" width="10" height="62" rx="2"/>
+    <rect x="304" y="284" width="7" height="46" rx="2"/>
+    <path d="M291 268 L300 250 L309 268 Z"/>
+  </g>
+
+  <!-- 上升的浮空碎石 -->
+  <g fill="#1d5a72" opacity=".7">
+    <rect x="150" y="360" width="13" height="13" rx="2" transform="rotate(18 156 366)"/>
+    <rect x="446" y="330" width="10" height="10" rx="2" transform="rotate(-14 451 335)"/>
+    <rect x="200" y="430" width="8" height="8" rx="1.5" transform="rotate(24 204 434)"/>
+    <rect x="404" y="420" width="11" height="11" rx="2" transform="rotate(-22 409 425)"/>
+  </g>
+
+  <!-- 云海 -->
+  <g>
+    <rect x="0" y="470" width="600" height="34" fill="url(#cloud)" opacity=".55"/>
+    <rect x="0" y="512" width="600" height="26" fill="url(#cloud)" opacity=".42"/>
+    <rect x="0" y="556" width="600" height="20" fill="url(#cloud)" opacity=".3"/>
+    <ellipse cx="120" cy="500" rx="150" ry="18" fill="#bfeaf7" opacity=".16" filter="url(#blur)"/>
+    <ellipse cx="470" cy="540" rx="170" ry="20" fill="#bfeaf7" opacity=".13" filter="url(#blur)"/>
+  </g>
+
+  <!-- 星点 -->
+  <g fill="#d8f6ff">
+    <circle cx="88" cy="120" r="1.4" opacity=".65"/>
+    <circle cx="210" cy="86" r="1" opacity=".45"/>
+    <circle cx="418" cy="104" r="1.6" opacity=".55"/>
+    <circle cx="524" cy="168" r="1.1" opacity=".4"/>
+    <circle cx="352" cy="140" r="1.3" opacity=".5"/>
+    <circle cx="146" cy="196" r="1" opacity=".35"/>
+  </g>
+
+  <!-- 四芒星（呼应“星原”） -->
+  <g fill="#9ff0ff" opacity=".75">
+    <path d="M470 262 l3 10 10 3 -10 3 -3 10 -3 -10 -10 -3 10 -3 z"/>
+    <path d="M118 300 l2 7 7 2 -7 2 -2 7 -2 -7 -7 -2 7 -2 z" opacity=".6"/>
+  </g>
+
+  <path d="M0 600 H600 V800 H0 Z" fill="url(#fade)"/>
+  <path d="M60 676 H190" stroke="#5fc7e8" stroke-width="2" opacity=".85"/>
+</svg>

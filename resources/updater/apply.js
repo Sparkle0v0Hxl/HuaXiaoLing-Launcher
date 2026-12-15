@@ -108,6 +108,31 @@ function resolveJoined(root, relative) {
   return path.join(root, String(relative || '').replace(/\//g, path.sep));
 }
 
+/*
+ * 把 delta.json 里的相对路径解析成「允许删掉」的绝对路径；不允许就返回空串。
+ *
+ * 两道闸，缺一不可：
+ *   1. 越界：解析后必须仍在 root 里面。清单里出现 ..\..\Windows 这种路径时直接丢；
+ *   2. 保护区：data / downloads 是用户数据（存档、下载缓存），resources\netease-api\data
+ *      里还存着设备标识，删了用户得重登。这些即使清单里写了也不碰。
+ */
+function resolveRemovable(root, relative) {
+  const text = String(relative || '').trim();
+  if (!text) return '';
+  // 绝对路径、盘符、UNC 一律不接受：清单里只该出现程序目录内的相对路径
+  if (/^([a-zA-Z]:|[\\/])/.test(text)) return '';
+  const base = path.resolve(root);
+  const full = path.resolve(base, text.replace(/\//g, path.sep));
+  if (full === base) return '';
+  const head = base.endsWith(path.sep) ? base : base + path.sep;
+  if (!full.toLowerCase().startsWith(head.toLowerCase())) return '';
+  const rel = full.slice(head.length).replace(/\\/g, '/');
+  const top = rel.split('/')[0].toLowerCase();
+  if (top === 'data' || top === 'downloads') return '';
+  if (rel.toLowerCase() === 'resources/netease-api/data/deviceid.txt') return '';
+  return full;
+}
+
 function readJson(file) {
   return JSON.parse(fs.readFileSync(file, 'utf8').replace(/^﻿/, ''));
 }
@@ -597,6 +622,46 @@ function ensureDiskSpace(target, source, files) {
   log(`磁盘空间检查通过：需要约 ${mb(needed)} MB，可用 ${mb(free)} MB`);
 }
 
+/**
+ * 自愈补全网易云服务的 node_modules（2.12.8）。
+ * 老用户用旧版 updater.js 更新上来时，那次的 files 清单把 netease-api 过滤掉了；
+ * 本脚本跟着新包走，所以在这里按新包把缺失的依赖补上，一次修好本地服务。
+ * 只补缺失、不删现有、不进回滚（第三方依赖向后兼容，多几个文件无害）。
+ */
+async function repairNeteaseService(source, target) {
+  const srcRoot = path.join(source, 'resources', 'netease-api');
+  const dstRoot = path.join(target, 'resources', 'netease-api');
+  if (!fs.existsSync(srcRoot)) return;
+  const markers = [
+    'node_modules/axios/package.json',
+    'node_modules/express/package.json',
+  ];
+  const parts = (rel) => rel.split('/');
+  if (markers.every((rel) => fs.existsSync(path.join(dstRoot, ...parts(rel))))) return;
+  let added = 0;
+  const walk = async (dir, prefix) => {
+    let entries;
+    try { entries = await fsp.readdir(dir, { withFileTypes: true }); } catch { return; }
+    for (const entry of entries) {
+      const rel = prefix ? prefix + '/' + entry.name : entry.name;
+      const src = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        await walk(src, rel);
+      } else if (entry.isFile()) {
+        if (rel === 'data/deviceid.txt') continue; // 设备 ID 池数据文件，不补不覆盖
+        const dst = path.join(dstRoot, ...parts(rel));
+
+        if (!fs.existsSync(dst)) {
+          copyFileReplacing(src, dst);
+          added += 1;
+        }
+      }
+    }
+  };
+  await walk(srcRoot, '');
+  log('网易云服务依赖自愈：补了 ' + added + ' 个缺失文件');
+}
+
 async function invokeUpdate(target, meta) {
   const source = String(meta.source || '');
   const files = Array.isArray(meta.files) ? meta.files : [];
@@ -686,6 +751,55 @@ async function invokeUpdate(target, meta) {
       }
       continue;
     }
+    /*
+     * app.asar 用「先改名让位、再写全新文件」的原子替换（park-and-write）：
+     * 旧的启动器实例可能还以内存映射 / 只读句柄读着 app.asar，直接 copyFileSync
+     * 原地截断重写会击穿那个文件对象，老进程读到「旧头 + 新数据」的混合字节，
+     * 触发 WebAssembly.instantiate 的 magic word 报错（53 49 6e 69 = "SIni"）。
+     * 先把旧文件改名到 .updating（FILE_SHARE_DELETE 下允许改名），再写全新文件：
+     * 持有旧句柄的进程继续读完整的旧 inode，新进程读新文件，互不干扰。
+     */
+    // 仅当旧的 app.asar 确实存在时才需要「改名让位」；结构切换（旧的是展开目录
+    // resources/app、新包是 asar）时目标文件本就不存在，直接走下面常规复制创建即可。
+    if (String(relative).replace(/\\/g, '/') === 'resources/app.asar' && fs.existsSync(destination)) {
+      const parked = parkOccupied(destination);
+      if (!parked) {
+        // 改名失败（多半被不带 FILE_SHARE_DELETE 的句柄独占）：不覆盖，
+        // 记进 criticalFailed，让下面 criticalFailed 的回滚接管，绝不留「文件凭空消失」。
+        log(`[skip] 覆盖失败 ${relative}：app.asar 改名失败，可能被另一个进程占用`);
+        skipped.push(relative);
+        criticalFailed.push(relative);
+        continue;
+      }
+      try {
+        fs.copyFileSync(sourceFile, destination); // 全新文件一次写成
+      } catch (error) {
+        // 新文件没落地（可能只写了半截）就把旧的挪回原位，否则这个文件就等于丢了。
+        // 同 copyFileReplacing:223-232 —— 先删掉可能的半截新文件，改名才不会因目标已存在失败。
+        try {
+          fs.rmSync(destination, { force: true });
+        } catch {
+          /* ignore */
+        }
+        try {
+          fs.renameSync(parked, destination);
+        } catch {
+          /* ignore */
+        }
+        log(`[skip] 覆盖失败 ${relative}：${error && error.message ? error.message : error}`);
+        skipped.push(relative);
+        criticalFailed.push(relative);
+        continue;
+      }
+      try {
+        fs.rmSync(parked, { force: true });
+      } catch {
+        // 删不掉（还被老进程占着），登记下来让主进程下次启动清
+        parkedFiles.push(parked);
+      }
+      written += 1;
+      continue; // 跳过下面的 waitFileWritable + copyFileReplacing
+    }
     // 关键文件给足等待：卡在这里顶多慢一点，装不上却报成功才是真麻烦
     const timeout = isCritical(relative) ? LOCK_TIMEOUT_MS : relative.includes('/') ? SHORT_LOCK_TIMEOUT_MS : LOCK_TIMEOUT_MS;
     if (!(await waitFileWritable(destination, timeout))) {
@@ -750,6 +864,13 @@ async function invokeUpdate(target, meta) {
     log(`[error] 覆盖后找不到主程序：${exePath}`);
   }
 
+  /* ---- 2.4 网易云服务依赖自愈（2.12.8）---- */
+  try {
+    await repairNeteaseService(source, target);
+  } catch (error) {
+    log('[warn] 网易云服务依赖自愈失败：' + (error && error.message ? error.message : error));
+  }
+
   /* ---- 2.5 结构切换 ---- */
   // 新包和旧安装可能是两套形态：asar 包（resources\app.asar）或展开目录（resources\app）。
   // 两套并存时 Electron 只认其中一套，用户看到的版本和磁盘上的文件对不上，
@@ -771,6 +892,71 @@ async function invokeUpdate(target, meta) {
     log(`[warn] 清理旧结构失败：${error && error.message ? error.message : error}`);
   }
 
+  /* ---- 2.6 清理被淘汰的旧文件（增量包独有）---- */
+  /*
+   * delta.json 里的 removed 是「这一版已经从包里删掉、用户目录里也该删掉」的文件。
+   * 以前这份清单传到 apply.js 就断了（脚本里没有消费点），结果增量升级只增不减：
+   * 被淘汰的音源脚本、旧 qrcode 依赖一直留在用户目录，界面行为与新版本对不上，
+   * 用户感知就是「更新了但没效果」。
+   *
+   * 只删清单里明确列出的路径，且必须落在程序目录内、且不是保护目录 —— 清单本身
+   * 来自签名校验过的更新包，但覆盖脚本不该拥有「按任意路径删文件」的能力。
+   */
+  const removed = Array.isArray(meta.removed) ? meta.removed : [];
+  let removedCount = 0;
+  for (const relative of removed) {
+    const victim = resolveRemovable(target, String(relative || ''));
+    if (!victim) continue;
+    try {
+      if (!fs.existsSync(victim)) continue;
+      const stat = fs.lstatSync(victim);
+      if (stat.isDirectory()) {
+        // 目录（如整包淘汰的 node_modules/qrcode）整体删
+        await fsp.rm(victim, { recursive: true, force: true });
+      } else {
+        await fsp.rm(victim, { force: true });
+      }
+      removedCount += 1;
+    } catch (error) {
+      log(`[warn] 清理旧文件失败 ${relative}：${error && error.message ? error.message : error}`);
+    }
+  }
+  if (removed.length) log(`清理旧文件：${removedCount}/${removed.length} 个`);
+
+  /*
+   * 删完文件还得收空目录。
+   *
+   * removed 是按文件列的（56 条里 44 条是 qrcode 的散装文件），逐个删只会留下
+   * 满树空目录，用户打开安装目录照样看到 qrcode / lx-sources 还在，观感上等于没清。
+   * 这里沿着父链往上删空目录，边界卡在程序目录根部，data / downloads 一并跳过。
+   */
+  function pruneEmptyDirs(from) {
+    let current = path.dirname(from);
+    const base = path.resolve(target);
+    for (let guard = 0; guard < 32; guard += 1) {
+      const resolved = path.resolve(current);
+      if (resolved === base || resolved.length <= base.length) return;
+      const relInside = resolved.slice((base.endsWith(path.sep) ? base : base + path.sep).length).replace(/\\/g, '/');
+      const top = relInside.split('/')[0].toLowerCase();
+      if (top === 'data' || top === 'downloads') return;
+      try {
+        if (!fs.existsSync(resolved)) { current = path.dirname(resolved); continue; }
+        if (fs.readdirSync(resolved).length) return;
+        fs.rmdirSync(resolved);
+      } catch {
+        return;
+      }
+      current = path.dirname(resolved);
+    }
+  }
+  if (removedCount) {
+    for (const relative of removed) {
+      const victim = resolveRemovable(target, String(relative || ''));
+      if (victim) pruneEmptyDirs(victim);
+    }
+    log('清理空目录完成');
+  }
+
   /* ---- 3. 标记 ---- */
   writeJson(path.join(statusDir, 'last-update.json'), {
     action: 'update',
@@ -781,6 +967,7 @@ async function invokeUpdate(target, meta) {
     skippedFiles: skipped,
     backupRoot,
     parkedFiles,
+    removedFiles: removedCount,
   });
 
   /* ---- 4. 拉起 + 看护 ---- */

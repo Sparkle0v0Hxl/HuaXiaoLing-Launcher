@@ -1,0 +1,11 @@
+﻿
+05:17:24 launcher pid=21248 hwnd=4459310 title=白银之城
+05:17:25 UIA Name=开始游戏 命中 1 个
+05:17:25   control=ControlType.Text name=[开始游戏] enabled=True
+05:17:25   UIA Invoke OK
+05:17:29 after UIA: client procs=0
+05:17:29 client rect 1296x736
+05:17:29 PostMessage click client=(1122,591) lparam=0x24F0462
+05:17:34 after PostMessage: client procs=2
+05:17:37 screenshot -> H:\花筱灵启动器-源码\scripts\silver\records\after-click.png
+05:17:37 done

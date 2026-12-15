@@ -638,7 +638,7 @@ function storagePanelHtml() {
  */
 /** 主题包可编辑的素材槽位（只列启动器界面真正会用到的图） */
 const PACK_ART_SLOTS = [
-  ['character-face.png', '品牌头像·全局'],
+  ['character-face.png', '品牌头像'],
   ['char-sweet.png', '侧栏立绘'],
   ['char-portrait.png', '启动页·右'],
   ['charm-dock.png', '启动页·左'],
