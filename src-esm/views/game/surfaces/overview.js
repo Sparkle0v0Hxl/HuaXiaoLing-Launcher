@@ -82,8 +82,8 @@ export function overviewMarkup(ctx) {
   const st = surfaceState('overview');
   const game = (ctx && ctx.game) || null;
 
-  const usable = caps.filter((c) => c.surface !== 'overview' && c.state !== 'none');
-  const blocked = caps.filter((c) => c.state === 'none');
+  const usable = caps.filter((c) => c.surface !== 'overview' && c.surface !== 'records' && c.state !== 'none');
+  const blocked = caps.filter((c) => c.state === 'none' && c.surface !== 'note');
 
   /*
    * 便笺放在 hero 之后、功能卡之前 —— 这是整页里第一块「真实数据」。

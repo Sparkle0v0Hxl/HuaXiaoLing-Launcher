@@ -216,6 +216,10 @@ export function capsOf(gameKey) {
       out.push(makeCap(surface, recordsCapOf(key)));
       continue;
     }
+    if (surface === 'note' || surface === 'achievements') {
+      out.push(makeCap(surface, { state: 'none', reason: surface === 'note' ? '每日状态已合并到概览首屏' : '成就追踪尚未接入' }));
+      continue;
+    }
     out.push(makeCap(surface, (DOC_SURFACE_TABLE[key] || {})[surface]));
   }
   return out;
@@ -275,6 +279,13 @@ const RECORD_FEATURE_LABEL = {
   'battle-field': '记忆战场',
   'shiyu-defense': '式舆防卫战',
   'deadly-assault': '危局强袭战',
+  abyss: '深境螺旋',
+  theater: '幻想真境剧诗',
+  stygian: '幽境危战',
+  'forgotten-hall': '忘却之庭',
+  'pure-fiction': '虚构叙事',
+  'apocalyptic-shadow': '末日幻影',
+  'simulated-universe': '模拟宇宙',
 };
 
 /**

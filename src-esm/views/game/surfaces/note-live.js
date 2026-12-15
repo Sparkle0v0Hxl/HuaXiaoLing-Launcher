@@ -336,8 +336,8 @@ export function noteMarkup(state, gameKey) {
   const head = `
     <div class="gc-note-head">
       <h3 class="gc-block-title">每日便笺</h3>
-      <button class="gc-note-refresh" data-action="game-note-refresh" title="重新读取（30 分钟内缓存）">
-        ${icon('refresh', 'xs')}<span>刷新</span>
+      <button class="gc-note-refresh" data-action="game-note-refresh" title="${st.status === 'loading' ? '正在读取…' : '重新读取（30 分钟内缓存）'}"${st.status === 'loading' ? ' disabled aria-busy="true"' : ''}>
+        ${icon('refresh', 'xs')}<span>${st.status === 'loading' ? '读取中' : '刷新'}</span>
       </button>
     </div>`;
 

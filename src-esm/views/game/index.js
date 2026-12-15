@@ -39,6 +39,7 @@ import {
   gameIconUrl,
   gameMeta,
   gamesMeta,
+  recordFeatureOptionsOf,
   SURFACE_EYEBROW,
   SURFACE_LABEL,
   surfacesOf,
@@ -309,6 +310,8 @@ function onPageClick(event) {
     if (tab === 'mine') {
       codexState.filter.owned = 'yes';
       codexState.picked = '';
+    } else if (tab === 'codex' && gameState.tab === 'mine' && codexState.filter.owned === 'yes') {
+      codexState.filter.owned = '';
     }
     if (tab === gameState.tab) {
       if (tab === 'mine') renderActiveSurface();
@@ -351,6 +354,7 @@ function onPageClick(event) {
   }
 
   if (action === 'game-note-refresh') {
+    if (hit.disabled) return;
     /*
      * 强制重取便笺。三件事：
      *   ① 清缓存（否则 fetchNote 会直接命中 30 分钟缓存，点刷新没反应）；
@@ -439,16 +443,18 @@ function renderActiveSurface() {
   if (!host) return;
 
   const tab = gameState.tab;
-  const render = SURFACE_RENDER[tab];
+  const render = tab === 'mine' ? SURFACE_RENDER.codex : SURFACE_RENDER[tab];
 
-  if (tab === 'overview') {
+  if (tab === 'records') {
+    host.innerHTML = recordsOverviewMarkup();
+  } else if (tab === 'overview') {
     const noteState = noteCacheOf(gameState.gameKey) || (noteAvailableFor(gameState.gameKey) ? { status: 'loading', items: [] } : null);
     host.innerHTML = render({ game: currentGame(), noteState });
     // 便笺是异步的：先用缓存（可能为空，此时整块不出现）出首帧，再去取
     kickNoteFetch(gameState.gameKey);
-  } else if (tab === 'codex') {
+  } else if (tab === 'codex' || tab === 'mine') {
     /*
-     * 图鉴：先按当前状态出帧（可能是骨架屏或已有数据），再异步补。
+     * 图鉴与我的角色共用同一份索引、拥有状态和详情；后者只是带拥有筛选的视图。
      *
      * 判据用「这份数据是不是当前游戏的」：图鉴数据是按游戏存的，
      * 切到星铁时如果 codexState.chars 还是原神的，先当加载中并在出帧前重置，
@@ -482,11 +488,7 @@ function renderActiveSurface() {
       })
       .then(() => {
         if (!['codex', 'mine'].includes(gameState.tab) || codexState.picked) return;
-        const box = document.querySelector('#game-main');
-        if (!box) return;
-        box.innerHTML = codexMarkup();
-        bindCodexEvents();
-      lazyBindImages(document.querySelector('#game-main'));
+        repaintCodexSurface();
       })
       .catch(() => {});
     bindCodexEvents();
@@ -563,6 +565,30 @@ function renderActiveSurface() {
 
   const main = document.querySelector('.game-main');
   if (main) main.scrollTop = scrollOf(tab);
+}
+
+/* ------------------------------------------------------------------ */
+/* 战绩入口：具体玩法交给既有战绩页，不复制战绩实现                       */
+/* ------------------------------------------------------------------ */
+
+function recordsOverviewMarkup() {
+  const features = recordFeatureOptionsOf(gameState.gameKey);
+  const meta = gameMeta(gameState.gameKey);
+  return `
+    <section class="gc-records-page">
+      <div class="cdx-head">
+        <div class="cdx-head-copy">
+          <strong class="cdx-title">${esc(meta ? meta.name : '战绩')}</strong>
+          <span class="cdx-sub">选择要在完整战绩页查看的玩法与期数</span>
+        </div>
+      </div>
+      ${features.length ? `<div class="gc-record-feature-grid">${features.map((f) => `
+        <button class="gc-card" data-action="tools-open" data-feature="${esc(f.key)}" data-game="${esc(gameState.gameKey)}">
+          <span class="gc-card-icon" aria-hidden="true">${icon('star')}</span>
+          <span class="gc-card-main"><span class="gc-card-top"><strong>${esc(f.label)}</strong></span><small>打开现有战绩页，查看本期 / 上期与详细数据</small></span>
+          <span class="gc-card-go" aria-hidden="true">${icon('chevron-right', 'xs')}</span>
+        </button>`).join('')}</div>` : `<div class="gc-empty"><strong>这款游戏暂无已接入的战绩玩法</strong><p>官方未开放稳定接口时不会显示空壳页面。</p></div>`}
+    </section>`;
 }
 
 /* ------------------------------------------------------------------ */
@@ -714,6 +740,10 @@ function bindCodexEvents() {
         if (!holder.querySelector('.cdx-card-noimg, .cdx-ico-none')) {
           const ph = document.createElement('span');
           ph.className = holder.classList.contains('cdx-ico') ? 'cdx-ico-none' : 'cdx-card-noimg';
+          const card = img.closest('.cdx-card');
+          const name = card && card.querySelector('.cdx-card-nm')?.textContent.trim();
+          ph.textContent = name ? name.slice(0, 1) : '—';
+          ph.setAttribute('aria-hidden', 'true');
           holder.insertBefore(ph, holder.firstChild);
         }
       },
@@ -910,7 +940,7 @@ function onCodexClick(action, hit) {
   if (action === 'cdx-show-all') {
     codexState.q = '';
     codexState.filter.owned = '';
-    if (gameState.tab === 'mine') gameState.tab = 'codex';
+    if (gameState.tab === 'mine') setTab('codex');
     renderTabbar();
     syncHeadActions();
     repaintCodexSurface();

@@ -1810,6 +1810,8 @@ export function render(options = {}) {
   }
   render.warned = false;
   document.body.classList.toggle('start-mode', state.route === 'start');
+  // 游戏页使用「固定页头 + 内部滚动」，不能让 .view 的外层滚动把 rail 一起带走。
+  document.body.classList.toggle('game-mode', state.route === 'game');
   /*
    * 侧栏的滑入过渡要等启动页「站稳」之后才启用。
    * 刚进启动页那一帧，侧栏从布局内的可见元素变成 fixed + 藏到左边缘外，

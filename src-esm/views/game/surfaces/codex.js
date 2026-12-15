@@ -136,13 +136,13 @@ export async function loadCodex(force = false) {
     codexState.game = game;
     return codexState;
   }
-  const keepMineFilter = gameState.tab === 'mine';
-  resetCodexFor(game);
-  if (keepMineFilter) codexState.filter.owned = 'yes';
   if (!force && codexState.chars.length && codexState.game === game) {
     codexState.status = S.READY;
     return codexState;
   }
+  const keepMineFilter = gameState.tab === 'mine';
+  resetCodexFor(game);
+  if (keepMineFilter) codexState.filter.owned = 'yes';
   if (force) codexState.refreshing = true;
   else codexState.status = S.LOADING;
   codexState.error = '';
@@ -152,8 +152,14 @@ export async function loadCodex(force = false) {
   try {
     const res = force ? await api.codex.update({ game }) : await api.codex.index({ game });
     if (!res || res.ok === false) {
-      codexState.status = S.ERROR;
       codexState.error = (res && res.error) || '读取图鉴失败';
+      if (force && codexState.chars.length) {
+        codexState.status = S.READY;
+        codexState.stale = true;
+        codexState.staleReason = codexState.error;
+      } else {
+        codexState.status = S.ERROR;
+      }
       return codexState;
     }
     codexState.chars = Array.isArray(res.chars) ? res.chars : [];
@@ -164,8 +170,14 @@ export async function loadCodex(force = false) {
     if (res.staleReason) codexState.staleReason = res.staleReason;
     codexState.status = codexState.chars.length ? S.READY : S.EMPTY;
   } catch (error) {
-    codexState.status = S.ERROR;
     codexState.error = String((error && error.message) || error || '读取图鉴失败');
+    if (force && codexState.chars.length) {
+      codexState.status = S.READY;
+      codexState.stale = true;
+      codexState.staleReason = codexState.error;
+    } else {
+      codexState.status = S.ERROR;
+    }
   } finally {
     codexState.refreshing = false;
   }
@@ -432,6 +444,7 @@ export function filteredChars() {
   }
   if (element) list = list.filter((c) => String(c.element || '') === element);
   if (rarity) list = list.filter((c) => Number(c.rarity) === Number(rarity));
+  if (ownedFilter === 'yes' && !hasPlayer) list = [];
   if (ownedFilter === 'yes' && hasPlayer) list = list.filter((c) => om.has(c.key));
   if (ownedFilter === 'no' && hasPlayer) list = list.filter((c) => !om.has(c.key));
   if (ownedFilter === 'fav') list = list.filter((c) => isFaved(c.key));
@@ -458,7 +471,7 @@ export function filteredChars() {
 export function groupedChars() {
   const list = filteredChars();
   if (!codexState.player) {
-    return [{ id: 'all', title: '', chars: list, cls: '' }];
+    return list.length ? [{ id: 'all', title: '', chars: list, cls: '' }] : [];
   }
   const om = ownedMap();
   const buckets = [
@@ -657,7 +670,6 @@ function listMarkup() {
     : `<div class="cdx-stat"><b>${total}</b><span>全图鉴</span></div>`;
 
   const mineOnly = codexState.filter.owned === 'yes';
-  const ownedTotal = codexState.player ? ownedMap().size : 0;
 
   return `
     <div class="cdx${mineOnly ? ' is-mine' : ''}" id="cdx-root">
@@ -697,7 +709,7 @@ function listMarkup() {
           <button class="cdx-icon-btn${codexState.refreshing ? ' is-spinning' : ''}" data-action="cdx-update" title="${codexState.refreshing ? '正在更新…' : '重新拉取官方图鉴数据'}" aria-label="${codexState.refreshing ? '正在更新图鉴' : '更新图鉴'}"${codexState.refreshing ? ' disabled aria-busy="true"' : ''}>${icon('refresh', 'xs')}</button>
         </div>
       </div>
-      <div id="cdx-groups">
+      <div id="cdx-groups" aria-live="polite" aria-busy="${codexState.playerLoading ? 'true' : 'false'}">
         ${groupsMarkup(groups)}
       </div>
     </div>`;
@@ -707,6 +719,12 @@ function listMarkup() {
 export function groupsMarkup(groups) {
   if (!groups.length) {
     const mine = codexState.filter.owned === 'yes';
+    if (mine && codexState.playerNeedUid) {
+      return `<div class="cdx-empty">${icon('user')}<strong>还没有填写图鉴 UID</strong><p>填写 UID 后才能识别已拥有角色；图鉴资料仍可正常浏览。</p><button class="btn btn-ghost" data-action="cdx-ask-uid">去设置</button></div>`;
+    }
+    if (mine && codexState.playerError && !codexState.player) {
+      return `<div class="cdx-empty">${icon('alert')}<strong>暂时读不到我的角色</strong><p>${esc(codexState.playerError)}</p><button class="btn btn-ghost" data-action="cdx-retry-player">重试</button></div>`;
+    }
     const waiting = mine && codexState.playerLoading && !codexState.player;
     const needUid = mine && codexState.playerNeedUid;
     const failed = mine && !codexState.player && codexState.playerError && !needUid;
@@ -965,7 +983,7 @@ function panelBlockHtml(rawPanel, owned) {
   if (!all.length) {
     return `<div class="cdx-panel">
       <div class="cdx-block-h"><span>角色面板</span></div>
-      <div class="cdx-panel-empty">${icon('user', 'xs')}<span>${codexState.playerNeedUid ? '填了 UID 就能看到面板' : '这个账号没有公开角色展柜'}</span></div>
+      <div class="cdx-panel-empty">${icon('user', 'xs')}<span>${codexState.playerNeedUid ? '填了 UID 就能看到面板' : owned ? '暂未读取到该角色的面板数据，可检查米游社登录状态与角色展柜' : '登录并读取玩家数据后显示面板；当前可浏览静态资料'}</span></div>
     </div>`;
   }
   /*
@@ -1998,11 +2016,12 @@ function sourceLabel(game) {
 /* ------------------------------------------------------------------ */
 
 function skeletonMarkup() {
+  const title = codexState.filter.owned === 'yes' ? '我的角色' : '角色图鉴';
   return `
-    <div class="cdx" id="cdx-root">
+    <div class="cdx${codexState.filter.owned === 'yes' ? ' is-mine' : ''}" id="cdx-root" aria-busy="true">
       <div class="cdx-head">
         <div class="cdx-head-copy">
-          <strong class="cdx-title">角色图鉴</strong>
+          <strong class="cdx-title">${title}</strong>
           <span class="cdx-sub">正在读取官方图鉴数据…</span>
         </div>
       </div>

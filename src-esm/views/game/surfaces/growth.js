@@ -67,13 +67,15 @@ export async function loadGrowth(key) {
   growthState.loading = true;
   try {
     const res = await api.codex.growth({ game: gameState.gameKey, key });
-    if (res && res.ok) {
-      growthState.data.set(key, res);
-      return res;
-    }
-    return { __error: (res && res.error) || '读取养成建议失败' };
+    const result = res && res.ok
+      ? res
+      : { __error: (res && res.error) || '读取养成建议失败' };
+    growthState.data.set(key, result);
+    return result;
   } catch (error) {
-    return { __error: String((error && error.message) || error) };
+    const result = { __error: String((error && error.message) || error) };
+    growthState.data.set(key, result);
+    return result;
   } finally {
     growthState.loading = false;
   }
