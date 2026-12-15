@@ -7630,6 +7630,11 @@ body.start-mode .view {
   background-size: cover;
 }
 
+.start-art-motion {
+  position: absolute;
+  inset: 0;
+}
+
 .start-art img,
 .start-art video {
   position: absolute;
@@ -11559,12 +11564,14 @@ body.start-mode .start-games {
 /* 启动页：原神等没有官方视频的游戏，用缓动镜头制造动态感                */
 /* ------------------------------------------------------------------ */
 
-.start-art.start-art-pan img,
+.start-art.start-art-pan .start-art-motion,
 .start-art.start-art-pan video {
   transform-origin: 60% 46%;
   /* 官方启动器的版本图是「缓慢推进 + 轻微横移」，不是硬切循环。
      这里用 84 秒四段缓动：推近 → 继续推 → 轻微回拉 → 归位，
-     速度在每一段头尾都放慢，看起来像镜头在呼吸。 */
+     速度在每一段头尾都放慢，看起来像镜头在呼吸。
+     静态图的动画放在 .start-art-motion 上：<img> 自己只做色彩滤镜，
+     不跟着 transform 逐帧重算滤镜；运镜的几何与时长保持不变。 */
   animation: startArtPan 84s cubic-bezier(0.37, 0, 0.63, 1) infinite;
   /* 2.4.0 修复：勿加回 will-change: transform —— 它会让图层按缩放前尺寸
      光栅化，pan 动画放大后整张启动页背景都发糊。 */
@@ -11610,7 +11617,7 @@ body.start-mode .start-games {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .start-art.start-art-pan img {
+  .start-art.start-art-pan .start-art-motion {
     animation: none;
   }
 }
@@ -17890,12 +17897,12 @@ body.has-backdrop .gfx-card {
   opacity: 1;
 }
 
-.start-screen .start-art > img[data-cover] {
+.start-screen .start-art > .start-art-motion > img[data-cover] {
   opacity: 1;
   transition: opacity 0.3s ease;
 }
 
-.start-screen .start-art.video-ready > img[data-cover] {
+.start-screen .start-art.video-ready > .start-art-motion > img[data-cover] {
   opacity: 0;
 }
 
@@ -32676,6 +32683,10 @@ body.is-idle .modal-backdrop {
   object-fit: contain;
   object-position: center;
   filter: saturate(1.0) brightness(0.9);
+  animation: none;
+}
+
+.start-screen-endfield .start-art.start-art-pan .start-art-motion {
   animation: none;
 }
 

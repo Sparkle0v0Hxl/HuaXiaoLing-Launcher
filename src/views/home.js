@@ -263,7 +263,9 @@ function startView() {
   return `
     <div class="start-screen${selected.builtinKey === 'endfield' ? ' start-screen-endfield' : ''}" style="--start-cover:${cover}">
       <div class="start-art${selected.builtinKey === 'endfield' ? ' start-art-cinema' : ''}${selected.backgroundVideo ? '' : ' start-art-pan'}" data-art-key="${esc(artKey)}" style="background-image:${esc(cssUrl(coverSrc))}">
-        <img src="${esc(coverSrc)}" alt="" referrerpolicy="no-referrer" loading="eager" data-cover />
+        <div class="start-art-motion">
+          <img src="${esc(coverSrc)}" alt="" referrerpolicy="no-referrer" loading="eager" data-cover />
+        </div>
         ${
           hasVideo
             ? `<video src="${esc(selected.backgroundVideo)}" autoplay muted loop playsinline preload="auto" data-start-video></video>`
