@@ -5777,20 +5777,29 @@ async function ensureArknightsRuntime(game, server, options = {}) {
   runtimeState.rememberRuntimeSource(server, baseRoot, runtime.target);
   server.rootDir = baseRoot;
 
-  if (fs.existsSync(runtimeExe)) {
-    if (refresh) {
-      const repaired = await repairRuntimeLinks({
-        sourceRoot: baseRoot,
-        targetRoot: runtime.target,
-        signal: options.signal,
-        onProgress: emit,
-      });
-      writeLaunchLog?.(
-        `[arknights] ${server.channel} 链接校验：已链 ${repaired.linked}，已共享 ${repaired.alreadyLinked}，` +
-          `内容不同保留 ${repaired.different}，失败 ${repaired.errors.length}`
-      );
-    }
-  } else {
+  if (fs.existsSync(runtimeExe) && refresh) {
+    const repaired = await repairRuntimeLinks({
+      sourceRoot: baseRoot,
+      targetRoot: runtime.target,
+      signal: options.signal,
+      onProgress: emit,
+    });
+    writeLaunchLog(
+      `[arknights] ${server.channel} 链接校验：已链 ${repaired.linked}，已共享 ${repaired.alreadyLinked}，` +
+        `内容不同保留 ${repaired.different}，失败 ${repaired.errors.length}`
+    );
+  }
+  if (fs.existsSync(runtimeExe) && server.runtimeLinked === true && options.forceRuntime !== true) {
+    server.path = runtimeExe;
+    server.rootDir = baseRoot;
+    server.originalRoot = server.originalRoot || baseRoot;
+    server.root = runtime.target;
+    server.incomplete = false;
+    await runtimeState.clearRuntimeStale(server);
+    return true;
+  }
+
+  if (!fs.existsSync(runtimeExe)) {
     const entries = await fsp.readdir(baseRoot, { withFileTypes: true });
     let index = 0;
     for (const entry of entries) {
@@ -6003,7 +6012,7 @@ async function ensureKuroRuntime(game, server, options = {}) {
     }
     const remembered = runtimeState.runtimeSourceRoot(item);
     if (remembered && wuwaExeAt(remembered)) addCandidate({ ...item, root: remembered });
-    if (item.root && !/[\\/]velaruntimes[\\/]/i.test(item.root)) addCandidate(item);
+    if (item.root && item.runtimeLinked !== true && !/[\\/]velaruntimes[\\/]/i.test(item.root)) addCandidate(item);
   }
   const wegameRoot = findWeGameWuwaRoot();
   if (wegameRoot && wuwaExeAt(wegameRoot)) {
@@ -11924,6 +11933,7 @@ globalThis.__hxlNeteaseWarmup = () => startNeteaseService(normalizeNeteaseBase()
         ['official', 'bilibili'].includes(String(item.channel || '')) &&
         item.channel !== channel &&
         item.root &&
+        item.runtimeLinked !== true &&
         !/[\\/]velaruntimes[\\/]/i.test(item.root) &&
         wuwaExeAt(item.root) &&
         !candidates.some((x) => path.resolve(x.root).toLowerCase() === path.resolve(item.root).toLowerCase())

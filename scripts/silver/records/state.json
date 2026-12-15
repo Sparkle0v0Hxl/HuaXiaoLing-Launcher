@@ -1,0 +1,197 @@
+{
+  "cn": {
+    "updatedAt": "20261213T145823Z",
+    "signature": {
+      "region": "cn_release",
+      "version": "1.0.0.0",
+      "build": "20261209-101353-136",
+      "fullVersion": "1.0.0.0",
+      "fileListIndex": "44",
+      "fileListMd5": "530d15e5a84c4a50b344c7e081bdfc35",
+      "fullPackageManifest": {
+        "manifestFileMd5": "d145f4d3e9600cce50a5b4310c53240c",
+        "manifestFileUrl": "cn_release/Win64/Release/1.0.0.0/20261209-101353-136/files/zip_manifest_43_encrypt.json"
+      },
+      "fileListManifest": {
+        "manifestFileMd5": "530d15e5a84c4a50b344c7e081bdfc35",
+        "manifestFileUrl": "cn_release/Win64/Release/1.0.0.0/20261209-101353-136/files/zip_manifest_44_encrypt.json"
+      },
+      "updateStrategy": {
+        "type": "NONE",
+        "mainPackageChanged": false,
+        "reason": "UP_TO_DATE",
+        "description": "已是最新版本"
+      },
+      "diffManifest": null,
+      "requiredDiskSpace": 0,
+      "cdnNodes": [
+        "https://sppkgprod.happyelement.com.cn/",
+        "https://sppkgob.leyuansu.com/",
+        "https://sppkgob.happyelement.cn/"
+      ],
+      "cdnAuthMap": {
+        "https://spcdnob.leyuansu.com": false,
+        "https://spcdnob.happyelement.cn": false,
+        "https://sppkgprod.happyelement.com.cn": false,
+        "https://spcdnprod.happyelement.com.cn": false,
+        "https://a3f9k2xq.leyuansu.com": false,
+        "https://sppkgob.leyuansu.com": false,
+        "https://sppkgob.happyelement.cn": false,
+        "https://sdkcdn.happyelements.cn": false
+      },
+      "launchGameParams": {
+        "oneTimeLaunchParams": {
+          "launchParams": [
+            "--reset-cache",
+            "--first-run"
+          ],
+          "updateTime": 1790754853763
+        },
+        "persistentLaunchParams": {
+          "launchParams": [
+            "--enable-metrics",
+            "--log-level=info"
+          ],
+          "updateTime": 1790754676768
+        }
+      },
+      "versionNode": {
+        "current": "1.0.0.0",
+        "client": "1.0.0.0",
+        "baseChain": "1",
+        "needUpdateMainPackage": false
+      }
+    },
+    "raw": "H:\\花筱灵启动器-源码\\scripts\\silver\\records\\cn\\20261213T145820Z.json"
+  },
+  "bilibili": {
+    "updatedAt": "20261213T145826Z",
+    "signature": {
+      "region": "cn_release",
+      "version": "1.0.0.0",
+      "build": "20261128-235708-494",
+      "fullVersion": "1.0.0.0",
+      "fileListIndex": "38",
+      "fileListMd5": "421c08a53aa5ded5eb79bf9e968595e6",
+      "fullPackageManifest": {
+        "manifestFileMd5": "4eb186c4e2d70a19fbfbeb1ee3309e92",
+        "manifestFileUrl": "cn_release/Win64/Release/1.0.0.0/20261128-235708-494/files/zip_manifest_37_encrypt.json"
+      },
+      "fileListManifest": {
+        "manifestFileMd5": "421c08a53aa5ded5eb79bf9e968595e6",
+        "manifestFileUrl": "cn_release/Win64/Release/1.0.0.0/20261128-235708-494/files/zip_manifest_38_encrypt.json"
+      },
+      "updateStrategy": {
+        "type": "FORCE_FULL",
+        "mainPackageChanged": true,
+        "reason": "NEW_INSTALL",
+        "description": "首次安装，全量下载"
+      },
+      "diffManifest": null,
+      "requiredDiskSpace": 123480309760,
+      "cdnNodes": [
+        "https://sppkgprod.happyelement.com.cn/",
+        "https://sppkgob.leyuansu.com/",
+        "https://sppkgob.happyelement.cn/"
+      ],
+      "cdnAuthMap": {
+        "https://spcdnob.leyuansu.com": false,
+        "https://spcdnob.happyelement.cn": false,
+        "https://sppkgprod.happyelement.com.cn": false,
+        "https://spcdnprod.happyelement.com.cn": false,
+        "https://a3f9k2xq.leyuansu.com": false,
+        "https://sppkgob.leyuansu.com": false,
+        "https://sppkgob.happyelement.cn": false,
+        "https://sdkcdn.happyelements.cn": false
+      },
+      "launchGameParams": {
+        "oneTimeLaunchParams": {
+          "launchParams": [
+            "--reset-cache",
+            "--first-run"
+          ],
+          "updateTime": 1790754853763
+        },
+        "persistentLaunchParams": {
+          "launchParams": [
+            "--enable-metrics",
+            "--log-level=info"
+          ],
+          "updateTime": 1790754676768
+        }
+      },
+      "versionNode": {
+        "current": "1.0.0.0",
+        "client": null,
+        "baseChain": "1",
+        "needUpdateMainPackage": true
+      }
+    },
+    "raw": "H:\\花筱灵启动器-源码\\scripts\\silver\\records\\bilibili\\20261213T145823Z.json"
+  },
+  "global": {
+    "updatedAt": "20261213T145828Z",
+    "signature": {
+      "region": "glb_release",
+      "version": "1.0.1.0",
+      "build": "20261212-231229-972",
+      "fullVersion": "1.0.1.0",
+      "fileListIndex": "61",
+      "fileListMd5": "b0b7a899ea3d508a587c33f5b178fb10",
+      "fullPackageManifest": {
+        "manifestFileMd5": "62316717c3f14a06a1901e1605967081",
+        "manifestFileUrl": "glb_release/Win64/Release/1.0.1.0/20261212-231229-972/files/zip_manifest_60_encrypt.json"
+      },
+      "fileListManifest": {
+        "manifestFileMd5": "b0b7a899ea3d508a587c33f5b178fb10",
+        "manifestFileUrl": "glb_release/Win64/Release/1.0.1.0/20261212-231229-972/files/zip_manifest_61_encrypt.json"
+      },
+      "updateStrategy": {
+        "type": "FORCE_FULL",
+        "mainPackageChanged": true,
+        "reason": "NEW_INSTALL",
+        "description": "首次安装，全量下载"
+      },
+      "diffManifest": null,
+      "requiredDiskSpace": 123480309760,
+      "cdnNodes": [
+        "https://sppkgprod.silverpalacegame.com/",
+        "https://sppkgob.elementagames.com/",
+        "https://sppkgob.silverpalacegame.com/"
+      ],
+      "cdnAuthMap": {
+        "https://spcdnprod.silverpalacegame.com": false,
+        "https://sppkgprod.silverpalacegame.com": false,
+        "https://spcdnob.elementagames.com": false,
+        "https://sppkgob.elementagames.com": false,
+        "https://sppkgob.silverpalacegame.com": false,
+        "https://spcdnob.silverpalacegame.com": false,
+        "https://sdk-static.elementagames.com": false,
+        "https://p7m2vn8h.elementagames.com": false
+      },
+      "launchGameParams": {
+        "oneTimeLaunchParams": {
+          "launchParams": [
+            "--reset-cache",
+            "--first-run"
+          ],
+          "updateTime": 1790754853763
+        },
+        "persistentLaunchParams": {
+          "launchParams": [
+            "--enable-metrics",
+            "--log-level=info"
+          ],
+          "updateTime": 1790754676768
+        }
+      },
+      "versionNode": {
+        "current": "1.0.1.0",
+        "client": null,
+        "baseChain": "1",
+        "needUpdateMainPackage": true
+      }
+    },
+    "raw": "H:\\花筱灵启动器-源码\\scripts\\silver\\records\\global\\20261213T145826Z.json"
+  }
+}

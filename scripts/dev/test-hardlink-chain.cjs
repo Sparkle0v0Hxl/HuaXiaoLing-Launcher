@@ -291,6 +291,23 @@ test('stale marker replacement works when Windows rename cannot overwrite', asyn
   });
 });
 
+test('externalLinkSources includes remembered real roots for generated rows', async () => {
+  await withTempDir(async (root) => {
+    const source = path.join(root, 'official');
+    const runtime = path.join(root, 'bili-runtime');
+    await fsp.mkdir(source);
+    await fsp.mkdir(runtime);
+    const { externalLinkSources } = require('../../electron/path-probe');
+    const official = { id: 'official', channel: 'official', root: source };
+    const bili = {
+      id: 'bili', channel: 'bilibili', root: runtime, originalRoot: source, rootDir: source,
+      path: path.join(runtime, 'StarRail.exe'),
+    };
+    const roots = externalLinkSources({ builtinKey: 'starrail', servers: [official, bili] }, bili, runtime);
+    assert.deepEqual(roots, [path.resolve(source)]);
+  });
+});
+
 (async () => {
   let failed = 0;
   for (const item of tests) {

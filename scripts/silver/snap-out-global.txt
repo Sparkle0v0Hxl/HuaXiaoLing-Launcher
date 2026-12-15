@@ -1,0 +1,16 @@
+启动器：H:\SilverPalaceLauncherGlobal\1.2.8.2345\SilverPalaceLauncherGlobal.exe
+日志：H:\花筱灵启动器-源码\scripts\silver\snap-out-global.txt
+已启动 SilverPalaceLauncherGlobal.exe pid=13384
+  [SNAP] hooked, waiting for getGameDataV7
+响应明文已存：H:\TRAE\temp_20261213_02\raw-global.json
+
+抓到快照：
+  region          glb_release
+  appId           silver
+  version          1.0.1.0
+  build            20261212-231229-972
+  fileManifestMd5  b0b7a899ea3d508a587c33f5b178fb10
+  fullVersion      1.0.1.0
+  index            61
+  清单路径        glb_release/Win64/Release/1.0.1.0/20261212-231229-972/files/zip_manifest_61_encrypt.json
+  接口下发 CDN    https://sppkgprod.silverpalacegame.com/, https://sppkgob.elementagames.com/, https://sppkgob.silverpalacegame.com/

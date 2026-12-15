@@ -148,11 +148,18 @@ function findInstallSource(game, server, { executable = '', channels = null, exc
   const allowed = Array.isArray(channels) ? new Set(channels.map(String)) : null;
   const excluded = new Set((Array.isArray(exclude) ? exclude : [exclude]).filter(Boolean).map(norm));
   const ownRuntime = runtimeRootOf(server);
+  const rows = game.servers || [];
+  const knownRuntimeDirs = new Set(
+    rows
+      .filter((item) => item && item.runtimeLinked === true)
+      .map((item) => norm(item.root))
+      .filter(Boolean)
+  );
   const usable = (raw) => {
     const root = String(raw || '').trim();
     if (!root) return '';
     const resolved = path.resolve(root);
-    if (norm(resolved) === norm(ownRuntime) || excluded.has(norm(resolved))) return '';
+    if (norm(resolved) === norm(ownRuntime) || knownRuntimeDirs.has(norm(resolved)) || excluded.has(norm(resolved))) return '';
     try {
       if (!fs.statSync(resolved).isDirectory()) return '';
       if (executable && !fs.statSync(path.join(resolved, ...String(executable).split(/[\\/]/))).isFile()) return '';
@@ -165,7 +172,6 @@ function findInstallSource(game, server, { executable = '', channels = null, exc
   const own = usable(runtimeSourceRoot(server));
   if (own) return own;
 
-  const rows = game.servers || [];
   const rank = (item) => {
     const channel = String(item.channel || '');
     return channel === 'official' ? 0 : channel === 'bilibili' ? 1 : 2;

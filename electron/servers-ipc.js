@@ -902,7 +902,7 @@ function installServersIpc(ctx) {
       for (const item of orderedRows) {
         const source = runtimeState.runtimeSourceRoot(item);
         if (source) roots.push(source);
-        if (item.root && !/[\\/]velaruntimes[\\/]/i.test(item.root)) roots.push(item.root);
+        if (item.root && item.runtimeLinked !== true && !/[\\/]velaruntimes[\\/]/i.test(item.root)) roots.push(item.root);
       }
       const baseRoot = [...new Set(roots.map((value) => path.resolve(value)))].find((root) => {
         try {
