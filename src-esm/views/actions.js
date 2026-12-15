@@ -1913,6 +1913,42 @@ export async function __act_start_selected(action, id, element, event, via = '')
             } catch (e) {
               toast((e && e.message) || '启动失败', 'error');
             }
+          } else if (result.code === 'LAUNCHER_NOT_FOUND' && game.builtinKey === 'azurpromilia') {
+            const picked = await api.pick.executable();
+            if (picked && pathBasename(String(picked).trim()).toLowerCase() === 'launcher.exe') {
+              await saveAzurLauncherPath(String(picked).trim());
+              toast('路径已保存，请再点一次「启动器托管启动」', 'success');
+              render();
+            } else if (picked) {
+              toast(`请选择官方启动器目录里的 launcher.exe，而不是 ${picked}`, 'error');
+            }
+          } else if (result.code === 'LAUNCHER_NOT_FOUND' && game.builtinKey === 'silverpalace') {
+            const servers = Array.isArray(game.servers) ? game.servers : [];
+            const active = servers.find((s) => s.id === game.activeServerId) || servers[0] || null;
+            const channel = String((active && active.channel) || 'official');
+            const channelLabel = channel === 'global' ? '国际服' : channel === 'bilibili' ? 'B服' : '官服';
+            const choice = await confirmDialog({
+              title: `缺少白银之城${channelLabel}启动器`,
+              message: `${result.error}\n\n没有对应渠道的官方启动器就无法完成登录握手，不能用其它渠道启动器代替。\n已经装在其它目录？选「指定已有启动器」；还没装就下载官方安装包。`,
+              confirmText: '下载安装包',
+              thirdText: '指定已有启动器',
+              cancelText: '稍后处理',
+              danger: false,
+            });
+            if (choice === 'third') {
+              const picked = await api.pick.executable();
+              const expected = channel === 'global' ? 'SilverPalaceLauncherGlobal.exe' : 'SilverPalaceLauncherCN.exe';
+              if (picked && pathBasename(String(picked).trim()).toLowerCase() === expected.toLowerCase()) {
+                await saveSilverLauncherSetting({ [`silverLauncherExe_${channel}`]: String(picked).trim() });
+                toast('路径已保存，请再点一次开始游戏', 'success');
+              } else if (picked) {
+                toast(`请选择 ${expected}，而不是 ${picked}`, 'error');
+              }
+            } else if (choice === true && api.silver && typeof api.silver.downloadInstaller === 'function') {
+              const dl = await api.silver.downloadInstaller(channel).catch((e) => ({ ok: false, error: e?.message }));
+              if (dl && dl.ok) toast('官方安装包已开始下载，进度看「下载」页；装好后再点开始游戏', 'success');
+              else toast((dl && dl.error) || '下载失败，请稍后从游戏页的安装包按钮重试', 'error');
+            }
           } else {
             toast(result.error, 'error');
           }
@@ -2926,6 +2962,83 @@ export async function __act_prepare_sophon(action, id, element, event) {
 
 /** update-sophon
  *  原 case 体（L2180–L2182），逐字搬出，仅末尾 break → return。 */
+/** azur-check：蓝色星原检查更新（版本读缓存 + 清单解密 + 差异统计，全部本地） */
+export async function __act_azur_check(action, id, element, event) {
+  const gameId = element.dataset.game;
+  const serverId = element.dataset.server;
+  const game = state.games.find((item) => item.id === gameId);
+  if (!game) {
+    toast('没有找到这个游戏', 'error');
+    return;
+  }
+  if (game.running) {
+    toast('蓝色星原正在运行，先关掉游戏再检查更新', 'info');
+    return;
+  }
+  const bridge = predownloadApi();
+  if (!bridge) {
+    toast('这个版本没有接入预下载接口', 'error');
+    return;
+  }
+  element.classList.add('is-locked');
+  try {
+    toast('正在检查蓝色星原更新…', 'info');
+    const info = await bridge.check({ gameId, serverId });
+    if (info && (info.state === 'available' || info.state === 'update' || info.state === 'done')) {
+      openPredownloadModal(gameId, serverId);
+      return;
+    }
+    toast((info && info.reason) || '已经是最新版本', 'success');
+    repaintServerRows();
+  } catch (error) {
+    toast(humanError(error), 'error');
+  } finally {
+    element.classList.remove('is-locked');
+  }
+}
+
+/**
+ * silver-check：白银之城按渠道清单检查更新 / 完整性。
+ * 后端按 server.channel 取渠道快照（官服 44 / B服 38 / 国际服 61），
+ * 不拿官服的 build 去拼渠道地址；结果只有三种：
+ *   none  —— 校验通过或没装；
+ *   ready —— 有缺失/不符，可以点旁边的扳手修复；
+ *   stale —— 内置快照在 CDN 上已经不在了（官方发了新版本），提示走官方启动器。
+ */
+export async function __act_silver_check(action, id, element, event) {
+  const gameId = element.dataset.game;
+  const serverId = element.dataset.server;
+  const game = state.games.find((item) => item.id === gameId);
+  if (!game) {
+    toast('没有找到这个游戏', 'error');
+    return;
+  }
+  if (game.running) {
+    toast('白银之城正在运行，先关掉游戏再检查', 'info');
+    return;
+  }
+  const server = (game.servers || []).find((item) => item.id === serverId);
+  const bridge = predownloadApi();
+  if (!bridge) {
+    toast('这个版本没有接入检查更新接口', 'error');
+    return;
+  }
+  element.classList.add('is-locked');
+  try {
+    toast(`正在按${(server && server.name) || '该渠道'}的清单检查…`, 'info');
+    const info = await bridge.check({ gameId, serverId });
+    const reason = (info && info.reason) || '检查完成';
+    if (info && info.state === 'ready') toast(reason, 'info');
+    else if (info && info.state === 'stale') toast(reason, 'info');
+    else toast(reason, 'success');
+    repaintServerRows();
+  } catch (error) {
+    toast(humanError(error), 'error');
+  } finally {
+    element.classList.remove('is-locked');
+  }
+}
+
 export async function __act_update_sophon(action, id, element, event) {
   openSophonModal(element.dataset.game, element.dataset.server, 'update');
         return;
@@ -4481,6 +4594,54 @@ export async function __act_repair_game(action, id, element, event) {
       }
 }
 
+/**
+ * silver-installer
+ *
+ * 白银之城的官服 / B服 / 国际服 三条渠道各自只有一个官方安装包，没有公开的整包清单
+ * （游戏本体走官方启动器私有接口，全程 Lys 加密）。所以这一行没装的时候，
+ * 给的是「下载官方安装包」—— 官网那颗按钮做的事，我们只是把它接到任务队列里，
+ * 顺带带上断点续传、限速和进度。
+ *
+ * 下完之后安装包在「下载」页，点开就是官方安装器；装完再用「自动检测」把客户端指进来。
+ */
+export async function __act_silver_installer(action, id, element, event) {
+  const game = (state.games || []).find((item) => item.id === (element?.dataset?.game || id));
+  const server = ((game && game.servers) || []).find((item) => item.id === (element?.dataset?.server || ''));
+  const channel = String((server && server.channel) || 'official');
+  const label = (server && server.name) || (game && game.name) || '白银之城';
+  if (!api.silver || typeof api.silver.downloadInstaller !== 'function') {
+    toast('这个版本的启动器还没接安装包下载，请先去官网手动下载', 'error');
+    return;
+  }
+  element?.classList.add('is-busy');
+  try {
+    const result = await api.silver.downloadInstaller(channel);
+    if (!result || !result.ok) {
+      toast((result && result.error) || '下载安装包失败', 'error');
+      /* 链接失效时把官网入口直接给出去，不让人卡在一句报错上 */
+      const site = result && result.site;
+      if (site && api.openExternal) {
+        try {
+          await api.openExternal(site);
+        } catch {
+          /* 打不开官网也不影响这句提示 */
+        }
+      }
+      return;
+    }
+    const total = result.probe && result.probe.size ? fmtBytes(result.probe.size) : '';
+    if (result.reused) {
+      toast(label + '的安装包已经在下载队列里了' + (total ? '（' + total + '）' : ''), 'success');
+    } else {
+      toast('已开始下载' + label + '官方安装包' + (total ? '（' + total + '）' : '') + '，进度看「下载」页', 'success');
+    }
+  } catch (error) {
+    toast((error && error.message) || '下载安装包失败', 'error');
+  } finally {
+    element?.classList.remove('is-busy');
+  }
+}
+
 /** release-endfield-packs
  *  原 case 体（L3411–L3413），逐字搬出，仅末尾 break → return。 */
 export async function __act_release_endfield_packs(action, id, element, event) {
@@ -4896,23 +5057,35 @@ export async function __act_reset_endfield_official_games(action, id, element, e
       }
 }
 
-/** pick-azur-launcher
- *  原 case 体（L3726–L3742），逐字搬出，仅末尾 break → return。 */
+/** 保存蓝原启动器路径并立刻应用主进程返回的最新快照。 */
+async function saveAzurLauncherPath(value) {
+  const snapshot = await api.updateSettings({ azurLauncherExe: value });
+  if (snapshot && Array.isArray(snapshot.games)) onState(snapshot);
+  return snapshot;
+}
+
+/** pick-azur-launcher / pick-azur-launcher-start
+ *  官服、B服、国际服的 launcher.exe 都可以；真正渠道由启动前写入的
+ *  res/app_config.dat 决定。保存后立即应用返回快照，避免按钮状态慢一拍。
+ */
 export async function __act_pick_azur_launcher(action, id, element, event) {
   {
-        /*
-         * 蓝色星原官方启动器（launcher.exe）。
-         * 它和终末地不同：只有一个 launcher.exe，不像 Games.exe 藏在版本号子目录里，
-         * 所以这里直接校验文件名就行，不需要主进程再解析一遍。
-         */
         const picked = await api.pick.executable();
         if (!picked) return;
-        if (!/launcher\.exe$/i.test(String(picked).trim())) {
-          toast(`请选择 launcher.exe（蓝色星原官方启动器），而不是：${picked}`, 'error');
+        const value = String(picked).trim();
+        if (pathBasename(value).toLowerCase() !== 'launcher.exe') {
+          toast(`请选择官方启动器目录里的 launcher.exe，而不是：${value}`, 'error');
           return;
         }
-        await api.updateSettings({ azurLauncherExe: String(picked).trim() });
-        toast(`蓝色星原官方启动器已设置：${picked}`, 'success');
+        const snapshot = await saveAzurLauncherPath(value);
+        const game = snapshot && Array.isArray(snapshot.games)
+          ? snapshot.games.find((item) => item.id === id)
+          : null;
+        if (game && game.azurLauncherReady === false) {
+          toast('已保存路径，但无法读取这个启动器；请选择包含 resources\\app.asar 和 res\\app_config.dat 的完整官方目录', 'error');
+        } else {
+          toast(`蓝色星原官方启动器已设置：${value}`, 'success');
+        }
         render();
         return;
       }
@@ -4922,11 +5095,69 @@ export async function __act_pick_azur_launcher(action, id, element, event) {
  *  原 case 体（L3743–L3748），逐字搬出，仅末尾 break → return。 */
 export async function __act_reset_azur_launcher(action, id, element, event) {
   {
-        await api.updateSettings({ azurLauncherExe: '' });
+        const snapshot = await api.updateSettings({ azurLauncherExe: '' });
+        if (snapshot && Array.isArray(snapshot.games)) onState(snapshot);
         toast('已恢复自动搜索蓝色星原官方启动器', 'success');
         render();
         return;
       }
+}
+
+/** pick-silver-launcher / reset-silver-launcher
+ *  白银之城三渠道各自指定官方启动器；只接受该渠道对应文件名。 */
+export async function __act_pick_silver_launcher(action, id, element, event) {
+  const channel = String(element?.dataset?.channel || 'official').toLowerCase();
+  const expected = channel === 'global' ? 'SilverPalaceLauncherGlobal.exe' : 'SilverPalaceLauncherCN.exe';
+  const label = channel === 'global' ? '国际服' : channel === 'bilibili' ? 'B服' : '官服';
+  const picked = await api.pick.executable();
+  if (!picked) return;
+  if (pathBasename(String(picked).trim()).toLowerCase() !== expected.toLowerCase()) {
+    toast(`请选择 ${expected}（白银之城${label}官方启动器），而不是：${picked}`, 'error');
+    return;
+  }
+  await saveSilverLauncherSetting({ [`silverLauncherExe_${channel}`]: String(picked).trim() });
+  toast(`白银之城${label}启动器已设置：${picked}`, 'success');
+  render();
+}
+
+export async function __act_reset_silver_launcher(action, id, element, event) {
+  const channel = String(element?.dataset?.channel || 'official').toLowerCase();
+  const label = channel === 'global' ? '国际服' : channel === 'bilibili' ? 'B服' : '官服';
+  await saveSilverLauncherSetting({ [`silverLauncherExe_${channel}`]: '' });
+  toast(`已恢复自动搜索白银之城${label}启动器`, 'success');
+  render();
+}
+
+/** 启动页主按钮：定位当前渠道的官方启动器。 */
+export async function __act_pick_silver_launcher_start(action, id, element, event) {
+  const channel = String(element?.dataset?.channel || 'official').toLowerCase();
+  const expected = channel === 'global' ? 'SilverPalaceLauncherGlobal.exe' : 'SilverPalaceLauncherCN.exe';
+  const label = channel === 'global' ? '国际服' : channel === 'bilibili' ? 'B服' : '官服';
+  const picked = await api.pick.executable();
+  if (!picked) return;
+  if (pathBasename(String(picked).trim()).toLowerCase() !== expected.toLowerCase()) {
+    toast(`请选择 ${expected}（白银之城${label}官方启动器，通常在版本号子目录里）`, 'error');
+    return;
+  }
+  await saveSilverLauncherSetting({ [`silverLauncherExe_${channel}`]: String(picked).trim() });
+  toast('已定位官方启动器，现在可以点「开始游戏」', 'success');
+  render();
+}
+
+function pathBasename(value) {
+  return String(value).split(/[\\/]/).pop() || '';
+}
+
+/**
+ * 保存白银启动器路径并立即应用主进程返回的完整快照。
+ * 不能只 await updateSettings 后 render：状态推送与 IPC 返回是两条消息，
+ * 偶发会出现 render 时 state.games 里的 silverLauncherReady 还是 false，
+ * 主按钮因此仍显示「定位官方启动器」。返回快照直接喂给 onState 可消除这个时序窗。
+ */
+async function saveSilverLauncherSetting(patch) {
+  const snapshot = await api.updateSettings(patch);
+  if (snapshot && Array.isArray(snapshot.games)) onState(snapshot);
+  return snapshot;
 }
 
 /** change-runtime-root
@@ -6554,6 +6785,10 @@ export async function handleAction(action, id, element, event = null) {
       return __act_prepare_sophon(action, id, element, event);
     case "update-sophon":
       return __act_update_sophon(action, id, element, event);
+    case "azur-check":
+      return __act_azur_check(action, id, element, event);
+    case "silver-check":
+      return __act_silver_check(action, id, element, event);
     case "open-predownload":
       return __act_open_predownload(action, id, element, event);
     case "predownload-open":
@@ -6706,6 +6941,8 @@ export async function handleAction(action, id, element, event = null) {
       return __act_repair_arknights_game(action, id, element, event);
     case "repair-game":
       return __act_repair_game(action, id, element, event);
+    case "silver-installer":
+      return __act_silver_installer(action, id, element, event);
     case "release-endfield-packs":
       return __act_release_endfield_packs(action, id, element, event);
     case "release-arknights-packs":
@@ -6757,9 +6994,16 @@ export async function handleAction(action, id, element, event = null) {
     case "reset-endfield-official-games":
       return __act_reset_endfield_official_games(action, id, element, event);
     case "pick-azur-launcher":
+    case "pick-azur-launcher-start":
       return __act_pick_azur_launcher(action, id, element, event);
     case "reset-azur-launcher":
       return __act_reset_azur_launcher(action, id, element, event);
+    case "pick-silver-launcher":
+      return __act_pick_silver_launcher(action, id, element, event);
+    case "pick-silver-launcher-start":
+      return __act_pick_silver_launcher_start(action, id, element, event);
+    case "reset-silver-launcher":
+      return __act_reset_silver_launcher(action, id, element, event);
     case "change-runtime-root":
       return __act_change_runtime_root(action, id, element, event);
     case "reset-runtime-root":

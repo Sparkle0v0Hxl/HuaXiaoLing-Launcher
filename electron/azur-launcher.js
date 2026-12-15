@@ -402,28 +402,36 @@ function launcherFamily(dir) {
   return family;
 }
 
-/** 某个渠道号需要哪一套启动器。 */
+/**
+ * 某个渠道号需要哪一套启动器。
+ *
+ * 2026-12-14 用户最新实测结论：**国际服也能用国服启动器**，和 B服一样，
+ * 写入对应渠道的 res/app_config.dat 即可。因此 C500 不再要求 global 族。
+ * 这里保留返回值仅用于日志/兼容性展示，不参与候选过滤。
+ */
 function familyForChannel(channelCode) {
-  if (channelCode === 'C500') return 'global';
-  if (channelCode === 'C000' || channelCode === 'C001') return 'cn';
+  if (channelCode === 'C500') return 'any';
+  if (channelCode === 'C000' || channelCode === 'C001') return 'any';
   return '';
 }
 
 /**
  * 按渠道挑 launcher.exe。
  *
- * 蓝原的每个渠道各有自己的启动器安装（目录里 res/app_config.dat 的 channelCode 不同）。
- * 官服 C000、B服 C001 是两个独立安装，都在 LAUNCHER_ROOTS 下。
- * 如果不按渠道挑，就会「切了 B服 却启动官服启动器」—— 表现为 B服 进去是官服。
+ * 2026-12-14 起三渠道均可复用任意官方启动器：目标渠道由上层写入
+ * res/app_config.dat 决定，因此这里优先返回“当前配置已匹配”的安装，
+ * 其次返回用户手填或第一个可写的候选，不再因 asar 程序族不同而拒绝。
  *
- * @param {string} channelCode 目标渠道号（C000 / C001），空则退回第一个能找到的
+ * @param {string} channelCode 目标渠道号（C000 / C001 / C500），空则退回第一个能找到的
  * @returns {{ok:boolean, exe?:string, dir?:string, channelCode?:string, error?:string}}
  */
 function findLauncherForChannel(channelCode, customPath) {
   const channels = require('./azur-channel');
   const manual = String(customPath || '').trim();
   const candidates = discoverLauncherDirs(manual);
-  const wantFamily = familyForChannel(channelCode);
+  // 空渠道只用于“找任意一个可用启动器”（例如旧调用方取目录），不要落进
+  // “没有目标族、兜底候选也不收”的死角。
+  const wantFamily = familyForChannel(channelCode) || 'any';
   /*
    * 两轮查找：
    *   ① 族对 + 当前配置已经是目标渠道 → 直接可用，最常见；
@@ -440,40 +448,81 @@ function findLauncherForChannel(channelCode, customPath) {
        * 先过族这一关：国际服和国服是不同的程序，配置写对也没用。
        * 族的判别失败（读不到）时放行，交给下面的配置比对兜底，不要凭空拒绝用户已装好的启动器。
        */
-      const family = launcherFamily(item.dir);
-      if (wantFamily && family && family !== wantFamily) continue;
+      const asarFamily = launcherFamily(item.dir);
       const config = fs.readFileSync(path.join(item.dir, 'res', 'app_config.dat'));
+      /*
+       * ★ 2026-12-12 修「硬链接完后切不回官服」：
+       *
+       * 原来族只认 launcherFamily()（读启动器 asar 尾部的特征串），而它读不到时返回 ''。
+       * 一旦为 ''，下面第 443 行的「族不符才跳过」会放行，但第 453 行的
+       * 「族必须明确相等才兜底」又不成立 —— 于是这个候选既不匹配、也不进兜底，
+       * 函数最后返回 ok:false，servers:activate 直接抛「无法确认启动器的渠道」。
+       * 用户看到的就是「切到 B服 之后点不回官服」。
+       *
+       * 实测 asar 读不到并不罕见：安全软件在扫描/锁定它、权限受限、
+       * 或者刚做完几十 GB 硬链接时磁盘繁忙超时（launcherFamily 里的 statSync 会抛）。
+       *
+       * 所以这里改成**用配置本身认族**：app_config.dat 只有三份已知样本，
+       * 谁能对上就是哪个渠道，进而推出族。这比读 29 MB 的 asar 既快又稳，
+       * 而且在「asar 读不到」时正好补上缺的那一环。
+       */
+      let configCode = '';
       for (const code of ['C000', 'C001', 'C500']) {
-        if (channelCode && code !== channelCode) continue;
         const sample = channels.bundledConfigPath(code);
         if (sample && config.equals(fs.readFileSync(sample))) {
-          return { ok: true, ...item, channelCode: code, family, manual: Boolean(item.manual) };
+          configCode = code;
+          break;
         }
       }
-      if (!familyMatchOnly && wantFamily && family === wantFamily) {
+      const configFamily = configCode === 'C500' ? 'global' : configCode ? 'cn' : '';
+      /* asar 族优先；读不到就用配置推出来的族 */
+      const family = asarFamily || configFamily;
+      if (wantFamily && wantFamily !== 'any' && family && family !== wantFamily) continue;
+      /* 目标渠道的配置已经是它 → 直接可用 */
+      if (channelCode && configCode === channelCode) {
+        return { ok: true, ...item, channelCode, family, manual: Boolean(item.manual) };
+      }
+      /*
+       * 用户手填的 launcher.exe 拥有最高优先级：即使它当前是另一个渠道，
+       * 也直接返回给上层写 config。不能继续扫描后被“另一个已装且恰好匹配”
+       * 的启动器顶掉，否则用户会觉得自定义路径保存了却不生效。
+       */
+      if (item.manual && channelCode && configCode !== channelCode) {
+        return { ok: true, ...item, channelCode: '', family, manual: true, needsConfig: true };
+      }
+      /*
+       * 其它候选（配置不是目标渠道）：交给上层 applyChannelToLauncher 改写配置。
+       * 2026-12-14 起三渠道都允许复用，wantFamily='any'，族只用于日志展示，
+       * 不再作为兜底门槛；配置样本认不出来（例如启动器更新后字节变化）也允许，
+       * 因为下一步会用随包的目标渠道配置整份替换。
+       */
+      if (!familyMatchOnly && wantFamily && (wantFamily === 'any' || family === wantFamily)) {
         familyMatchOnly = { ok: true, ...item, channelCode: '', family, manual: Boolean(item.manual), needsConfig: true };
       }
     } catch { /* 无法读取的候选继续检查下一项 */ }
   }
   if (familyMatchOnly) return familyMatchOnly;
   /*
-   * 找不到时按渠道给不同提示。
-   *
-   * 国际服是独立的一套启动器（asar 里内嵌的接口域都不同），国服那份不能顶替；
-   * 用户只装了国服启动器时，这里必须说清「还需要装国际服的」，而不是笼统报错。
+   * 找不到时的提示。2026-12-14 已按用户实测改为三渠道可复用任意启动器；
+   * 保留 C500 分支只是为了带上 channelCode / missingLauncher 等既有字段。
    */
   if (channelCode === 'C500') {
     return {
       ok: false,
+      code: 'LAUNCHER_NOT_FOUND',
       missingLauncher: true,
       channelCode,
       error:
-        '没有找到蓝色星原国际服（繁体中文）的官方启动器。国际服与国服的启动器不能共用一套' +
-        '（两者连服务器的接口域名都不同），需要一个国际服启动器。' +
-        '可以在「设置 → 蓝色星原」里点「下载国际服启动器」，下载安装后会自动定位到它。',
+        '没有找到蓝色星原官方启动器（launcher.exe）。官服、B服、国际服的启动器任意一个都可以，' +
+        '启动前会自动写入国际服的 app_config.dat。请在启动页点「定位官方启动器」，' +
+        '或在「设置 → 行为」里手动指定完整启动器目录中的 launcher.exe。',
     };
   }
-  return { ok: false, error: '无法确认蓝色星原启动器的渠道，请检查所选 launcher.exe 和官方渠道配置。' };
+  return {
+    ok: false,
+    code: 'LAUNCHER_NOT_FOUND',
+    error: '没有找到蓝色星原官方启动器（launcher.exe）。请在启动页点「定位官方启动器」手动指定；任意渠道的官方启动器都可以。',
+  };
 }
 
 /**
@@ -499,9 +548,17 @@ function findLauncherForChannel(channelCode, customPath) {
  * 已经有有效路径时一律不碰（也就不会覆盖用户真实的安装位置）。
  */
 const AZUR_REG_KEYS = {
-  C000: 'SOFTWARE\\AzurPromilia\\35_C000',
-  C001: 'SOFTWARE\\AzurPromilia\\35_C001',
-  C500: 'SOFTWARE\\Azurpromilia_TC\\43_C500',
+  C000: ['SOFTWARE\\AzurPromilia\\35_C000'],
+  C001: ['SOFTWARE\\AzurPromilia\\35_C001'],
+  /*
+   * C500 有两种合法宿主：独立国际服程序读 Azurpromilia_TC；
+   * 2026-12-14 实测可复用的国服程序则按自己的 b8 读 AzurPromilia。
+   * 两个键都补齐，启动器才不会把已经准备好的运行时误判成“未安装”。
+   */
+  C500: [
+    'SOFTWARE\\Azurpromilia_TC\\43_C500',
+    'SOFTWARE\\AzurPromilia\\43_C500',
+  ],
 };
 
 function readRegString(keyPath, name) {
@@ -534,8 +591,9 @@ function writeRegString(keyPath, name, value) {
 }
 
 function ensureInstallRegistry(channelCode, runtimeRoot, onLog = () => {}) {
-  const keyPath = AZUR_REG_KEYS[String(channelCode || '').toUpperCase()];
-  if (!keyPath || !runtimeRoot) return { touched: false };
+  const code = String(channelCode || '').toUpperCase();
+  const keyPaths = AZUR_REG_KEYS[code];
+  if (!keyPaths || !runtimeRoot) return { touched: false };
   /* 目录不像完整安装就别写，否则官方反而会认为是坏的安装、触发修复下载 */
   const indexPath = path.join(runtimeRoot, '_index', 'version');
   let complete = false;
@@ -548,41 +606,46 @@ function ensureInstallRegistry(channelCode, runtimeRoot, onLog = () => {}) {
     onLog(`[azur] 注册表未补写：${runtimeRoot} 不像完整安装目录`);
     return { touched: false };
   }
-  const current = readRegString(keyPath, 'Path');
-  let currentOk = false;
-  if (current) {
-    try {
-      currentOk = fs.existsSync(path.join(current, 'AzurPromilia.exe'));
-    } catch {
-      currentOk = false;
-    }
-  }
-  if (currentOk) return { touched: false };
   let info = {};
   try {
     info = JSON.parse(fs.readFileSync(indexPath, 'utf8')) || {};
   } catch {
     info = {};
   }
-  const done = writeRegString(keyPath, 'Path', runtimeRoot);
-  if (info.version) writeRegString(keyPath, 'Version', info.version);
-  if (info.versionName) writeRegString(keyPath, 'VersionName', info.versionName);
-  writeRegString(keyPath, 'Exe', 'AzurPromilia.exe');
-  onLog(
-    done
-      ? `[azur] 已把 ${channelCode} 的安装路径补写进注册表：${runtimeRoot}`
-      : `[azur] 注册表补写失败（${channelCode}），官方启动器可能仍认为未安装`
-  );
-  return { touched: done };
+
+  let touched = false;
+  for (const keyPath of keyPaths) {
+    const current = readRegString(keyPath, 'Path');
+    let currentOk = false;
+    if (current) {
+      try {
+        currentOk = fs.existsSync(path.join(current, 'AzurPromilia.exe'));
+      } catch {
+        currentOk = false;
+      }
+    }
+    if (currentOk) continue;
+    const done = writeRegString(keyPath, 'Path', runtimeRoot);
+    if (info.version) writeRegString(keyPath, 'Version', info.version);
+    if (info.versionName) writeRegString(keyPath, 'VersionName', info.versionName);
+    writeRegString(keyPath, 'Exe', 'AzurPromilia.exe');
+    touched = touched || done;
+    onLog(
+      done
+        ? `[azur] 已把 ${code} 的安装路径补写进注册表 ${keyPath}：${runtimeRoot}`
+        : `[azur] 注册表补写失败（${code} / ${keyPath}），官方启动器可能仍认为未安装`
+    );
+  }
+  return { touched };
 }
 
 async function launchViaAzurLauncher(options = {}) {
   const onProgress = typeof options.onProgress === 'function' ? options.onProgress : () => {};
   const onLog = typeof options.onLog === 'function' ? options.onLog : () => {};
 
-  /* 按目标渠道挑启动器：官服/B服 是两个独立安装，挑错就会「切了 B服 却起官服」 */
+  /* 三渠道可复用同一个启动器；若当前配置不是目标渠道，上层已先完成写入 */
   const found = findLauncherForChannel(options.channelCode, options.customLauncher);
-  if (!found.ok) return { ok: false, error: found.error };
+  if (!found.ok) return { ok: false, code: found.code || 'LAUNCHER_NOT_FOUND', error: found.error };
 
   /* 让官方启动器认到花筱灵已经备好的运行时，避免「明明装了却要重下」 */
   if (options.runtimeRoot) {
@@ -884,9 +947,284 @@ async function launchViaAzurLauncher(options = {}) {
   return { ok: true, pid: gamePid, via: 'azur-launcher', port };
 }
 
+/* ══════════════════════════════════════════════════════════════════════════
+ * 官方启动器驱动的「检查更新 / 预下载 / 更新」
+ *
+ * 为什么不能自己做：蓝原的版本配置与预下载清单全在
+ *   /pc-launcher/client/gameversion/packageconfig
+ *   /pc-launcher/client/gameversion/pre/check
+ * 两个接口后面，请求头要 timestamp + sign，sign 是
+ *   cutils.extApi3(timestamp + querystr + utoken)
+ * —— 签名在官方启动器自带的原生模块里、还要用户登录态 utoken。
+ * 我们自己重算签名等于重写半个官方客户端，而且登录态拿不到就必然 401。
+ *
+ * 所以这里走和「启动游戏」同一条路：拉起官方启动器 → CDP 连页面 →
+ * 用官方自己的 IPC 通道触发，让它自己校验 / 下载 / 安装：
+ *   check        r2m.checkGameUpgrade   官方自己请求 getGameInfo，比对版本后把 btnState
+ *                                      设成 start（已最新）或 upgrade（有新版本）
+ *   predownload  r2m.preDownload        官方拉预下载清单并落到自己的暂存目录
+ *   update       r2m.checkGameUpgrade → btnState==='upgrade' 时再发 r2m.gameEntry，
+ *                                       与用户点主按钮完全同一条链路
+ *
+ * 进度不在我们界面里复制一份：官方启动器窗口本来就有进度条，我们只负责
+ * 「一键打开 + 自动点到对应按钮」，并把官方同步过来的状态回读给界面做提示。
+ * 这比在两边各画一套进度更可信（也避免我们显示 30% 而官方显示 31% 的对不上）。
+ * ────────────────────────────────────────────────────────────────────────── */
+
+/** 读页面里官方同步过来的 game 状态（把 m2r.syncGame 挂一次，之后只读快照）。 */
+const AZUR_HOOK_EXPR = [
+  '(() => {',
+  '  if (!window.__hxlAzur) {',
+  '    window.__hxlAzur = { game: null, seq: 0, at: 0 };',
+  '    try {',
+  "      window.ipcRenderer.on('m2r.syncGame', (e, d) => {",
+  '        window.__hxlAzur.game = d && typeof d === "object" ? d : {};',
+  '        window.__hxlAzur.seq += 1;',
+  '        window.__hxlAzur.at = Date.now();',
+  '      });',
+  '    } catch (err) {}',
+  '  }',
+  '  const g = window.__hxlAzur.game || {};',
+  "  const raw = document.body ? document.body.innerText.replace(/\\s+/g, ' ') : '';",
+  '  return { seq: window.__hxlAzur.seq, game: g, text: String(raw).slice(0, 400) };',
+  '})()',
+].join('\n');
+
+/** 找提权工具（与 launchViaAzurLauncher 同一套候选顺序）。 */
+function findElevateExe() {
+  const candidates = [
+    process.resourcesPath ? path.join(process.resourcesPath, 'elevate.exe') : '',
+    path.join(__dirname, '..', 'resources', 'elevate.exe'),
+    'H:\\花筱灵启动器\\resources\\elevate.exe',
+  ].filter(Boolean);
+  return candidates.find((p) => {
+    try { return fs.existsSync(p); } catch { return false; }
+  }) || '';
+}
+
+/**
+ * 需要我们自己拉起官方启动器时，走这里拿到一个可用的 CDP 连接。
+ * 返回 { ok:true, cdp, target, port, exe } 或 { ok:false, reason, error }。
+ */
+async function openLauncherCdp(options = {}) {
+  const onLog = typeof options.onLog === 'function' ? options.onLog : () => {};
+  const found = findLauncherForChannel(options.channelCode, options.customLauncher);
+  if (!found.ok) return { ok: false, reason: 'no-launcher', error: found.error };
+
+  const elevateExe = findElevateExe();
+  if (!elevateExe) {
+    return {
+      ok: false,
+      reason: 'need-elevation',
+      error: '找不到提权工具 elevate.exe，无法自动打开蓝色星原官方启动器（它要求管理员权限）。请手动打开官方启动器操作。',
+    };
+  }
+
+  const port = await pickPort();
+  onLog(`[azur-task] 启动 ${found.exe} --remote-debugging-port=${port}`);
+  try {
+    const child = spawn(elevateExe, [found.exe, `--remote-debugging-port=${port}`], {
+      detached: true, stdio: 'ignore', windowsHide: false, cwd: found.dir,
+    });
+    child.unref();
+  } catch (error) {
+    return { ok: false, reason: 'spawn-failed', error: `启动官方启动器失败：${error.message}` };
+  }
+
+  const target = await waitCdp(port, 60000);
+  if (!target) {
+    const alive = pidsOf(LAUNCHER_PROCESS).length > 0;
+    return alive
+      ? {
+        ok: false,
+        reason: 'launcher-busy',
+        error: '官方启动器正在运行，但暂时连不上它的调试接口（可能正在更新或下载资源）。请稍候再试，或直接在官方窗口里操作。',
+      }
+      : {
+        ok: false,
+        reason: 'need-elevation',
+        error: '官方启动器没能正常启动（可能 UAC 被拒绝）。请在弹 UAC 时点「是」，或手动打开官方启动器操作。',
+      };
+  }
+
+  let cdp;
+  try {
+    cdp = await connectCdp(target.webSocketDebuggerUrl);
+  } catch (error) {
+    return { ok: false, reason: 'cdp-failed', error: `连接官方启动器页面失败：${error.message}` };
+  }
+
+  /* 等 ipcRenderer 挂上（页面骨架先出、bridge 后到，太早发 IPC 会被丢掉） */
+  for (let i = 0; i < 60; i += 1) {
+    const ok = await cdp.evaluate('!!(window.ipcRenderer && typeof window.ipcRenderer.send === "function")');
+    if (ok === true) return { ok: true, cdp, target, port, exe: found.exe };
+    await delay(500);
+  }
+  try { cdp.close(); } catch {}
+  return {
+    ok: false,
+    reason: 'manual-required',
+    error: '官方启动器页面没准备好（找不到 ipcRenderer）。请手动在启动器里操作。',
+  };
+}
+
+/** 在页面里发一条 r2m.* IPC，返回 'sent' 或错误串。 */
+async function sendLauncherIpc(cdp, channel, payload = {}) {
+  const expr = `(() => { try { window.ipcRenderer.send(${JSON.stringify(channel)}, ${JSON.stringify(payload)}); return 'sent'; } catch (e) { return 'err:' + e.message; } })()`;
+  return cdp.evaluate(expr);
+}
+
+/**
+ * 驱动官方启动器完成一次性任务。
+ *
+ * @param {object} options
+ *   channelCode   目标渠道（C000/C001/C500）
+ *   customLauncher 用户手填的 launcher.exe（可空）
+ *   task          'check' | 'predownload' | 'update'
+ *   onLog / onProgress 回调用日志 / 进度文案
+ */
+async function runLauncherTask(options = {}) {
+  const task = String(options.task || '');
+  const onLog = typeof options.onLog === 'function' ? options.onLog : () => {};
+  const onProgress = typeof options.onProgress === 'function' ? options.onProgress : () => {};
+  if (!['check', 'predownload', 'update'].includes(task)) {
+    return { ok: false, error: '未知的蓝色星原任务：' + task };
+  }
+
+  /* 更新/预下载都要求游戏没在跑：官方启动器会拒绝，我们提前说清楚 */
+  if (pidsOf(GAME_PROCESS).length) {
+    return { ok: false, reason: 'game-running', error: '蓝色星原正在运行，请先关闭游戏再操作更新 / 预下载。' };
+  }
+
+  /* 已经开着的启动器窗口没有调试端口，接管不了 —— 与其猜按钮位置，不如让用户点 */
+  const found = findLauncherForChannel(options.channelCode, options.customLauncher);
+  if (!found.ok) return { ok: false, reason: 'no-launcher', error: found.error };
+  const existing = findExistingLauncher(found.exe);
+  if (existing) {
+    return {
+      ok: false,
+      reason: 'manual-required',
+      error: '当前渠道的官方启动器已经开着，请直接在那个窗口里点「检查版本」/「预下载」。',
+    };
+  }
+
+  onProgress('正在打开蓝色星原官方启动器…');
+  const opened = await openLauncherCdp(options);
+  if (!opened.ok) return opened;
+  const { cdp } = opened;
+
+  try {
+    const before = await cdp.evaluate(AZUR_HOOK_EXPR);
+    const startSeq = Number(before && before.seq) || 0;
+
+    /** 轮询官方同步状态；match(state) 为真就提前返回。 */
+    const poll = async (match, timeoutMs) => {
+      const deadline = Date.now() + timeoutMs;
+      let last = before || {};
+      while (Date.now() < deadline) {
+        await delay(500);
+        const state = await cdp.evaluate(AZUR_HOOK_EXPR);
+        if (!state || state.__err) continue;
+        last = state;
+        if (match(state)) return state;
+      }
+      return last;
+    };
+
+    if (task === 'check' || task === 'update') {
+      onProgress('正在让官方启动器检查版本…');
+      const sent = await sendLauncherIpc(cdp, 'r2m.checkGameUpgrade');
+      onLog(`[azur-task] r2m.checkGameUpgrade → ${sent}`);
+      if (sent !== 'sent') return { ok: false, error: `无法触发检查更新：${sent}` };
+
+      /* btnState: start（已最新）/ upgrade（有新版本），官方检查期间会先置 loading */
+      const state = await poll((s) => {
+        const b = String((s.game && s.game.btnState) || '');
+        return b === 'upgrade' || b === 'start';
+      }, 45000);
+
+      const game = (state && state.game) || {};
+      const btnState = String(game.btnState || '');
+      /*
+       * 没读到 btnState 说明官方没通过 m2r.syncGame 回推状态（未登录 / 页面还在加载 /
+       * 检查被官方拦下）。这时不能当成「已是最新」—— 那是在替官方编结论。
+       */
+      if (btnState !== 'upgrade' && btnState !== 'start') {
+        return {
+          ok: false,
+          reason: 'no-state',
+          error:
+            '没从官方启动器读到版本状态（可能还没登录，或页面还没加载完）。' +
+            '请在官方窗口里看一眼，必要时手动点「检查版本」。',
+          text: String((state && state.text) || '').slice(0, 120),
+        };
+      }
+      const targetVersion = String(game.targetVersionName || game.svrVersionName || '');
+      const result = {
+        ok: true,
+        task,
+        port: opened.port,
+        launcherExe: opened.exe,
+        btnState,
+        preDownloadState: String(game.preDownloadState || ''),
+        targetVersion,
+        text: String((state && state.text) || '').slice(0, 120),
+        hasUpdate: btnState === 'upgrade',
+      };
+
+      if (task === 'check') return result;
+
+      /* update：没有新版本就直接收工；有就点主按钮同一通道让官方自己更新 */
+      if (!result.hasUpdate) {
+        return { ...result, started: false, note: '官方启动器检查结果：已经是最新版本。' };
+      }
+      onProgress('正在让官方启动器开始更新…');
+      const go = await sendLauncherIpc(cdp, 'r2m.gameEntry');
+      onLog(`[azur-task] r2m.gameEntry → ${go}`);
+      return { ...result, started: go === 'sent', sent: go };
+    }
+
+    /* predownload：ready / reDownload 才能开始；downloading 已经在跑 */
+    onProgress('正在让官方启动器开始预下载…');
+    const sent = await sendLauncherIpc(cdp, 'r2m.preDownload');
+    onLog(`[azur-task] r2m.preDownload → ${sent}`);
+    if (sent !== 'sent') return { ok: false, error: `无法触发预下载：${sent}` };
+
+    const state = await poll((s) => {
+      const p = String((s.game && s.game.preDownloadState) || '');
+      return p === 'downloading' || p === 'pause' || p === 'error' || p === 'ready' || p === 'reDownload';
+    }, 25000);
+    const game = (state && state.game) || {};
+    const pdState = String(game.preDownloadState || '');
+    const noteMap = {
+      downloading: '官方启动器已开始预下载，进度在它自己的窗口里看。',
+      pause: '官方启动器的预下载已暂停，可以在它的窗口里继续。',
+      error: '官方启动器预下载报错，请到官方窗口里看具体提示。',
+      none: '官方当前没有放出可用的预下载包。',
+      ready: '官方已开放预下载，但还没开始下载，请在官方窗口里点一下预下载。',
+      reDownload: '官方要求重新下载预下载包，请在官方窗口里点一下预下载。',
+    };
+    return {
+      ok: pdState !== '',
+      task,
+      port: opened.port,
+      launcherExe: opened.exe,
+      btnState: String(game.btnState || ''),
+      preDownloadState: pdState,
+      targetVersion: String(game.preDownloadVersionName || game.targetVersionName || ''),
+      started: pdState === 'downloading',
+      text: String((state && state.text) || '').slice(0, 120),
+      note: noteMap[pdState] || '没读到预下载状态，请到官方启动器窗口里确认。',
+      error: pdState === '' ? '没从官方启动器读到预下载状态，请到官方窗口里确认。' : '',
+    };
+  } finally {
+    try { cdp.close(); } catch {}
+  }
+}
+
 /** 检查当前按钮状态（给界面上显示用，不触发启动）。 */
 async function probeAzurState(options = {}) {
-  /* 按目标渠道挑启动器：官服/B服 是两个独立安装，挑错就会「切了 B服 却起官服」 */
+  /* 三渠道可复用同一个启动器；若当前配置不是目标渠道，上层已先完成写入 */
   const found = findLauncherForChannel(options.channelCode, options.customLauncher);
   if (!found.ok) return { ok: false, error: found.error };
   return { ok: true, launcher: found.exe, root: found.root };
@@ -896,6 +1234,7 @@ module.exports = {
   findLauncher,
   findLauncherForChannel,
   launchViaAzurLauncher,
+  runLauncherTask,
   ensureInstallRegistry,
   probeAzurState,
   launcherDirsFromUninstall,
