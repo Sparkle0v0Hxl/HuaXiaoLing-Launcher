@@ -1316,6 +1316,8 @@ function installServersIpc(ctx) {
         channelCode,
         customLauncher: manualExe,
         task,
+        userData: app.getPath('userData'),
+        runtimeRoot: server.root || (server.path ? path.dirname(server.path) : ''),
         onLog: (msg) => writeLaunchLog(msg),
       });
       writeLaunchLog(

@@ -359,11 +359,17 @@ async function applyChannelConfig(userData, channelCode, launcherDir) {
   }
   if (same) return { changed: false, size: buf.length, path: target };
   await fsp.mkdir(path.dirname(target), { recursive: true });
-  /* 断链：万一这份是硬链接到别处的，直接写会改到源文件 */
+  /* 断链：万一这份是硬链接到别处的，直接写会改到源文件。
+   * 除“本来就不存在”外，unlink 失败必须中止；吞掉错误继续 writeFile
+   * 仍可能沿原目录项写穿硬链接。 */
   try {
     await fsp.unlink(target);
-  } catch {
-    /* 不存在就算了 */
+  } catch (error) {
+    if (!error || error.code !== 'ENOENT') {
+      throw new Error(
+        `无法先删除旧的启动器渠道配置，已停止写入以防写穿：${error && error.message ? error.message : 'unknown'}`
+      );
+    }
   }
   await fsp.writeFile(target, buf);
   return { changed: true, size: buf.length, path: target };

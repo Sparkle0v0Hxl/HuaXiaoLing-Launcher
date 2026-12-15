@@ -103,9 +103,8 @@ function channelToCode(channel) {
   if (key === 'official') return 'C000';
   if (key === 'bilibili') return 'C001';
   /*
-   * 国际服（繁中 C500）。2026-12-02 接入：官方安装包里的 res/app_config.dat
-   * 解密后 channelCode=C500，与国服不是同一套启动器（asar 内接口域不同），
-   * 所以切换时和 B服 一样走「写入对应渠道的 app_config.dat」。
+   * 国际服（繁中 C500）。三服可复用同一启动器，切换时与 C000/C001 一样
+   * 整份写入对应渠道的 app_config.dat；程序族不参与选择。
    */
   if (key === 'global' || key === '国际服') return 'C500';
   return '';

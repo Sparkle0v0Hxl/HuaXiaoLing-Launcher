@@ -1,0 +1,5255 @@
+{
+  "name": "HuaXiaoLing Launcher source snapshot",
+  "version": "2.15.3",
+  "packagedAt": "2026-12-14T23:36:11.311Z",
+  "source": "H:\\花筱灵启动器-源码",
+  "fileCount": 1049,
+  "note": "Excludes node_modules, caches, user data, backups, temp probes and large third-party runtime packs. See README.md and package.json.",
+  "files": [
+    {
+      "path": ".gitattributes",
+      "bytes": 329,
+      "sha256": "1eefff67c00ddc7c692317d38c014ae04f47a48fcae75a45ddd3a4a2ade948ed"
+    },
+    {
+      "path": ".github/ISSUE_TEMPLATE/bug_report.yml",
+      "bytes": 4188,
+      "sha256": "2687fe4cbea9b81ff5f805726d472471ce9db5682d991db8a123366eed903252"
+    },
+    {
+      "path": ".github/ISSUE_TEMPLATE/config.yml",
+      "bytes": 453,
+      "sha256": "50c797391eba4eeb99201665226ef237480139d6b335447268d3ea1df3307c5b"
+    },
+    {
+      "path": ".github/ISSUE_TEMPLATE/question.yml",
+      "bytes": 2236,
+      "sha256": "5084a126721f30e056655ef183b8b7e170156288043748312bc1054ba1f4a833"
+    },
+    {
+      "path": ".gitignore",
+      "bytes": 433,
+      "sha256": "a5b066b54c74c5d05a32b532ba50d7c4de76134a9bfbb2076da5c709eeb2f08b"
+    },
+    {
+      "path": "AUTHORS.md",
+      "bytes": 1410,
+      "sha256": "1f8c53ce9b6b3112b3fb21942ba83ada3e727c2032b59d251049d4820f3e8ca0"
+    },
+    {
+      "path": "build/icon-taskbar.ico",
+      "bytes": 243546,
+      "sha256": "b746e40c982096df2de7ec9f91900c81ed8544c22bd4962c71aceed6c33f0861"
+    },
+    {
+      "path": "build/icon-taskbar.png",
+      "bytes": 146606,
+      "sha256": "a0e96d14dcead37d32395035174c4f2eb6176496e3476df4ed46d91f4444f3f2"
+    },
+    {
+      "path": "build/icon-tray.png",
+      "bytes": 932,
+      "sha256": "bc0ee4501d6ae0298bf7e0d0c0b6e475753af965f68c44f5c1d22540e8e69b20"
+    },
+    {
+      "path": "build/icon-window-32.png",
+      "bytes": 3178,
+      "sha256": "a1776c20266dadc4a803315e4eb28bd23ce7762e0074cf7b1bfa693ed1ffedfc"
+    },
+    {
+      "path": "build/icon-window-64.png",
+      "bytes": 11739,
+      "sha256": "ac594fe7fd7cd07edd9c5ce3437508f903301eb857d5681341720fe2c80164e8"
+    },
+    {
+      "path": "build/icon.ico",
+      "bytes": 243546,
+      "sha256": "b746e40c982096df2de7ec9f91900c81ed8544c22bd4962c71aceed6c33f0861"
+    },
+    {
+      "path": "build/icon.png",
+      "bytes": 1949407,
+      "sha256": "42f1a49c6168345a7f5be5aa45cc74d427abcebb52b1d6a25fe033b3aeb459a2"
+    },
+    {
+      "path": "build/installer.nsh",
+      "bytes": 5233,
+      "sha256": "72e4ccea1c33b9c607abc430668e97902d5ba7b51eef3122b3683231f80f36aa"
+    },
+    {
+      "path": "build/installerHeader.bmp",
+      "bytes": 25818,
+      "sha256": "0a742a6db0e3e445cc974bbeffdabf775ed6271c5573ca6d1509b9b85551d3f1"
+    },
+    {
+      "path": "build/installerIcon.ico",
+      "bytes": 215343,
+      "sha256": "6c3859be1934356f8b7b1ed375580c54d0bb90b7cae19af380cfdef4792d83bf"
+    },
+    {
+      "path": "build/installerSidebar.bmp",
+      "bytes": 154542,
+      "sha256": "29e7d2b3f91a1fd633b2b585d99b9137096fcb068f2bee012474eceff0876f0a"
+    },
+    {
+      "path": "build/latest.json",
+      "bytes": 1351,
+      "sha256": "9f540e918d1e60e4a96c5c94ce66ce93b0baeb34c6eeb6ce39e225afc2f19d02"
+    },
+    {
+      "path": "build/uninstallerIcon.ico",
+      "bytes": 215343,
+      "sha256": "6c3859be1934356f8b7b1ed375580c54d0bb90b7cae19af380cfdef4792d83bf"
+    },
+    {
+      "path": "data/covers/.seed-covers.json",
+      "bytes": 1142,
+      "sha256": "1b8c941c7694087e9fe7de5c91ebd69d1bcf5dcc6934cba91ef23dc6aae90a74"
+    },
+    {
+      "path": "data/covers/builtin-arknights.svg",
+      "bytes": 2366,
+      "sha256": "e76d7a1b3afef5d1896d0149e80033d4de1f67b50cf6b207241b80e3a9c1471e"
+    },
+    {
+      "path": "data/covers/builtin-azurpromilia.svg",
+      "bytes": 4231,
+      "sha256": "03e79e7ef02da44fdea8b5c7c2d3db849354ba834d9d64c853deb264feebb4b9"
+    },
+    {
+      "path": "data/covers/builtin-bh3.svg",
+      "bytes": 2619,
+      "sha256": "8cdb495bf7001871531b63b5c6d21f14acbb62ae453a7d6bff886d542541e593"
+    },
+    {
+      "path": "data/covers/builtin-endfield.svg",
+      "bytes": 2602,
+      "sha256": "c1a73faa5eab4cb4a5ff9ab72a7e616d46fedde73d967fbfb66bbcd797905507"
+    },
+    {
+      "path": "data/covers/builtin-genshin.svg",
+      "bytes": 2295,
+      "sha256": "16bdf54a3d9132ecf2ed238da8f8212b2a7d8833da4ac3a218e47fa7c3473ef2"
+    },
+    {
+      "path": "data/covers/builtin-hyg.svg",
+      "bytes": 3012,
+      "sha256": "a217b088ac3e2aed9862183d4459d934c21f7f243e1226097fcbcbd55c6cc7c1"
+    },
+    {
+      "path": "data/covers/builtin-neverness.svg",
+      "bytes": 2577,
+      "sha256": "510c5e4eb6f7aafa045f6451e7063e1ea7ca4c7a040309152f3b61ff6cea6bce"
+    },
+    {
+      "path": "data/covers/builtin-starrail.svg",
+      "bytes": 2563,
+      "sha256": "ee3f71993ed36565e7125924d4e9cdefc09dd244b04b4d644015d728430ac5b6"
+    },
+    {
+      "path": "data/covers/builtin-wutheringwaves.svg",
+      "bytes": 2770,
+      "sha256": "f75942d248d8e00402239ac95b0742d9263d3d669d46565aa677bf31e2e47e55"
+    },
+    {
+      "path": "data/covers/builtin-zzz.svg",
+      "bytes": 2536,
+      "sha256": "5b5226dbd766ad98764248c513f19746ae809cfed2d464a557614e4706717035"
+    },
+    {
+      "path": "data/covers/official-arknights-clean2.png",
+      "bytes": 2700015,
+      "sha256": "12a7fa35ca41612ea21e5312535e1a23065f0469942748ad482fabf8f236b997"
+    },
+    {
+      "path": "data/covers/official-arknights.jpg",
+      "bytes": 889891,
+      "sha256": "577ebed85784295dbf2834bab1566516f7807596a5c6a61eddb780498a8647a0"
+    },
+    {
+      "path": "data/covers/official-azurpromilia.jpg",
+      "bytes": 1839265,
+      "sha256": "49a4f9faf7b521fe84f17dbd5cea233e449c6f09df88371b4578ee93a59915ce"
+    },
+    {
+      "path": "data/covers/official-bh3-clean2.webp",
+      "bytes": 3180596,
+      "sha256": "743b8e87052134454ae0fa9005fcafa0afc5e7f539462d59fa0550256ef77e47"
+    },
+    {
+      "path": "data/covers/official-endfield.jpg",
+      "bytes": 2271732,
+      "sha256": "3892cf25aad06d71db8e33dad1ab983fd7747bb17c7986c83b242c796bc15d90"
+    },
+    {
+      "path": "data/covers/official-genshin.webp",
+      "bytes": 3078140,
+      "sha256": "61b78a25a730123680411c90bf462e9c5fae91bd8fd302355e40ffc7ee5569f9"
+    },
+    {
+      "path": "data/covers/official-hyg.webp",
+      "bytes": 854132,
+      "sha256": "c3ee4f7e3e64aa4e74f3245aebd57561d82b8836509550f0ba7f65318651a7d0"
+    },
+    {
+      "path": "data/covers/official-neverness.jpg",
+      "bytes": 309535,
+      "sha256": "1dcb5f3e29bc088ec0bdd310165aaef2bfe256eed4ceae2befa11fe69cb8a9d3"
+    },
+    {
+      "path": "data/covers/official-silverpalace-launcher.jpg",
+      "bytes": 1074994,
+      "sha256": "96bb461c6ef97c6cb2dc6b1c57c4dfe7708bdd01f4916254a7d580b2acdc1698"
+    },
+    {
+      "path": "data/covers/official-silverpalace-web.jpg",
+      "bytes": 241378,
+      "sha256": "7f5c84e057511ba85d368d01b5af02e0e578c1786d82a25ebe5b5ae407b565fc"
+    },
+    {
+      "path": "data/covers/official-starrail.webp",
+      "bytes": 1199298,
+      "sha256": "436cf202369e14526904443f73c912341c44c1eac8997c2c218de4d822f94476"
+    },
+    {
+      "path": "data/covers/official-wutheringwaves.png",
+      "bytes": 3756462,
+      "sha256": "243fb0213ba7e2cd8a419d02bbc57767b3be20719066f7878b49ca22e3969dda"
+    },
+    {
+      "path": "data/covers/official-zzz.webp",
+      "bytes": 2303514,
+      "sha256": "5919be92e93a1bbe80ebc6738499a75deff410da8346f421e25547519b4d466e"
+    },
+    {
+      "path": "docs/screenshots/home.png",
+      "bytes": 1802537,
+      "sha256": "8c5c905149c4e5c97b7263783d8ad78253d7cf8f09506a700b1a42ed4baa406a"
+    },
+    {
+      "path": "docs/static-scan-launch-2416.txt",
+      "bytes": 4351,
+      "sha256": "9d5696454da62688e638208b5d06b65dc4848597737d5675d00b2ec07588f094"
+    },
+    {
+      "path": "docs/strings-sharedmem-2416.txt",
+      "bytes": 6588,
+      "sha256": "9d0e1167a618aff7edde67fd5e4911769594588f18a9bc81b78dece30553cc6f"
+    },
+    {
+      "path": "docs/xref-sharedmem-2416.txt",
+      "bytes": 62014,
+      "sha256": "ae835af2e5e76ef7054aea2b20a86b95dac038d7ac37f5230357f0946c4c5285"
+    },
+    {
+      "path": "docs/交接文档-2026-11-26-启动页菜单键固定.md",
+      "bytes": 12960,
+      "sha256": "044c20ec1783caa8ff3f8ac664d4847b046b57396f3492aaea8b8378581a26b9"
+    },
+    {
+      "path": "docs/交接文档-2026-12-01-v2.14.2.md",
+      "bytes": 9548,
+      "sha256": "0b918da224252ccab946200120f59d89fca247a37ada12a26333d4820eb41099"
+    },
+    {
+      "path": "docs/交接文档-2026-12-06-本轮任务.md",
+      "bytes": 22390,
+      "sha256": "ffa624f6ba7ca6cc1bcb554eb23b792de58de26804814e69a4462adcdb6361a8"
+    },
+    {
+      "path": "docs/交接文档-2026-12-07-v2.15.1发版后.md",
+      "bytes": 14761,
+      "sha256": "2596a7f16e3de7d1b021d8b55ae49812b4bb8a9e25fe40c66d3f528e8b2ac05e"
+    },
+    {
+      "path": "docs/交接文档-2026-12-15-白银托管与蓝原复用.md",
+      "bytes": 29512,
+      "sha256": "692d1fd68ace45b5f88e38ac6deea7a285b5403403bb49a64c1bfe2e13c624e3"
+    },
+    {
+      "path": "docs/接入-白银之城-20261212.md",
+      "bytes": 14179,
+      "sha256": "202f0039a913b90f6a31cb8fcc009ea8acc8230c2ec2ca46b9d50564b2fc42b7"
+    },
+    {
+      "path": "docs/接入-白银之城-三渠道下载链-20261213.md",
+      "bytes": 18874,
+      "sha256": "1195732cca7f315068aaf5ebbef62f748d779f2d5e2aa2409b6fae0958f8ce1d"
+    },
+    {
+      "path": "docs/接入-白银之城-清单修复-20261213.md",
+      "bytes": 9653,
+      "sha256": "8541906de33416034fb5c5c2ea4d3d3d83cebe9b03d7b0a38c332a2c80ea948f"
+    },
+    {
+      "path": "docs/日志-2.14.0重发-安装器与卸载.md",
+      "bytes": 9725,
+      "sha256": "cc5b16b6f69c2cae504e99d77763fcbd96776854170d075959403b06c9f31e4d"
+    },
+    {
+      "path": "docs/日志-2.15.0发版.md",
+      "bytes": 22514,
+      "sha256": "2ba5bba0cfbee1a5b7ba052df0f9e5567a803267ebb7fc6beb9fb6040c202670"
+    },
+    {
+      "path": "docs/日志-2.15.1发版.md",
+      "bytes": 6047,
+      "sha256": "8557e92f826b3fc5fb03d83a55e8b43b554e84cd72b6e80833572421fc796146"
+    },
+    {
+      "path": "docs/日志-2.15.2发版.md",
+      "bytes": 5604,
+      "sha256": "2b0cdbe5ea627053ea82b92b952c2ceaa1f1d251c9041e64dd9f7d6cfc1149b4"
+    },
+    {
+      "path": "docs/日志-BUG清单与修复状态.md",
+      "bytes": 11887,
+      "sha256": "6927fa4d56f1e5e073cdb33473acb1aad9e50715719fb84f6cb6e274dd303abd"
+    },
+    {
+      "path": "docs/日志-Inno自绘安装器.md",
+      "bytes": 7377,
+      "sha256": "0f9ac3ee32e641ad054e4508426ecd0c6420d154a99d43fd535d3062902bf483"
+    },
+    {
+      "path": "docs/日志-下载游戏弹窗与下载链路修复-20261207.md",
+      "bytes": 11351,
+      "sha256": "a38da1618d8cbec931e543b14dea188561c5530e0a2c4a54191769055e3448e7"
+    },
+    {
+      "path": "docs/日志-侧栏图标右侧被裁-20261206.md",
+      "bytes": 4678,
+      "sha256": "8054865726cd711483508a7b8af81208194518fb4352c22cc0a3134835e689b7"
+    },
+    {
+      "path": "docs/日志-养成图标与推荐理由-20261209.md",
+      "bytes": 21762,
+      "sha256": "7ba9aff6ff9edd0b19addcf3b33106f4a281f6e50b6973a40aa7dfb509b8372b"
+    },
+    {
+      "path": "docs/日志-养成页复刻参考图-20261208.md",
+      "bytes": 11982,
+      "sha256": "677edddecdf7f257a786b1e0a34a0fa61cf5bba0bcae0a923300ca23111689ac"
+    },
+    {
+      "path": "docs/日志-卸载入口硬链接.md",
+      "bytes": 6212,
+      "sha256": "5d560cbbf9ed6f7e464396827c2436e2bb6668c8d112807e6e722b9803a298c4"
+    },
+    {
+      "path": "docs/日志-原神B服缺独立目录.md",
+      "bytes": 9244,
+      "sha256": "6e6fcc95a9192d004ca9e4d4cf37ae35a7d4cdea5911ba85304f36d93e252897"
+    },
+    {
+      "path": "docs/日志-原神硬链接慢排查.md",
+      "bytes": 4314,
+      "sha256": "151aa3aba28d7e0b30001243e22811debb1eeb39e41027239e6d67c5d1eac7a6"
+    },
+    {
+      "path": "docs/日志-原神背景与UI修复-20261205.md",
+      "bytes": 10727,
+      "sha256": "8618178bb0b43fc27025b7d0e9693e7749e16fdc13785b83a7361e3598f258a4"
+    },
+    {
+      "path": "docs/日志-同伴slim修复合入.md",
+      "bytes": 1735,
+      "sha256": "c91875d1e32f93df380fd7b341129fdd85703608c9a9456e9b0c0cbfb4c9b1ca"
+    },
+    {
+      "path": "docs/日志-启动页原神花屏VP9-20261206.md",
+      "bytes": 5038,
+      "sha256": "71fdaa21db789d3ab10ef868547f5afb9ef95f0b2be82b52bcfc56577fa59eed"
+    },
+    {
+      "path": "docs/日志-启动页花屏与双入口CSS-20261206.md",
+      "bytes": 4169,
+      "sha256": "05adbb8b2d898ab7fb336284dbc5ab52da78a2fb19e316730a824f01ab6c8a01"
+    },
+    {
+      "path": "docs/日志-启动页花屏复发排查-20261210.md",
+      "bytes": 3430,
+      "sha256": "8a61fdcac8638725649edc9955f85ade431e9d5883fc24bea373b2ce75980161"
+    },
+    {
+      "path": "docs/日志-启动页花屏定案-20261207.md",
+      "bytes": 6782,
+      "sha256": "503b3829dd795bc13ee743adc442fdd468a263532ea5c51bbb9604693e382c58"
+    },
+    {
+      "path": "docs/日志-图鉴每次重读缓存失效-20261210.md",
+      "bytes": 5344,
+      "sha256": "fdfc7dd18ec07fdf87acc72bc66911ba054eda20cfd79dcd927bd5a2fe4f4f26"
+    },
+    {
+      "path": "docs/日志-图鉴详情官方数据接管-20261208.md",
+      "bytes": 10552,
+      "sha256": "5151a7045b2e0d61764232811b2d2a7041b201743d1f7ce35fd8dd5a5c130341"
+    },
+    {
+      "path": "docs/日志-图鉴详情横向三分版式-20261208.md",
+      "bytes": 6001,
+      "sha256": "db06cfe9b93971054838e4daba6c9ee37d5121ad7af7906c8eb5b8b507ab46bc"
+    },
+    {
+      "path": "docs/日志-安装器NSIS外壳与卸载注册表.md",
+      "bytes": 5114,
+      "sha256": "8ef7b3e3a7b5ef410cb1b366b980ede3284472d4f0b900bf73b310cc40c79d41"
+    },
+    {
+      "path": "docs/日志-并入小伙伴修复.md",
+      "bytes": 6701,
+      "sha256": "be823a60d3758ce272be7d963e952a0f51911e1179d48b7635501e165e986fe2"
+    },
+    {
+      "path": "docs/日志-异环网络不稳定排查.md",
+      "bytes": 3142,
+      "sha256": "ca50d8953e74813db91ac491feea7f579e2a8f16f24a786027e7c8fd87c041af"
+    },
+    {
+      "path": "docs/日志-抽卡记录修复.md",
+      "bytes": 13756,
+      "sha256": "1612d82a26391d98a97aa58397f438a72ecef91f846c5e06e4efbe267ddcc7a0"
+    },
+    {
+      "path": "docs/日志-明日方舟切B服识别不到目录-20261210.md",
+      "bytes": 7856,
+      "sha256": "468592a55c843d6201f131122291e2077743e0ab38c06df7f6bc43aee2332ffa"
+    },
+    {
+      "path": "docs/日志-明日方舟硬链接修复.md",
+      "bytes": 4545,
+      "sha256": "2f9c95064a35438c5f44d7ad0f8dabddd4217b5bbe3b3463a5e81065e6071bc3"
+    },
+    {
+      "path": "docs/日志-服务器路径保存红字-20261207.md",
+      "bytes": 2684,
+      "sha256": "bc2550cb498f3d8277248653169810e7f260770ce2d5309ad09f63edde8ee8d8"
+    },
+    {
+      "path": "docs/日志-游戏页P0与工具页收窄-20261207.md",
+      "bytes": 20450,
+      "sha256": "5f14c2181e84e55eb9b842ccf0832c47c90398301afe0c896c3e788c187cb91b"
+    },
+    {
+      "path": "docs/日志-源码优化-2.15.0-20261206.md",
+      "bytes": 9016,
+      "sha256": "a1eb2c3517202e6aa7e573452a997cb0b8e64bd3de1d722a55756dcec737cb7e"
+    },
+    {
+      "path": "docs/日志-画质页切换卡住与误匹配-20261210.md",
+      "bytes": 8099,
+      "sha256": "a90bdce8d8e9ede726c4df023de47d23b5f74949972a381868d34166e0c254f6"
+    },
+    {
+      "path": "docs/日志-白银之城启动器更新-20261214.md",
+      "bytes": 18691,
+      "sha256": "354c268ad8431f2effa11270b97cf0824381814b2eeaba4b02fbd3cc6d97786f"
+    },
+    {
+      "path": "docs/日志-白银之城直启逆向-20261213.md",
+      "bytes": 19927,
+      "sha256": "55808cd53725075f7ec810d458d977ba2d28a9a94f27aa035994d4834c4835ad"
+    },
+    {
+      "path": "docs/日志-硬链接目录搬家路径不跟随-20261210.md",
+      "bytes": 6767,
+      "sha256": "24e5cf3dcff1a30260a20ff5ed8a1319d6bffe20516d96b0bdd21d7e75df3413"
+    },
+    {
+      "path": "docs/日志-米哈游硬链接修复.md",
+      "bytes": 12265,
+      "sha256": "ba9f9f30cd5d7fd9db4a72227f7bac0506883b395b0403fdccefcddd1962202d"
+    },
+    {
+      "path": "docs/日志-绝区零切服重下载诊断.md",
+      "bytes": 3671,
+      "sha256": "bc5dd270f286b35021668e60fb13033a054f004b0f140de62cff0385e4a43322"
+    },
+    {
+      "path": "docs/日志-绝区零国际服Persistent层修复.md",
+      "bytes": 7541,
+      "sha256": "27b6af882a5531ba1a2530ce0ff3a10e1ad0ed8ca2c2609d5f0b41f6f62aecae"
+    },
+    {
+      "path": "docs/日志-蓝原切不回官服-20261212.md",
+      "bytes": 6258,
+      "sha256": "5b1aed11c007d1b2ca77198c9834db7f283c7ddab4997fc8b7b72f0a8319e056"
+    },
+    {
+      "path": "docs/日志-蓝原国际服卡死修复-20261206.md",
+      "bytes": 6580,
+      "sha256": "aea698d2fa3241a25950d3820cd82916008cb4eed249b4b292b6c7c364b5197e"
+    },
+    {
+      "path": "docs/日志-蓝原国际服差异量化.md",
+      "bytes": 14497,
+      "sha256": "20dfbe8303b97da8339052c6093072a45b3e3e9ea087675692a0b90540eb3cab"
+    },
+    {
+      "path": "docs/日志-蓝原国际服接入-进度.md",
+      "bytes": 4036,
+      "sha256": "36c76a0fd4fdf70e723d09fcf104e736d578d45590883a4c094dcbe3c0e893b3"
+    },
+    {
+      "path": "docs/日志-蓝原国际服接入.md",
+      "bytes": 2742,
+      "sha256": "2b1a49b93247ce0c3c73797bc4d2b1ee4194dbf601a681327fe2061fbf97399e"
+    },
+    {
+      "path": "docs/日志-蓝原国际服续跑继续不了-20261210.md",
+      "bytes": 6888,
+      "sha256": "2950d7900177ac8059d2d71354157732d45834a3f57377205b455003f4c50b62"
+    },
+    {
+      "path": "docs/日志-蓝原托管卡住修复.md",
+      "bytes": 6806,
+      "sha256": "2412a4c682346159a745c896b89bc93c699a1d799dd59228de0488801189a6f9"
+    },
+    {
+      "path": "docs/日志-蓝原更新与预下载-20261212.md",
+      "bytes": 6907,
+      "sha256": "aec0f608fedb527a5cbe35b5fa758e1f14923ad6f662cbf613fe33d4c0b679e6"
+    },
+    {
+      "path": "docs/日志-蓝原跨机器兼容审查.md",
+      "bytes": 11714,
+      "sha256": "ab83f6caacce03f8c27a3cfd27c6673aa49cc71173b420060edf0c350dfce6b9"
+    },
+    {
+      "path": "docs/日志-蓝原跳过启动器分析.md",
+      "bytes": 15271,
+      "sha256": "2c0dad44d37b07bd49f96d24bb356f83ce3aceb8890788697e55b382fa4e1f4b"
+    },
+    {
+      "path": "docs/日志-蓝色星原与硬链接修复.md",
+      "bytes": 9143,
+      "sha256": "c151ae25ccf63ccbfe428e38c977b72d9f85ba4cb174717f3c93733e5990d380"
+    },
+    {
+      "path": "docs/日志-蓝色星原启动器识别修复.md",
+      "bytes": 3232,
+      "sha256": "f948e97398de8baad86b0936c0293d26b3f6945b3ea09325af1a4231e0cfb821"
+    },
+    {
+      "path": "docs/日志-重构2.14.2并入.md",
+      "bytes": 20367,
+      "sha256": "8d555c35cc88c2bba8f975cb449ea5e6e7915609f6874f5925c7c4585b387186"
+    },
+    {
+      "path": "docs/日志-鸣潮抽卡图标修复.md",
+      "bytes": 6120,
+      "sha256": "19c44e108ef48f47847581aa73945f0717afae8d1d79a97c6249620678a42bac"
+    },
+    {
+      "path": "docs/诊断-白银之城秒退-未开服-20261213.md",
+      "bytes": 14276,
+      "sha256": "b6dba9276fe7f8bc6305c58b4180ab12e3eadeb1e85d496dd81b9c3b0fbd037b"
+    },
+    {
+      "path": "docs/调研-绝区零中文名-20261208.md",
+      "bytes": 5016,
+      "sha256": "93e787a834a794f395c25c265616b152a56a90384e70fca2a8d22e75f5a8f5ee"
+    },
+    {
+      "path": "docs/调研-角色图鉴参考做法-20261208.md",
+      "bytes": 7005,
+      "sha256": "e0f614883ea6e7e59b0ceec3a7746db7386f1527cd761d4dd6b87fd08aa265f1"
+    },
+    {
+      "path": "docs/进度-游戏页P0-20261208.md",
+      "bytes": 11329,
+      "sha256": "9da8a061ee27ae01ab24124403361578b3f0a041ef46f7783fc48b5d1e19edb7"
+    },
+    {
+      "path": "docs/进度日志-v2.14.0发版.md",
+      "bytes": 93699,
+      "sha256": "6a3114a3f4ea610878381d5e0c2ee9080ed71e71d14dc7f48664bbf4b388fb4f"
+    },
+    {
+      "path": "docs/进度补记-图鉴详情照抄miao-20261208.md",
+      "bytes": 1724,
+      "sha256": "52bff85f9b0c8a33a1d5c0d35f8288981ad5ef96950df2b8c630fc50ae42eac4"
+    },
+    {
+      "path": "docs/逆向-白银之城Lys加密-20261213.md",
+      "bytes": 16067,
+      "sha256": "d7c16db88745e5bc18e99aa6d007ea55772ad25ef8559befeac9ef8fdf151abb"
+    },
+    {
+      "path": "docs/逆向-蓝原更新链-20261212.md",
+      "bytes": 16318,
+      "sha256": "8af8773872e5b034b295a238b4cc059d01e008a0a8d703b787d2a4967d151cfc"
+    },
+    {
+      "path": "electron/account-profile.js",
+      "bytes": 4317,
+      "sha256": "df5da2761acf6994c6ebfa2c72cd3c6c4f13a80143154064b7ea36b97552732f"
+    },
+    {
+      "path": "electron/app-ipc.js",
+      "bytes": 15496,
+      "sha256": "e65a9ab9a17f090a953bd76728ba49f9eb04e9f2af546500460d6a927652ff20"
+    },
+    {
+      "path": "electron/arknights-gacha.js",
+      "bytes": 36086,
+      "sha256": "52ed0a2ccadfff3768d06cc3d6fdf604d490b2e5540de642440b400aa6df58d6"
+    },
+    {
+      "path": "electron/arknights-ipc.js",
+      "bytes": 5991,
+      "sha256": "8f65c8ab12007e25f76597eb7fbb98958867bf2ad81a592a510415bf59c7c2a9"
+    },
+    {
+      "path": "electron/arknights-pools.js",
+      "bytes": 8436,
+      "sha256": "1836c9fe5b5ac5109d8d8756f74ec94a367e12d9b736785a8d9f1be10a22d39a"
+    },
+    {
+      "path": "electron/audio-probe.js",
+      "bytes": 4338,
+      "sha256": "0b6b3b23379e1079c483dad42f5f15f12fc80258d0d6215c91116854884762a7"
+    },
+    {
+      "path": "electron/azur-channel-files.js",
+      "bytes": 49394,
+      "sha256": "7c7b92a4172b776958c7173f64f3074f5431f2153dcda6f462bcdac713563a0f"
+    },
+    {
+      "path": "electron/azur-channel.js",
+      "bytes": 18903,
+      "sha256": "2184de0656cb343e55bc0a584c2eb66c90be8f691d893e56c4d546e5d8c8b11a"
+    },
+    {
+      "path": "electron/azur-installer-extract.js",
+      "bytes": 7275,
+      "sha256": "e9e9f0bc6dcadd68093424388fbeaf28ba4262bdd0cd6cfbca295131d9b53339"
+    },
+    {
+      "path": "electron/azur-launcher.js",
+      "bytes": 55845,
+      "sha256": "d6293ad24cda47f0405758f75e0f5e3e8c80236e5c025c48ec899b2eb4f8b9d6"
+    },
+    {
+      "path": "electron/azur-packages.js",
+      "bytes": 12593,
+      "sha256": "1c107703a119d12bbb69c64f2791274617e1900ecd6819274cbacb3611ad6c68"
+    },
+    {
+      "path": "electron/azur-predownload.js",
+      "bytes": 30222,
+      "sha256": "707723ec937c5ab46461184e53525c9b7265f4cae60ddcdd536564651ad5d23a"
+    },
+    {
+      "path": "electron/azur-switch.js",
+      "bytes": 7732,
+      "sha256": "fc16d5395e043dcda5391941ba281ba2cb9f973b8439cacb4ba0e9c322fafd83"
+    },
+    {
+      "path": "electron/background-ipc.js",
+      "bytes": 3393,
+      "sha256": "0b5bec585063a5b09ea189e5592f5177e4d558f1a61d5fcdeb7d4ded9c22d598"
+    },
+    {
+      "path": "electron/cache-purge.js",
+      "bytes": 7646,
+      "sha256": "6690ff4549be34ee387618f167f7c57a69dec04f8aa24dd9e25b27a14cfc0a58"
+    },
+    {
+      "path": "electron/cancel-signal.js",
+      "bytes": 3058,
+      "sha256": "814a727d1929ffb8574ab90dc5c3cc241bc01a847e8e3a349a04a66a3459777b"
+    },
+    {
+      "path": "electron/chart-merge.js",
+      "bytes": 3398,
+      "sha256": "10c1c7e280924d7f4408670cfd340a0907828477e9c2d2ec65cf3a78b845ffb1"
+    },
+    {
+      "path": "electron/client-channel.js",
+      "bytes": 13587,
+      "sha256": "d6c03c95c4781099f8c43116fd61eeb6664e2a8fe5446e4750d8aaabefc40328"
+    },
+    {
+      "path": "electron/codex-ipc.js",
+      "bytes": 40193,
+      "sha256": "aadfe1d154264240e0cbcef2e79ecde46382054c41ddaaa508e42abe29caf919"
+    },
+    {
+      "path": "electron/codex-sources.js",
+      "bytes": 91207,
+      "sha256": "e677d9040e28a29c5a3c600fdd11d2347f9bde96f9309f073fc93ba05cbb9d4d"
+    },
+    {
+      "path": "electron/diagnostics.js",
+      "bytes": 4925,
+      "sha256": "705ae95c454c42cfdbf5535efcceaace12c57b2e701dfb265c0e619ee9cfa0ef"
+    },
+    {
+      "path": "electron/dialog-ipc.js",
+      "bytes": 2057,
+      "sha256": "3b5e6d7b900d0e984ae5199c14a250e3ae1671b0da155d66eb965b1282a24170"
+    },
+    {
+      "path": "electron/disk-space.js",
+      "bytes": 5254,
+      "sha256": "103dce29d01caed1a98b82dc0db7608b8214c94af81c40380a5a32f613ee7cde"
+    },
+    {
+      "path": "electron/downloads-ipc.js",
+      "bytes": 4622,
+      "sha256": "cdd64744fb63db40276ea81cb03d0d4c4e6e677f20ba22b448e40cf8adaae64d"
+    },
+    {
+      "path": "electron/downloads.js",
+      "bytes": 11896,
+      "sha256": "5fd2edbd01427ac873ef24834c2e5113b5e8ec701f13c3893e9ffa138717a7e6"
+    },
+    {
+      "path": "electron/elevation.js",
+      "bytes": 6987,
+      "sha256": "e8e6c7791ea407ff5ebeb5cef3662a59a52282e42b9b1303d2c8733b0a501d7f"
+    },
+    {
+      "path": "electron/endfield/account.js",
+      "bytes": 7041,
+      "sha256": "e1c9f7e9ec450fcf50c1e7dbbeb83ca90b3ef4bc601442d0b70c2044cccbfd95"
+    },
+    {
+      "path": "electron/endfield/config.js",
+      "bytes": 3519,
+      "sha256": "6d165ba6580eac0043f0d7b4e7c51564b28afecdcaebc9a2208621fdfbf8d46e"
+    },
+    {
+      "path": "electron/endfield/gacha.js",
+      "bytes": 6872,
+      "sha256": "5f5f2c9ff4ee7e4609314a5a66cccd28763cb9148b46b7d3021b9154bf84f4da"
+    },
+    {
+      "path": "electron/endfield-gacha.js",
+      "bytes": 628,
+      "sha256": "a10eb9e7fa98a5bbde1f5adbd09541003c3e506ec0cbf603aa3b5f3ed1268543"
+    },
+    {
+      "path": "electron/endfield-ipc.js",
+      "bytes": 22703,
+      "sha256": "6cae6dbf9e732bf0cc42a5cdf8d606235022fc6ec79fb8e78c80865f20cf6f2e"
+    },
+    {
+      "path": "electron/endfield-isolation.js",
+      "bytes": 5809,
+      "sha256": "c1f8929545749219408674bc61e6cea5bf092708b9a482f2d1deff24b3f1a603"
+    },
+    {
+      "path": "electron/endfield-official-dirs.js",
+      "bytes": 5879,
+      "sha256": "aacbd5d4019c8fa8b80a620b69244eda76a141a8b1b5243d0c227a44658c3bf7"
+    },
+    {
+      "path": "electron/endfield-official.js",
+      "bytes": 65774,
+      "sha256": "5079d1a81184d5e0be1475ee96c3676e74bb9c0f60de940cabca92092995aeea"
+    },
+    {
+      "path": "electron/endfield-packs.js",
+      "bytes": 80046,
+      "sha256": "f286e86d145115ab53a6e2def6905648057842ea2a6bd35cc476aa65d9cdd267"
+    },
+    {
+      "path": "electron/file-manager.js",
+      "bytes": 11536,
+      "sha256": "0051ca3b7a3792f9141b4b66ee43590adef3db9afb5efd531439ea34c00db0eb"
+    },
+    {
+      "path": "electron/gacha-backup.js",
+      "bytes": 18122,
+      "sha256": "c5fd3c7729731c735bc0549b4ae1e774a20e7e1d034bac936053adb651053542"
+    },
+    {
+      "path": "electron/gacha-data-ipc.js",
+      "bytes": 12803,
+      "sha256": "668d5602ea3fa42c3ea3165a00b836ee8467df9905addc91b07200f113af59d4"
+    },
+    {
+      "path": "electron/gacha-icons.js",
+      "bytes": 6471,
+      "sha256": "1ba4410a1240f6340b43419a01d20de88b2d2d1c677fb244d57f7f2af5ea54c9"
+    },
+    {
+      "path": "electron/gacha-import.js",
+      "bytes": 10898,
+      "sha256": "0968aec471eb41996008f7a38c1891025cbf0761126e7b173b48d51a41a2d29d"
+    },
+    {
+      "path": "electron/gacha-ipc.js",
+      "bytes": 41175,
+      "sha256": "0e374df12b11fc1812b82748b6439d980c4c1989f5ee399e9da228bd1cae7a51"
+    },
+    {
+      "path": "electron/gacha-meta.js",
+      "bytes": 14804,
+      "sha256": "5cef09bbefcd7f48f4bcf57d528ad0c64fc2fe7de7cafe70d7bb6474f8a6c54f"
+    },
+    {
+      "path": "electron/gacha-sync.js",
+      "bytes": 14376,
+      "sha256": "7c2fd9417206a822821a4ee89f2e5e76963dd5c817fd183f2bc8d28b0013a4f2"
+    },
+    {
+      "path": "electron/gacha-time.js",
+      "bytes": 3145,
+      "sha256": "eb9165eeb819abecbc9ae2b30c911941a4245a47cc3f2593a92c2e0d616fb2b1"
+    },
+    {
+      "path": "electron/gacha.js",
+      "bytes": 43450,
+      "sha256": "dd908e54f817f800ad5fdd80ac7208f85b072eaad649077cdac153cbeefe5e51"
+    },
+    {
+      "path": "electron/game-channels.js",
+      "bytes": 20869,
+      "sha256": "9568bb6114ee275f52455a87c2426c10f9747db9e45284790018a3591f483c8b"
+    },
+    {
+      "path": "electron/game-features.js",
+      "bytes": 33225,
+      "sha256": "f58c1436a34b7a4d7cd06b66c0c76b1704e1db481ff19330898ce1583fab9e6d"
+    },
+    {
+      "path": "electron/game-file-db.js",
+      "bytes": 20072,
+      "sha256": "3b3ca9544416a90f826d6b2849dbd10dbfd5ad8bcfd532e88e1db8aa686310dd"
+    },
+    {
+      "path": "electron/game-heat.js",
+      "bytes": 11551,
+      "sha256": "49fb42123d58303bb0201381fd4330b2669c3938e01d800f714f6d2c0557a026"
+    },
+    {
+      "path": "electron/game-registry.js",
+      "bytes": 8380,
+      "sha256": "6a512a4e7ea341849c5f5afdf962cab46f551d65071d0bba921e7a910d6f6ec9"
+    },
+    {
+      "path": "electron/games-ipc.js",
+      "bytes": 91818,
+      "sha256": "6468f53efe4a932574cf9bdacee2dce075f29950ad813b8507fa8bb95e2623f3"
+    },
+    {
+      "path": "electron/graphics-config.js",
+      "bytes": 16326,
+      "sha256": "31382f42461dcb32e065b782876455b9c79039dfe238a297018db97271ae20a7"
+    },
+    {
+      "path": "electron/graphics-detect.js",
+      "bytes": 23219,
+      "sha256": "411910480b7f8f215962dd8038b9f5f1dc2bfded3730d92872bef99848691ae5"
+    },
+    {
+      "path": "electron/graphics-schema.js",
+      "bytes": 46195,
+      "sha256": "0ca1be8fb7781074151c195c2e6f3df1f95571738a052556f1661ce3ccc14750"
+    },
+    {
+      "path": "electron/hardlink-guard.js",
+      "bytes": 6468,
+      "sha256": "d6e2a2839992e020d2f3c9ff6c71e34faf4af898af63187cd82cdc9e737a19c4"
+    },
+    {
+      "path": "electron/hdiff.js",
+      "bytes": 37349,
+      "sha256": "391c7be790f6c8afa587091abf658e92a88a7d0bef95f781e10b96cb93787552"
+    },
+    {
+      "path": "electron/hg-backgrounds.js",
+      "bytes": 7330,
+      "sha256": "f5c9216e70574d56cabffc0f866d2d4d23acab373adaa74017ffdbef0ad6f9db"
+    },
+    {
+      "path": "electron/hoyolab-ipc.js",
+      "bytes": 22219,
+      "sha256": "9db78051ca326cebef728911cc6aac317b73683d54e75af2a804600d3b40d4a9"
+    },
+    {
+      "path": "electron/http-fetch.js",
+      "bytes": 15278,
+      "sha256": "1037e162ebc179eebb0ff3e79f765ca70a51baa633ff3f2dd0c87d3f66f369ef"
+    },
+    {
+      "path": "electron/hypergryph-skland.js",
+      "bytes": 8339,
+      "sha256": "2c6cdfba12f724046b96f977e9e12d974456a1e5617f1f465020154edd78281f"
+    },
+    {
+      "path": "electron/install-ipc.js",
+      "bytes": 2822,
+      "sha256": "2ceeae94ce826818f7c3b8b22172d3649e4e30d667ca282b4841260de970632e"
+    },
+    {
+      "path": "electron/install-manager.js",
+      "bytes": 4119,
+      "sha256": "2515a91a8a9a984bb42cf4500115333a9e2caf063622f9b792a8d7f853d14f67"
+    },
+    {
+      "path": "electron/json-file.js",
+      "bytes": 4430,
+      "sha256": "8a0b54cbecfbe5c9e820f98595b9b9c6e27eae52d4436024728fdff798f0ff2a"
+    },
+    {
+      "path": "electron/kuro-gacha.js",
+      "bytes": 14924,
+      "sha256": "1ff11f99878213b1c3e8554e0ea34fbbe1abe703b1e6e5041bd690a83207ab8b"
+    },
+    {
+      "path": "electron/kuro-icons.js",
+      "bytes": 8252,
+      "sha256": "9215fd602e94d97c557e43dfb9e3f16f2c77d184809b4cbcbaa9248b2a01bf2d"
+    },
+    {
+      "path": "electron/kuro-krpdiff.js",
+      "bytes": 21692,
+      "sha256": "4c62cac763c309bc649695f9a2e382cda5250b647e07d7ddaf17032bf2019bcb"
+    },
+    {
+      "path": "electron/kuro-packs.js",
+      "bytes": 73174,
+      "sha256": "81cc49ab9600d8163292ebde52d20c5edac01a189b1ed3385675a917b680b637"
+    },
+    {
+      "path": "electron/kuro-predownload.js",
+      "bytes": 81604,
+      "sha256": "923e6adb92e2bacdfbc0ac3b5f8d752ee7a34bb3917ad16abeed4931e6d09d68"
+    },
+    {
+      "path": "electron/link-source.js",
+      "bytes": 7506,
+      "sha256": "0dfed5aa13d34520eed52961ba47f118d17fd1a351d6998d948b21ba770ead05"
+    },
+    {
+      "path": "electron/link.js",
+      "bytes": 15189,
+      "sha256": "4e6ba58d25013be31b2f2e3ee19d3b35171f2087ad95c53151e8ae983a99fd8e"
+    },
+    {
+      "path": "electron/live-danmaku.js",
+      "bytes": 17903,
+      "sha256": "44328c000cca797707afd6ff2d902add45c253bc195eb379ede21cc9d9904b2b"
+    },
+    {
+      "path": "electron/live-ipc.js",
+      "bytes": 40088,
+      "sha256": "f2600608b0e680fa727862f935d550ea3107154a747b3baca4e3445526671f55"
+    },
+    {
+      "path": "electron/live-rooms.js",
+      "bytes": 11173,
+      "sha256": "e259baf4c428dcc6c78887d885ac286f1618f6b847886143aa8f8ed1187a2e1b"
+    },
+    {
+      "path": "electron/lx-source.js",
+      "bytes": 35314,
+      "sha256": "a5d4c4cdf3a65b5612c6cd4bd4ab766f939e8287f74590787329630ab1a76f22"
+    },
+    {
+      "path": "electron/main.js",
+      "bytes": 740971,
+      "sha256": "d3b25d92812f7f06e390b29f67367dcf74353c835a4279a76bd1c0c0531a7554"
+    },
+    {
+      "path": "electron/migrations.js",
+      "bytes": 19265,
+      "sha256": "633277b027ccee9c061576f5d0d9b088e056304d00ce3a18c3924699ffb630bb"
+    },
+    {
+      "path": "electron/minisign.js",
+      "bytes": 9805,
+      "sha256": "9c3da5c3a73809c9eeb26f3c303564d7a4f25f58674a9cdf50a6548ed1e860fc"
+    },
+    {
+      "path": "electron/misc-ipc.js",
+      "bytes": 36137,
+      "sha256": "dca97e17bb4a1727ddf9d53d39536eca2aaf80a50fb1972db317571b0f868979"
+    },
+    {
+      "path": "electron/miyoushe-login.js",
+      "bytes": 25532,
+      "sha256": "3f2c8f0b5d098110aef19a199e7d1a6e91884da217324ca44ea71356cb46cd49"
+    },
+    {
+      "path": "electron/multi-download.js",
+      "bytes": 18654,
+      "sha256": "c1e337d5f557a990cd8686ef34377766c88004aa4f4773af3776a42bcc23a4b1"
+    },
+    {
+      "path": "electron/music-cache.js",
+      "bytes": 16461,
+      "sha256": "38db228e2a4dc4a4301923b1e2d4c9061754fb05d96909dbf0185919acd21c0b"
+    },
+    {
+      "path": "electron/music-ipc.js",
+      "bytes": 75437,
+      "sha256": "8e918e3ff8f6de78d3bbdd9b4863836d86221d4617f76becfc7d8ee4b537ceaf"
+    },
+    {
+      "path": "electron/music-login-preload.js",
+      "bytes": 577,
+      "sha256": "402ba75701036b5b974a4292be8f4ccd108dcb06ad7bf9639c9d494d42c2b274"
+    },
+    {
+      "path": "electron/music-login.js",
+      "bytes": 16282,
+      "sha256": "e911153caadd0900f1b1ca082fcb663921487c87d443af14610561d18258bbff"
+    },
+    {
+      "path": "electron/music-platforms.js",
+      "bytes": 20962,
+      "sha256": "fc577afde9be6b1135232cb82e0864a3fc00ce9c7a9b27b040c54435cbec6094"
+    },
+    {
+      "path": "electron/music-playlists.js",
+      "bytes": 116404,
+      "sha256": "3fe5d286439d36bab0c09ac9d75bd21ee0977cc8a92f15d4f89b0be3e01b5aff"
+    },
+    {
+      "path": "electron/music-resolve.js",
+      "bytes": 7850,
+      "sha256": "c7dd2ca0453d48b071bb3c9a73b5f3ba327e828906db7612836a6ea6be4e8822"
+    },
+    {
+      "path": "electron/music-source.js",
+      "bytes": 52139,
+      "sha256": "614e7e94731f3b9c29b554319dff325a0f4270f27c6c22c5d951496e71562de9"
+    },
+    {
+      "path": "electron/net-throttle.js",
+      "bytes": 8522,
+      "sha256": "27396ae37d9ef31437e6ac698c1027c9a52cc2e383fefae7fed5021b7e4aa286"
+    },
+    {
+      "path": "electron/netease-client.js",
+      "bytes": 16290,
+      "sha256": "fb550ef1fb78edfe316f706a53ff0abfc10e7ddc9a86f5b7657e5dfd2a939287"
+    },
+    {
+      "path": "electron/neverness-channels.js",
+      "bytes": 10465,
+      "sha256": "282f72c53f6465718692c3e5f7d68736cc4125d1f3a1679b359d407647a1837b"
+    },
+    {
+      "path": "electron/neverness-ipc.js",
+      "bytes": 4858,
+      "sha256": "21d0fb07bad065fa7c03c52e102fe6ff65d5b7358181701c125ae2f8b6d15b36"
+    },
+    {
+      "path": "electron/neverness-predownload.js",
+      "bytes": 30526,
+      "sha256": "7f9bc72aa6885c52df1fde0b9f383f081501e4594bae96e82ca6a340441be398"
+    },
+    {
+      "path": "electron/notices.js",
+      "bytes": 25200,
+      "sha256": "f8ed08c15aeed763780f452450cf0ca29ea1394b80152b3b1c2d310415c60778"
+    },
+    {
+      "path": "electron/nte-capture.js",
+      "bytes": 9892,
+      "sha256": "b268b69803352c4e76627d404470591c8572254646c9294bd357e6062a662418"
+    },
+    {
+      "path": "electron/nte-tool.js",
+      "bytes": 5187,
+      "sha256": "68a3c475c610c95f41e5e37c9a05180ef07f0a1ee07621fb3322c2b20a7c87a5"
+    },
+    {
+      "path": "electron/passport-ipc.js",
+      "bytes": 5631,
+      "sha256": "769fe6a2d4796e6a42b0500c63d550f9f67af9830f855007fb99e9b75ef08775"
+    },
+    {
+      "path": "electron/passport-login.js",
+      "bytes": 7207,
+      "sha256": "db8244b37f02ff4b96a53aceb6e1fb178ceda54113f4b6ba845ecc18cb89eba7"
+    },
+    {
+      "path": "electron/path-probe.js",
+      "bytes": 14824,
+      "sha256": "1cd3cb78f9721a45cb72f6900af527e00f7807fc783b3ab38c381a604bc3849c"
+    },
+    {
+      "path": "electron/plugin-host.js",
+      "bytes": 16947,
+      "sha256": "81689c2ff80e70833d62b57f08e3090c6d5d9e4635d658bde0b0c0adfd2e8c0d"
+    },
+    {
+      "path": "electron/plugin-ipc.js",
+      "bytes": 2143,
+      "sha256": "ab33ea2ca3389305de35fea7ef6f4bcd8958b88baa2653286a6d16b1d68c1185"
+    },
+    {
+      "path": "electron/post-art.js",
+      "bytes": 7478,
+      "sha256": "0be31b8456165a3968b7f1623ab2b6a87047f24b89a1f91539347188adfefdd1"
+    },
+    {
+      "path": "electron/postart-ipc.js",
+      "bytes": 1590,
+      "sha256": "26035e572a68350f8013fd98c4fb862367e4b018ddd769d58362f1eadadc94f3"
+    },
+    {
+      "path": "electron/predownload-endfield.js",
+      "bytes": 33435,
+      "sha256": "abdb8742ffdead727e468d947429118baf06fd19e1584e641ec3dbd779bd4b98"
+    },
+    {
+      "path": "electron/predownload-hoyo.js",
+      "bytes": 71112,
+      "sha256": "beed52ff86e79947785f900c6fe35b67c7774cbc979ad5f61f9e1b6d78f2d3d2"
+    },
+    {
+      "path": "electron/predownload-ipc.js",
+      "bytes": 10140,
+      "sha256": "a7f99f0dca7e4cdd8cebc7ca812badd926ba78ebd06984dde7e5f3b7c319c139"
+    },
+    {
+      "path": "electron/predownload-sim.js",
+      "bytes": 12551,
+      "sha256": "6b0505ed086a3ab52b483bc69fabede04e9ccdab4ee0e8c1a2a0e8b48aab5cf0"
+    },
+    {
+      "path": "electron/predownload.js",
+      "bytes": 36031,
+      "sha256": "ead716a714e00ddf4b4a3da86519a550af35eda4d9bb8418e0ad00229762a33b"
+    },
+    {
+      "path": "electron/preload.js",
+      "bytes": 31655,
+      "sha256": "824f622450ac47d9c2bb53d626397a43da3f1d976262f54fe962f0c050d44804"
+    },
+    {
+      "path": "electron/progress-meter.js",
+      "bytes": 8087,
+      "sha256": "192ae125edca4ee5a6faa9ea56db6b0068ae801d788c9f689b598c7c992f9c41"
+    },
+    {
+      "path": "electron/proxy-agent.js",
+      "bytes": 19998,
+      "sha256": "c3418340f2194b65f3242fd31035c2c9f29bedb2b69ff31cf9fe473b7c48690e"
+    },
+    {
+      "path": "electron/ps-path.js",
+      "bytes": 2085,
+      "sha256": "5729da6485cb2fc4980c4d931912873f8a65c71e56089401d114588715cb9a5d"
+    },
+    {
+      "path": "electron/qr-login.js",
+      "bytes": 10308,
+      "sha256": "fb1f490953873f1c1571ad73bc31ad6caca7f696eeaf81bc911e32151744b593"
+    },
+    {
+      "path": "electron/qrcode-lib.js",
+      "bytes": 56694,
+      "sha256": "79ec86f82856005b1c887905cfccfcfbec3821ca61c7fd5a952faa5f778f791c"
+    },
+    {
+      "path": "electron/render-api.js",
+      "bytes": 6477,
+      "sha256": "686628ea8b6ee0d70c28348843c17b652e117be0d60a5ae5e294f7e9f480fa45"
+    },
+    {
+      "path": "electron/roster-ipc.js",
+      "bytes": 2137,
+      "sha256": "8980d616763e64fd6389b5da3af93725dbd4ed339ab6677c91bc3ea43e76b75a"
+    },
+    {
+      "path": "electron/roster.js",
+      "bytes": 22472,
+      "sha256": "9f4819db6e9e81b605617157f19d1a4bdf2c5a6408e49011dac16bac83316885"
+    },
+    {
+      "path": "electron/runtime-check.js",
+      "bytes": 10510,
+      "sha256": "8bced25c2185647458be5f1ce425fcf9a78ad05507dd3351af949897f3522032"
+    },
+    {
+      "path": "electron/runtime-relocate.js",
+      "bytes": 13268,
+      "sha256": "b308dd182fd1ce080da3e7aa2bc91a39d177a6c50bb496239f32b49d11e78315"
+    },
+    {
+      "path": "electron/runtime.js",
+      "bytes": 62293,
+      "sha256": "c81192c5d18bf1da5736717af811979b7c66d767bdc31efcccce942b607b5c92"
+    },
+    {
+      "path": "electron/screenshots-ipc.js",
+      "bytes": 6921,
+      "sha256": "198ed296afeb6bc37779ee5d3750f801225e905421aeb0ba276433e8e3425519"
+    },
+    {
+      "path": "electron/screenshots.js",
+      "bytes": 8082,
+      "sha256": "765d4297b4e15a702aeaf2658b4cc5a0ab2bb74b93899c9757c8079bdd8e9385"
+    },
+    {
+      "path": "electron/seed.js",
+      "bytes": 62991,
+      "sha256": "e616c22adeaa4444a71826bb05eb516d82dad0425607103393124320dcf2adba"
+    },
+    {
+      "path": "electron/servers-ipc.js",
+      "bytes": 90070,
+      "sha256": "2d89b49b3eb374a27a4e497ae3c8212d78efa1fc5bc5b683607e81c05721bbe9"
+    },
+    {
+      "path": "electron/settings-ipc.js",
+      "bytes": 28260,
+      "sha256": "76e4c2ac221eeb711bf600265284f8a33a6519f181e706f2b7a9c8f8ed8a9d92"
+    },
+    {
+      "path": "electron/silver-detect.js",
+      "bytes": 14556,
+      "sha256": "f24f7eb7e84e97cf85bae78efa5a8e0b2dea1e5724bbc965f4fa86eece904b52"
+    },
+    {
+      "path": "electron/silver-installer.js",
+      "bytes": 8120,
+      "sha256": "921cbb6378395220dbb4dd52ed810521404913763597d06f32604fc1cb8ae3f7"
+    },
+    {
+      "path": "electron/silver-ipc.js",
+      "bytes": 5738,
+      "sha256": "b697bf5125c4b4ed92981a16e464de3073a9de84a0b1f422d71b4c02bf209cd5"
+    },
+    {
+      "path": "electron/silver-launch.js",
+      "bytes": 18281,
+      "sha256": "8a4b77b18108177df8d8c90f48d50dd16893ff94fdc49af58a98032755263d3b"
+    },
+    {
+      "path": "electron/silver-official-host.js",
+      "bytes": 23249,
+      "sha256": "a0525025ccfe9749ac42bf8dc202d2a17be2210ca2df0074dc17d360ce39b37f"
+    },
+    {
+      "path": "electron/silver-packages.js",
+      "bytes": 28269,
+      "sha256": "140f6ae671b4d701a42d4eb62b50063addb31c76a0a206949339f8199c99e088"
+    },
+    {
+      "path": "electron/skland-ipc.js",
+      "bytes": 30420,
+      "sha256": "0b706cb2bea327f0f9d5ba1544f4b633eee3b1c7e663812b72eb60176fd6831b"
+    },
+    {
+      "path": "electron/skland.js",
+      "bytes": 17315,
+      "sha256": "24c376e8ef52ca27ee792b90f4abaeb5c42530ef942209c0f223a52b85657523"
+    },
+    {
+      "path": "electron/sophon.js",
+      "bytes": 88379,
+      "sha256": "07017c2371e551dd8ecd5c5a03d80a6d11d6d2b4b912e20945aaef7d8e917d80"
+    },
+    {
+      "path": "electron/starrail-fps.js",
+      "bytes": 3149,
+      "sha256": "eaf6df9019891d4daeaf14754cc7c7ee6a023997f768df70faea6f372a11492c"
+    },
+    {
+      "path": "electron/start-artwork.js",
+      "bytes": 6071,
+      "sha256": "bad7fda5a38ecb4f2b852c76bf3c4ede8418b09c28a9eace925588b4c08789a8"
+    },
+    {
+      "path": "electron/start-video.js",
+      "bytes": 10821,
+      "sha256": "8a814498a4392ced257831cac7b3517361ac99ad611f76f23a6e92ea2f1b01c1"
+    },
+    {
+      "path": "electron/storage-migrate.js",
+      "bytes": 4776,
+      "sha256": "c39c8aa4ed95512b0aa840ef48d7611f1fe92d2ae96c11962b6532693655be6a"
+    },
+    {
+      "path": "electron/store.js",
+      "bytes": 3994,
+      "sha256": "64577f3e813e10659f991febd3b064d1a38360123eaf0cae847dddfe462b1f77"
+    },
+    {
+      "path": "electron/test-sig.cmd",
+      "bytes": 271,
+      "sha256": "327e67fd115246095c086a12ad1db2a4a4b3f937f4ea77674435af0a0e248f84"
+    },
+    {
+      "path": "electron/theme-pack-ipc.js",
+      "bytes": 12050,
+      "sha256": "68ef6db6530e4fe268a7b566b5956a5a68d633d3bc125d6c89a1244ac7a0cf13"
+    },
+    {
+      "path": "electron/theme-pack.js",
+      "bytes": 11738,
+      "sha256": "3302c032062492bbbc29529f633aa12734a35c9dbd3905cdacdf6de0e1c85e4c"
+    },
+    {
+      "path": "electron/uninstall-preload.js",
+      "bytes": 998,
+      "sha256": "7c92ec31f6960ebf6af3f738137894a4b92620b6eca2a960aa6d269f02babbd0"
+    },
+    {
+      "path": "electron/uninstall-registry.js",
+      "bytes": 9172,
+      "sha256": "e382cb51998995a46848aed39aef99e72b2fc4878a72102a4945cda5bd55c7c2"
+    },
+    {
+      "path": "electron/uninstall.js",
+      "bytes": 15692,
+      "sha256": "77d61365d6ae8f877cd3f6c7ea4fa71403b0370c01199071a4b5cd89656f345d"
+    },
+    {
+      "path": "electron/update-ipc.js",
+      "bytes": 2908,
+      "sha256": "d04d5843a8f6497a44f9d78d1ecbb127bae4211c2ad4d1aa8f59e402f6eea851"
+    },
+    {
+      "path": "electron/updater.js",
+      "bytes": 91888,
+      "sha256": "4838c5f87d5b81ecd687ac8185b6861dca02575e9dce7ab83ab70fe27535382f"
+    },
+    {
+      "path": "electron/vendor/hpatchz.exe",
+      "bytes": 515072,
+      "sha256": "9703c694b5955c576d9f0e26e98b60941f0bbb53b382b1f1988d75d461e580cb"
+    },
+    {
+      "path": "electron/vendor/sql-wasm.js",
+      "bytes": 48788,
+      "sha256": "694ca5b36aa3e6e71f417819d7df390b65343665fcfa5c69015ca33d93d291b3"
+    },
+    {
+      "path": "electron/vendor/sql-wasm.wasm",
+      "bytes": 659806,
+      "sha256": "0734155c83e493983d1f2ff5b09a4fab6e35a32e9449c7e4e545756439f62d73"
+    },
+    {
+      "path": "electron/window-ipc.js",
+      "bytes": 8055,
+      "sha256": "7007b348e48059639af66de30f8e977574ec6e8db97bfd900c41ac79cf2af572"
+    },
+    {
+      "path": "electron/window-material.js",
+      "bytes": 3477,
+      "sha256": "ddbe67a199dff2a5ed4a3f0f28ea0b10295cde51f5dd8141dbc9967e7af66dac"
+    },
+    {
+      "path": "electron/wuwa-ipc.js",
+      "bytes": 5401,
+      "sha256": "a51dffa1957a8026610e09e8767ce8bf8fd1f041bf5c37bf0b594848323df256"
+    },
+    {
+      "path": "electron/wuwa-launch.js",
+      "bytes": 5717,
+      "sha256": "e9bc6e5c826353a8c4e7f3c8a6d286781701b4ee475fdeeae2d7ca5ffa509fdd"
+    },
+    {
+      "path": "electron/yostar-packs.js",
+      "bytes": 74200,
+      "sha256": "d2375070aa5be199d1ec9df831073109c85b479c890ae7595004b71b3bc6891c"
+    },
+    {
+      "path": "electron/zzz-global-persistent.js",
+      "bytes": 9749,
+      "sha256": "b2ce650bb800613b1c57493bb7a418f186910aee6822aaa42e50e4891f01ce19"
+    },
+    {
+      "path": "LICENSE",
+      "bytes": 1075,
+      "sha256": "2539c3a38cd972ea745f9886fd5f88b9b62068f6935212e720cf7b4acda5502d"
+    },
+    {
+      "path": "package.json",
+      "bytes": 3304,
+      "sha256": "5554dfdb6e579dccd2ba001248b3d33a1a47dec78e15a67523f9208c947527c1"
+    },
+    {
+      "path": "pnpm-workspace.yaml",
+      "bytes": 72,
+      "sha256": "ea5c3b0bec684ea50e78464c361ea9827217ba075794d7b632d9af934b52576c"
+    },
+    {
+      "path": "PRIVACY.md",
+      "bytes": 9005,
+      "sha256": "337fece9e0b87797fed2564e574281f506179bfe1e2ec43fa0db13a9ab94c766"
+    },
+    {
+      "path": "README.md",
+      "bytes": 122678,
+      "sha256": "d0746778c29738159dd5d70e30f756df3ece360aed18d286c777e37128032cf4"
+    },
+    {
+      "path": "resources/azur-channel/C000.dat",
+      "bytes": 192,
+      "sha256": "3ea6a1ba29fbb72db961d6e966e19992e9a624ff70c52de9421a7f151acebbd4"
+    },
+    {
+      "path": "resources/azur-channel/C001.dat",
+      "bytes": 368,
+      "sha256": "8519ddff29136130c015db99cd76abec75a3c4272ac7064df4a506e61b477268"
+    },
+    {
+      "path": "resources/azur-channel/C500-files.json.gz",
+      "bytes": 734577,
+      "sha256": "cb7e3c877676a07d85567cbea1619767995c30542455bed4ebfb89fc78a6095b"
+    },
+    {
+      "path": "resources/azur-channel/C500.dat",
+      "bytes": 192,
+      "sha256": "1d7a953215d92b77709e2b556e27351dd5d0cf3ae5ce852dbc15b172a55c2936"
+    },
+    {
+      "path": "resources/elevate.exe",
+      "bytes": 107520,
+      "sha256": "9b1fbf0c11c520ae714af8aa9af12cfd48503eedecd7398d8992ee94d1b4dc37"
+    },
+    {
+      "path": "resources/netease-api/app.js",
+      "bytes": 537,
+      "sha256": "476716a876daaf85a0594091a959ad9c0d835d7ffae98a89c560d29697af2ff6"
+    },
+    {
+      "path": "resources/netease-api/data/china_ip_ranges.txt",
+      "bytes": 64582,
+      "sha256": "a4f6c8bd2faaddebd318d22c9e04ba118394b8a49bcec44002fa3501c11788b6"
+    },
+    {
+      "path": "resources/netease-api/data/deviceid.txt",
+      "bytes": 1305973,
+      "sha256": "f82529ab30d42f1f4cf5368fecea4f4f03407afbf1ef0226cc6be88ed62cd895"
+    },
+    {
+      "path": "resources/netease-api/generateConfig.js",
+      "bytes": 1517,
+      "sha256": "fae9d47c16c7776054c69fdbc37914b28431974f173768b3216d3d7ffe045aa2"
+    },
+    {
+      "path": "resources/netease-api/interface.d.ts",
+      "bytes": 66243,
+      "sha256": "6fa7799df09ea02af1d9c1f0117145608bdee19a63e9fd96576bbf264381c1c8"
+    },
+    {
+      "path": "resources/netease-api/LICENSE",
+      "bytes": 1081,
+      "sha256": "e463bb821c363e6182f16ec1bf24405af3315b4adc72fc1402232fa98b9a0b12"
+    },
+    {
+      "path": "resources/netease-api/main.js",
+      "bytes": 1377,
+      "sha256": "b641be24299ffc5ac6b1b55dfbd6991f5574ed6b92d1699eb9b31549f0c4bc71"
+    },
+    {
+      "path": "resources/netease-api/module/activate_init_profile.js",
+      "bytes": 235,
+      "sha256": "647673c5cf5a636a1129a33bf6717cd5dce7081455566e5305dbbfb1855c47f4"
+    },
+    {
+      "path": "resources/netease-api/module/ad_get.js",
+      "bytes": 1312,
+      "sha256": "63cc3df09ae16aafb2ad64a7a23976eb05966263737c2a848e6eca7c3679d07c"
+    },
+    {
+      "path": "resources/netease-api/module/ad_listening_rights.js",
+      "bytes": 285,
+      "sha256": "ed07a0bed601557158826734d0a71ae2d9ef4f3c77a7e635a506fea85bf19dc0"
+    },
+    {
+      "path": "resources/netease-api/module/ad_listening_rights_gain.js",
+      "bytes": 9786,
+      "sha256": "b344f93bd61dfde26099d0870087be1b815418a8c40ebb364a2922452c1e0333"
+    },
+    {
+      "path": "resources/netease-api/module/aidj_content_rcmd.js",
+      "bytes": 1011,
+      "sha256": "aa940e83c49af5b1d57d2cd6962ecde64fbca9b58774977b388cec721ac9f428"
+    },
+    {
+      "path": "resources/netease-api/module/album.js",
+      "bytes": 188,
+      "sha256": "c7a2981784dcfd5f56196f3df3697545238f975c04956a9488bcfd2a328336af"
+    },
+    {
+      "path": "resources/netease-api/module/album_detail.js",
+      "bytes": 258,
+      "sha256": "585ef4c264829b1838fa2703df4bda166293266621afc10a73d577fdfc9108d3"
+    },
+    {
+      "path": "resources/netease-api/module/album_detail_dynamic.js",
+      "bytes": 251,
+      "sha256": "64a4c7ff56b4de0fc950ece4d26b5f12d54d6885cd16d1ce4e4dbee50f10e63c"
+    },
+    {
+      "path": "resources/netease-api/module/album_list.js",
+      "bytes": 429,
+      "sha256": "8e914d4c08e2fe590f07de6fe72f4691bf9f5e6204e1c08a81b7d59eed7b0271"
+    },
+    {
+      "path": "resources/netease-api/module/album_list_style.js",
+      "bytes": 404,
+      "sha256": "1b46234904ea3cfd155ee4bed61c3b490523a0ef509d086b1047814b0f897a91"
+    },
+    {
+      "path": "resources/netease-api/module/album_new.js",
+      "bytes": 361,
+      "sha256": "1e0f3a130b08a12f2ee5255772321964b1eae887442a7b1a7f2ea83cc3f08573"
+    },
+    {
+      "path": "resources/netease-api/module/album_newest.js",
+      "bytes": 186,
+      "sha256": "3419a68a5f137a0f9142b3d6d9f8bf599d3bd7cf7d65124b2d7ab3ecd90761ce"
+    },
+    {
+      "path": "resources/netease-api/module/album_privilege.js",
+      "bytes": 230,
+      "sha256": "232c326cf9f91926b87a0d37a3dcd01ab61b6e7e7384ad02dcf199c80710991b"
+    },
+    {
+      "path": "resources/netease-api/module/album_songsaleboard.js",
+      "bytes": 482,
+      "sha256": "48e4675ab42a2af1fd670d6e0a776fc6101f9ab8690b2869c32d5a620ddc6422"
+    },
+    {
+      "path": "resources/netease-api/module/album_sub.js",
+      "bytes": 281,
+      "sha256": "96aa0cd0d4abc345774a33439d4133a8a01e98183e9df2a01cd41fc16c9379e1"
+    },
+    {
+      "path": "resources/netease-api/module/album_sublist.js",
+      "bytes": 291,
+      "sha256": "f1144eaa094304e7509e509d19fa69c5cf25dfaf04328513a89f284438bad779"
+    },
+    {
+      "path": "resources/netease-api/module/api.js",
+      "bytes": 556,
+      "sha256": "ffa8c64f06c4de94e325cebee7622bb1a1f616ff1c7819a9886679e8566eabfe"
+    },
+    {
+      "path": "resources/netease-api/module/artists.js",
+      "bytes": 189,
+      "sha256": "b7adc45277b86324c4a742fc95dc1a4f809d2259c10b8582307c74d0a28802ad"
+    },
+    {
+      "path": "resources/netease-api/module/artist_album.js",
+      "bytes": 317,
+      "sha256": "1db0660a631daa9ba64d82b2ab21c75fce7ddf3191e23d3a440ec4e9cc93c6c6"
+    },
+    {
+      "path": "resources/netease-api/module/artist_desc.js",
+      "bytes": 228,
+      "sha256": "4d71a04cf64daa73dc8025e72e13a1d1ed2762e226ac35f0c7fa31b3ec637432"
+    },
+    {
+      "path": "resources/netease-api/module/artist_detail.js",
+      "bytes": 204,
+      "sha256": "14948fcfea9d7e7cb6b443576c5c0ce5221218a336fccd34081566ce9274fe95"
+    },
+    {
+      "path": "resources/netease-api/module/artist_detail_dynamic.js",
+      "bytes": 227,
+      "sha256": "b4b4e9d9e5fb2e90749047ce9e43eb1c9b3f9a852e5f93acb88a75c450758e1f"
+    },
+    {
+      "path": "resources/netease-api/module/artist_fans.js",
+      "bytes": 285,
+      "sha256": "3c84831e872878579c0519e9ce32a755f03630aa0cc180428f69bcb921c9e27f"
+    },
+    {
+      "path": "resources/netease-api/module/artist_follow_count.js",
+      "bytes": 255,
+      "sha256": "7a870fd2bb3ecc37984b8ef07eeeaf33d4783e93cf0fe46deecafe26015fc576"
+    },
+    {
+      "path": "resources/netease-api/module/artist_list.js",
+      "bytes": 653,
+      "sha256": "b8449481406966e4a4f79316dc9791adba92c1fd57f4b4c08d68633838bd25a5"
+    },
+    {
+      "path": "resources/netease-api/module/artist_mv.js",
+      "bytes": 294,
+      "sha256": "041bf1c2376422439aa6fdd35a820d4591ce7b2d52a539e06ed9160479805e65"
+    },
+    {
+      "path": "resources/netease-api/module/artist_new_mv.js",
+      "bytes": 297,
+      "sha256": "1a4cc078a24bdd9605cf68cb3b0b39e794b912649211bc0b2e80aa032dcd8ed3"
+    },
+    {
+      "path": "resources/netease-api/module/artist_new_song.js",
+      "bytes": 299,
+      "sha256": "f4b0987dd2e705a890bd287b348f240fe806c05731bc38ad3dd598ce7414e13a"
+    },
+    {
+      "path": "resources/netease-api/module/artist_new_song_mv_list_v2.js",
+      "bytes": 454,
+      "sha256": "be7050917a283528fa03d86b0b70ec3a7e4408bff7aa3e9764b595f852025088"
+    },
+    {
+      "path": "resources/netease-api/module/artist_new_song_playall.js",
+      "bytes": 251,
+      "sha256": "bf818d91b9300ad158209a7a5bfa3692f634a334f78d93c577b56ecf49b42bca"
+    },
+    {
+      "path": "resources/netease-api/module/artist_songs.js",
+      "bytes": 349,
+      "sha256": "d8a99a25e18e7d11b66828920b2bf716ab2fce0a1d30f8ebd418f2d42ad8580e"
+    },
+    {
+      "path": "resources/netease-api/module/artist_sub.js",
+      "bytes": 327,
+      "sha256": "e6e6b0cc78a12b23d8092c387eaf2e25fcacd42537b8ef68f652b7978cdffff3"
+    },
+    {
+      "path": "resources/netease-api/module/artist_sublist.js",
+      "bytes": 289,
+      "sha256": "377be7b3da05e1a560a8718755c608135650193aa6d74241eafee0ce2eaae260"
+    },
+    {
+      "path": "resources/netease-api/module/artist_top_song.js",
+      "bytes": 236,
+      "sha256": "2be6bf821627e67d851b0ed75ef5faf18be7ce7a9883df66e6b4fd9da8dbee5e"
+    },
+    {
+      "path": "resources/netease-api/module/artist_video.js",
+      "bytes": 377,
+      "sha256": "546939d306d17f55177920b4aa870c5b0696353f6a6e4358a42ca41c637608fb"
+    },
+    {
+      "path": "resources/netease-api/module/audio_match.js",
+      "bytes": 524,
+      "sha256": "68315797ca79bc202bd0884565b18227d9915ae631913fd011d8e31bcbf54513"
+    },
+    {
+      "path": "resources/netease-api/module/avatar_upload.js",
+      "bytes": 474,
+      "sha256": "39ce32dcd8de48cc16b97e7de8c3720e0782aa021e9c569b275ce0794c0dfc99"
+    },
+    {
+      "path": "resources/netease-api/module/banner.js",
+      "bytes": 332,
+      "sha256": "8afd160679a17c7b6b9873e3aa855b32890f9a6354122a701858260657bd4025"
+    },
+    {
+      "path": "resources/netease-api/module/batch.js",
+      "bytes": 294,
+      "sha256": "c30959948c3af19bfec68474743fa3bcbcd8598c1d5296fcc88c7e784ed70bf9"
+    },
+    {
+      "path": "resources/netease-api/module/broadcast_category_region_get.js",
+      "bytes": 253,
+      "sha256": "e623da657e26740e63bf4b789f00378a6b8af7b3b7be624003e9cef8f9d1e355"
+    },
+    {
+      "path": "resources/netease-api/module/broadcast_channel_collect_list.js",
+      "bytes": 352,
+      "sha256": "f93bc83e86f034cfc468b367d5abf1a8152c5d6d569eedf7189e8e358c7e9088"
+    },
+    {
+      "path": "resources/netease-api/module/broadcast_channel_currentinfo.js",
+      "bytes": 274,
+      "sha256": "d27165b614e9e5246b51a1cdbc6df4a768b812500c2a418c75b9262f0fdce80a"
+    },
+    {
+      "path": "resources/netease-api/module/broadcast_channel_list.js",
+      "bytes": 400,
+      "sha256": "c72eed6fc180851a21178567685b9498747569e8d09e74f81c084b26787b943e"
+    },
+    {
+      "path": "resources/netease-api/module/broadcast_sub.js",
+      "bytes": 361,
+      "sha256": "33e501271b78b54c93f55502ed7a38c0ff0742b9f13a86258fd7234692ef7f36"
+    },
+    {
+      "path": "resources/netease-api/module/calendar.js",
+      "bytes": 278,
+      "sha256": "342c500c1e7ca46d29b50d38683b68c06ff0ef31562e4faa76b178571d066050"
+    },
+    {
+      "path": "resources/netease-api/module/captcha_safe_sent.js",
+      "bytes": 271,
+      "sha256": "bfae4d079821e8dd4d19e4793c0421f8f8a8305ac472a31fc55d3d0b6b3b6560"
+    },
+    {
+      "path": "resources/netease-api/module/captcha_sent.js",
+      "bytes": 313,
+      "sha256": "fca60af2264bff3419131081e9e15ad7544b8f2b15fed182b4e484e71868bb6f"
+    },
+    {
+      "path": "resources/netease-api/module/captcha_sent_v1.js",
+      "bytes": 351,
+      "sha256": "0fd3996f540e11fa99b8dae0b5eb95909e09dec557cf5bdcfa76bfb4abe1a99e"
+    },
+    {
+      "path": "resources/netease-api/module/captcha_verify.js",
+      "bytes": 302,
+      "sha256": "4f5f1fe741be69a91d9cb548b769bff964959651fae9034b2b73bb894bac477e"
+    },
+    {
+      "path": "resources/netease-api/module/cellphone_existence_check.js",
+      "bytes": 317,
+      "sha256": "f96b7b5158f0d3f19bd6eca248ceae44c75138ab1222f363de56d05717317071"
+    },
+    {
+      "path": "resources/netease-api/module/chart_detail.js",
+      "bytes": 317,
+      "sha256": "ff8ea996852aedbb2aed5056e5352d074edef6d18f7d215921dd3d1a3dd6aa60"
+    },
+    {
+      "path": "resources/netease-api/module/chart_song_detail.js",
+      "bytes": 322,
+      "sha256": "93a7750ec0e72d6a1fef9541569f9393d85385a68667f5618c04f94807ff4dac"
+    },
+    {
+      "path": "resources/netease-api/module/check_music.js",
+      "bytes": 794,
+      "sha256": "cd825fa064bb6e5e38ecff7069cfe3cbea0c293e1b3ee62a176a49051d425663"
+    },
+    {
+      "path": "resources/netease-api/module/cloud.js",
+      "bytes": 3974,
+      "sha256": "1da4649d01b03aed97c2fb8ff88fa484fd48e0e1eb10c43023b15f0710586031"
+    },
+    {
+      "path": "resources/netease-api/module/cloudsearch.js",
+      "bytes": 436,
+      "sha256": "2c831a3a86413c2747b92970041387fcdb934aba5aabf9a6c2f91816ade80657"
+    },
+    {
+      "path": "resources/netease-api/module/cloud_import.js",
+      "bytes": 1106,
+      "sha256": "208a1295b6127ad80248fc5be49b3467e222f39cac5636cf843b52234c722b8a"
+    },
+    {
+      "path": "resources/netease-api/module/cloud_lyric_get.js",
+      "bytes": 280,
+      "sha256": "589733567c1353036b7d99365258379f9fb510edba20a0704690955ad50b71b4"
+    },
+    {
+      "path": "resources/netease-api/module/cloud_match.js",
+      "bytes": 288,
+      "sha256": "fcc3202bab998fb1ab6d9b5286b8c29a78a968f7e79823c4afae99b11d0ce653"
+    },
+    {
+      "path": "resources/netease-api/module/cloud_upload_complete.js",
+      "bytes": 1400,
+      "sha256": "cc122ef92836e95d8aa97dd45779c7b64da00213a90daffec1c6bb357825c044"
+    },
+    {
+      "path": "resources/netease-api/module/comment.js",
+      "bytes": 761,
+      "sha256": "fa2046784eb7e3d37e7ab3067e6f366d94b40e26fc78776e76251c6be0f50469"
+    },
+    {
+      "path": "resources/netease-api/module/comment_add.js",
+      "bytes": 446,
+      "sha256": "26ed6f24769517b30e10eacbc8712bf82f780bfed56e5ab61b25dab1bb1fa550"
+    },
+    {
+      "path": "resources/netease-api/module/comment_album.js",
+      "bytes": 362,
+      "sha256": "08d651f8b4751461378cfa9755fbe9b142213e2d2dd329de15d661e4e43ddae5"
+    },
+    {
+      "path": "resources/netease-api/module/comment_delete.js",
+      "bytes": 371,
+      "sha256": "10ba851110e5ee54285930be10794192904fcd286097514c7b0f34afd7f7c984"
+    },
+    {
+      "path": "resources/netease-api/module/comment_dj.js",
+      "bytes": 362,
+      "sha256": "9d5d445ca307b5fac1a265f4bdfc81aaf8bd7a6013df2f15d4376ce3b02b775b"
+    },
+    {
+      "path": "resources/netease-api/module/comment_event.js",
+      "bytes": 348,
+      "sha256": "a23a51f29c800883f1b95cc8ef3b57e5654642fca7e9be4d2a909efe5c08907a"
+    },
+    {
+      "path": "resources/netease-api/module/comment_floor.js",
+      "bytes": 458,
+      "sha256": "78593f31a824e7c0d65bcbbd29ac32be62303195792c2adc8ed9e20be697cc8a"
+    },
+    {
+      "path": "resources/netease-api/module/comment_hot.js",
+      "bytes": 473,
+      "sha256": "94fafa467651ee90fa732d4e745696decd598b31f7d08abf234d8ff1f0009c6d"
+    },
+    {
+      "path": "resources/netease-api/module/comment_hug_list.js",
+      "bytes": 575,
+      "sha256": "5d54a3d1ec0aab5bb765cfe4fe46322dc203aa664b18cc3d3f025a2da3677524"
+    },
+    {
+      "path": "resources/netease-api/module/comment_info_list.js",
+      "bytes": 943,
+      "sha256": "c0b6dd8ff3c09ef9541344c01d3525bb2e83fdd1b504f2fee71d5d99abf85730"
+    },
+    {
+      "path": "resources/netease-api/module/comment_like.js",
+      "bytes": 526,
+      "sha256": "ccbb0b2114b1301022fafe4b5ca2265bd1861378500c3ef1978a06ed8c3b50bf"
+    },
+    {
+      "path": "resources/netease-api/module/comment_music.js",
+      "bytes": 362,
+      "sha256": "f2da30b1e7bf7028c5679cc77314a91936e58cd2679409d9040d3ba7e5d1c1ad"
+    },
+    {
+      "path": "resources/netease-api/module/comment_mv.js",
+      "bytes": 358,
+      "sha256": "e412c1ba6bdf7230d690cffc1c6f25cbfbe6a9394ddc9c2c937192c9949e5acc"
+    },
+    {
+      "path": "resources/netease-api/module/comment_new.js",
+      "bytes": 967,
+      "sha256": "5434cdaf8854cd77d654fc54a3588752a1912a34922d3974fe40b73dbde82348"
+    },
+    {
+      "path": "resources/netease-api/module/comment_playlist.js",
+      "bytes": 362,
+      "sha256": "43770523b279a41c88c07c77133b2e93895b90bd83a421d6073269dde3609a9a"
+    },
+    {
+      "path": "resources/netease-api/module/comment_reply.js",
+      "bytes": 430,
+      "sha256": "53d7b48ab3058b34d048cc726d3e886ba828676b0ed5f0ed34b1fd63951b4bf5"
+    },
+    {
+      "path": "resources/netease-api/module/comment_report.js",
+      "bytes": 290,
+      "sha256": "27744a77501b431a4ef7b81bd25a6f6e9a6a0c01832acfa60f2c6e6185f126d2"
+    },
+    {
+      "path": "resources/netease-api/module/comment_video.js",
+      "bytes": 363,
+      "sha256": "80a11779d1782cda8e1f354af0724f7aadbcfe86afde7bec8af202dcee0ec420"
+    },
+    {
+      "path": "resources/netease-api/module/countries_code_list.js",
+      "bytes": 200,
+      "sha256": "a26131b47d7b1bf8942dd1756100b4e2f3767ed9bc73398dd9968740d9606721"
+    },
+    {
+      "path": "resources/netease-api/module/creator_authinfo_get.js",
+      "bytes": 215,
+      "sha256": "a42d2b8d2732fabc84b809d221477f2214ecd1790ce2157914d82a53918a445b"
+    },
+    {
+      "path": "resources/netease-api/module/daily_signin.js",
+      "bytes": 552,
+      "sha256": "6b6183fefb762f25ef5b46682b7556878227298fd878f38d4b899275f94c53c7"
+    },
+    {
+      "path": "resources/netease-api/module/decrypt.js",
+      "bytes": 2403,
+      "sha256": "d64bf5bce14397d27506278a1e001b367f3b883a9a8666037bfa37f5819ba141"
+    },
+    {
+      "path": "resources/netease-api/module/deviceinfo_center_upload.js",
+      "bytes": 653,
+      "sha256": "dfeb9f37c4e18b2e5923bfbccaed1a43656d92eb005b7d4e0286ea7ca84409d8"
+    },
+    {
+      "path": "resources/netease-api/module/device_kickoff.js",
+      "bytes": 308,
+      "sha256": "6cc52fdd36ec40354f36259735ccb12437b0fafbaa55c6774b2687d467216214"
+    },
+    {
+      "path": "resources/netease-api/module/device_list.js",
+      "bytes": 256,
+      "sha256": "f031beb97bb35910d92a076a9212308ca78ace8c19b588e2ff6562fe265c0dc8"
+    },
+    {
+      "path": "resources/netease-api/module/digitalAlbum_detail.js",
+      "bytes": 259,
+      "sha256": "4133463315b360164c34ad1b1df10d7208f35b1c9e5e10516748113f5539e50c"
+    },
+    {
+      "path": "resources/netease-api/module/digitalAlbum_ordering.js",
+      "bytes": 463,
+      "sha256": "415537ea0fef3299c7da3317aebd3a9e14f30e808b5604913ede066fff4451f2"
+    },
+    {
+      "path": "resources/netease-api/module/digitalAlbum_purchased.js",
+      "bytes": 314,
+      "sha256": "168f964b774ea57bd7f43d748e62a2d030ce4aac7ef5754c3a9490209e2d2834"
+    },
+    {
+      "path": "resources/netease-api/module/digitalAlbum_sales.js",
+      "bytes": 277,
+      "sha256": "95df58a42052ce10bcdc268b69889b6acc6742a700ee7948b0ec536abb85da3a"
+    },
+    {
+      "path": "resources/netease-api/module/djRadio_top.js",
+      "bytes": 532,
+      "sha256": "b66272f58a9105baa0490c609da52f327cc3898da81e8aab49bc69a35ba71f57"
+    },
+    {
+      "path": "resources/netease-api/module/dj_banner.js",
+      "bytes": 186,
+      "sha256": "7deb26c97c48ca69a8d966db7366bd8637aa2a90936a987bec0a9ea09b0f469e"
+    },
+    {
+      "path": "resources/netease-api/module/dj_category_excludehot.js",
+      "bytes": 221,
+      "sha256": "93ae08ebe30f89ec396f121dc0b66fa4a66eca147b804dc327c8487bfd9c1760"
+    },
+    {
+      "path": "resources/netease-api/module/dj_category_recommend.js",
+      "bytes": 222,
+      "sha256": "63f6d8ad6a961987963227acbe9fe3132e59c1af4dd8b9617868d046097bdd2d"
+    },
+    {
+      "path": "resources/netease-api/module/dj_catelist.js",
+      "bytes": 194,
+      "sha256": "ccf9d0791a5ea9b78014e30d5d01b9b75f76902c33dd1ff8ae70f76f16f7b128"
+    },
+    {
+      "path": "resources/netease-api/module/dj_detail.js",
+      "bytes": 224,
+      "sha256": "6c9328797400f9ffa06c2d19831e458a908bba65d67ddef74e8e7e033f10ecc7"
+    },
+    {
+      "path": "resources/netease-api/module/dj_difm_all_style_channel.js",
+      "bytes": 254,
+      "sha256": "19a2c55b10e0d6ec743833787de21b846bb14010bc100a6706c3219e93bbd447"
+    },
+    {
+      "path": "resources/netease-api/module/dj_difm_channel_subscribe.js",
+      "bytes": 238,
+      "sha256": "0abab8dcf50b20f92587e330ee8e3ecb64673f0f62f6f5d83cac533df6b0cbfe"
+    },
+    {
+      "path": "resources/netease-api/module/dj_difm_channel_unsubscribe.js",
+      "bytes": 246,
+      "sha256": "c715c1592021bcec806131a1f23ca9ff8f93f3b4b8fbbb82253d37244575a1bd"
+    },
+    {
+      "path": "resources/netease-api/module/dj_difm_playing_tracks_list.js",
+      "bytes": 314,
+      "sha256": "1fc5dad573178be1ed8573df9b3271ae2d3096945468e0556d9462c2f3392509"
+    },
+    {
+      "path": "resources/netease-api/module/dj_difm_subscribe_channels_get.js",
+      "bytes": 282,
+      "sha256": "9742beb8c4cea6b79a27f21806ce721d771e98682444bb0f28eae8c3125b7d18"
+    },
+    {
+      "path": "resources/netease-api/module/dj_hot.js",
+      "bytes": 266,
+      "sha256": "dbd0b3aff27d160a2d74a3a32e83610a2b008c40da2b6763f316c4bd80d7421e"
+    },
+    {
+      "path": "resources/netease-api/module/dj_paygift.js",
+      "bytes": 310,
+      "sha256": "3aee122c5db0d1c358017533c01a83ddcca23e1a85961a30bad2941b6f163b03"
+    },
+    {
+      "path": "resources/netease-api/module/dj_personalize_recommend.js",
+      "bytes": 251,
+      "sha256": "092b7061132fb584b6fb96da3928fdf14124ff889ee0f39cdc32ea3841ee729d"
+    },
+    {
+      "path": "resources/netease-api/module/dj_program.js",
+      "bytes": 371,
+      "sha256": "fe2c81701de14e0f83bd25d92d480fdebbfa07c3204de86525f4dc1a8e8d6de8"
+    },
+    {
+      "path": "resources/netease-api/module/dj_program_detail.js",
+      "bytes": 232,
+      "sha256": "dd410ba2bb21afd247568b446a3d6f5af250fe6d4e64227e1821b4d6912ce618"
+    },
+    {
+      "path": "resources/netease-api/module/dj_program_toplist.js",
+      "bytes": 274,
+      "sha256": "608ccf53f00c8fff7ef972d327b2c7dbd96a8e840ad8cbdc2bb2a09fab0e73f4"
+    },
+    {
+      "path": "resources/netease-api/module/dj_program_toplist_hours.js",
+      "bytes": 296,
+      "sha256": "d99f4f34ff1cce7c50bc366ef490cd012e11561ac2f98b621f018f8ef5a2f027"
+    },
+    {
+      "path": "resources/netease-api/module/dj_radio_hot.js",
+      "bytes": 295,
+      "sha256": "5aa35a821970cf530cfbe4fc72de88dd0fd1ac579aee9f18acae38df3ff20cd5"
+    },
+    {
+      "path": "resources/netease-api/module/dj_recommend.js",
+      "bytes": 188,
+      "sha256": "20b54ab4d535afb0ea91f3cc8980300dd4cb3a76ed0f3ffc8e4340497874d610"
+    },
+    {
+      "path": "resources/netease-api/module/dj_recommend_type.js",
+      "bytes": 653,
+      "sha256": "c4fa627bd2fafc9da0fb87452508eb135fe1592b4fef7f4c5a3e9a62a9e66204"
+    },
+    {
+      "path": "resources/netease-api/module/dj_sub.js",
+      "bytes": 280,
+      "sha256": "81b970db7679002909b4c8c61fd0493b15314c2fd4b7e9da79582c18481f9ead"
+    },
+    {
+      "path": "resources/netease-api/module/dj_sublist.js",
+      "bytes": 292,
+      "sha256": "0905c046727d5e46ae7a0e269d9f231a07c536f85928fd4df36bd60bd1878d43"
+    },
+    {
+      "path": "resources/netease-api/module/dj_subscriber.js",
+      "bytes": 308,
+      "sha256": "4931d102a8d9c20fe4db91de0db10a5705811eba25e45e598fb2faef9057a1fa"
+    },
+    {
+      "path": "resources/netease-api/module/dj_today_perfered.js",
+      "bytes": 268,
+      "sha256": "10c9a00db132c0765a5798b5adab129639151071a0d47a5a888b2954c7fc1143"
+    },
+    {
+      "path": "resources/netease-api/module/dj_toplist.js",
+      "bytes": 397,
+      "sha256": "0960dae92165a20d4feff0956097243c5e296041e3111cccd0dc0d102bdb8523"
+    },
+    {
+      "path": "resources/netease-api/module/dj_toplist_hours.js",
+      "bytes": 273,
+      "sha256": "d017899db9ee3f157b06b86a29cd3f03eca18b95b8671787dc193ba9fdeba491"
+    },
+    {
+      "path": "resources/netease-api/module/dj_toplist_newcomer.js",
+      "bytes": 274,
+      "sha256": "61a98a4228fb9f463bfe32af5b1b283a515cc44f0af74d3f793aca6e451cf1e9"
+    },
+    {
+      "path": "resources/netease-api/module/dj_toplist_pay.js",
+      "bytes": 264,
+      "sha256": "253ac327546c8001e7dca55124c38f87188cbb405599425a5ebbcae392ee0df1"
+    },
+    {
+      "path": "resources/netease-api/module/dj_toplist_popular.js",
+      "bytes": 273,
+      "sha256": "b9f996fcf46f840e0f8eb31a1677b9299e7484b747d677f4a2df2b9ac6bff249"
+    },
+    {
+      "path": "resources/netease-api/module/eapi_decrypt.js",
+      "bytes": 625,
+      "sha256": "a1923294beb2496d800f4a2fce47c830d6464ff4528e23ecbdb0d1a3110c89a5"
+    },
+    {
+      "path": "resources/netease-api/module/event.js",
+      "bytes": 281,
+      "sha256": "7a0b383fbcc246b1c9454ee17e922086a0d9b2b13ae1e0c615e41b95c1ee3e02"
+    },
+    {
+      "path": "resources/netease-api/module/event_del.js",
+      "bytes": 223,
+      "sha256": "65489b835ab2e2c985959e775a921458e18fb48da12fce092f73c2725ac8a4c8"
+    },
+    {
+      "path": "resources/netease-api/module/event_forward.js",
+      "bytes": 276,
+      "sha256": "5f6744ad00b7ff114a4861c776efe83803781f31a15b9d7910923066526c960f"
+    },
+    {
+      "path": "resources/netease-api/module/event_privacy.js",
+      "bytes": 747,
+      "sha256": "550059f3473b84967d6d40093f38fd12027bafd94b9ec4e0e67e7f2f9f26cd4e"
+    },
+    {
+      "path": "resources/netease-api/module/fanscenter_basicinfo_age_get.js",
+      "bytes": 212,
+      "sha256": "9ef71a39263c27b7933fbed6295cb701cb55ab2aa3d872786b4d0daecc2c4db5"
+    },
+    {
+      "path": "resources/netease-api/module/fanscenter_basicinfo_gender_get.js",
+      "bytes": 232,
+      "sha256": "6b31fe8ffc45f353f75e4b39d3a2ad2d05f07f373482b8ab339541c0875a67b4"
+    },
+    {
+      "path": "resources/netease-api/module/fanscenter_basicinfo_province_get.js",
+      "bytes": 234,
+      "sha256": "2fbfc0b62fc84adc565e6519881872c64db947974313d3f557c2c766d7dd9039"
+    },
+    {
+      "path": "resources/netease-api/module/fanscenter_overview_get.js",
+      "bytes": 201,
+      "sha256": "b749a87ae916d08981b1f150fbfd20b3c9b4223f00ee4764ad2d447cc88a7ad1"
+    },
+    {
+      "path": "resources/netease-api/module/fanscenter_trend_list.js",
+      "bytes": 372,
+      "sha256": "9a71d1f9ee5a6c80bd60cb590318ba87bed8ca5bf7bf0360292775c00c6a1ba0"
+    },
+    {
+      "path": "resources/netease-api/module/fans_group_detail.js",
+      "bytes": 318,
+      "sha256": "cd6eba9be9528a0ced20677c979664bf6c684c1a8726fac044d4122aaa7608c8"
+    },
+    {
+      "path": "resources/netease-api/module/fans_group_feed_recommend.js",
+      "bytes": 415,
+      "sha256": "def50fb0faf9b777e8883fe7ba2f34834eaed868ee418bde90ebddec334536ab"
+    },
+    {
+      "path": "resources/netease-api/module/fans_group_user_groups.js",
+      "bytes": 269,
+      "sha256": "1c3c7a9ce947e2eee8fa69bdec9ca36ad057dd62c320414954a635f7e24576d1"
+    },
+    {
+      "path": "resources/netease-api/module/fans_group_user_group_detail.js",
+      "bytes": 311,
+      "sha256": "c3dbcb82d7ac9f49297611b2ddb1b7606c45a48c7a93d4b6c89496a7b1b9d30b"
+    },
+    {
+      "path": "resources/netease-api/module/fm_trash.js",
+      "bytes": 268,
+      "sha256": "38e183c952311259410ebe08ee5c07529f1e5bf7f3a2d7a1785bf71ccc2bb299"
+    },
+    {
+      "path": "resources/netease-api/module/follow.js",
+      "bytes": 277,
+      "sha256": "0b4a55fb6ee44718df68c030f1d695a9aac34d872c34598da2e6390ee61dceca"
+    },
+    {
+      "path": "resources/netease-api/module/get_userids.js",
+      "bytes": 221,
+      "sha256": "e7751b89c7a01faae90183be76482fbdd4a86bbf1a2d3cf658cb8688079ccd4e"
+    },
+    {
+      "path": "resources/netease-api/module/history_recommend_songs.js",
+      "bytes": 257,
+      "sha256": "65e801e29d07bcee1dd68f1d28d64bb8b8affb72b68f6bee34781b0bdd2c9939"
+    },
+    {
+      "path": "resources/netease-api/module/history_recommend_songs_detail.js",
+      "bytes": 294,
+      "sha256": "75c997da1ae4c02a4505a63e436cdad1ed24db107cdea9c905bf8bd1823f481b"
+    },
+    {
+      "path": "resources/netease-api/module/homepage_block_page.js",
+      "bytes": 512,
+      "sha256": "b37f377001f3e00c7b8b3f33252f0e4ee665894fcb16a39d0ef40ae670ac2694"
+    },
+    {
+      "path": "resources/netease-api/module/homepage_dragon_ball.js",
+      "bytes": 532,
+      "sha256": "04a83c84e0f618aaa3d21cd1a43db369a063c4b27353e7322f57609c2bb65d83"
+    },
+    {
+      "path": "resources/netease-api/module/hot_topic.js",
+      "bytes": 258,
+      "sha256": "4661fabe7faf76c32ba3534889c1964123035cecf4c299146459058a4e04ea32"
+    },
+    {
+      "path": "resources/netease-api/module/hug_comment.js",
+      "bytes": 443,
+      "sha256": "9b57787aa707d13b5aaad725f229ec1edb72106fffeca0b5ad193aeaebb88c56"
+    },
+    {
+      "path": "resources/netease-api/module/inner_version.js",
+      "bytes": 336,
+      "sha256": "a046cb42d1d6099da72b6984df3dae12730be9f1eca77a076c694c48c85bc573"
+    },
+    {
+      "path": "resources/netease-api/module/lbs_city_code.js",
+      "bytes": 253,
+      "sha256": "58d80bbb4531d45f6999179f09d3e763a89a3f5a9b0fd39eef4000d4b97d88d3"
+    },
+    {
+      "path": "resources/netease-api/module/like.js",
+      "bytes": 350,
+      "sha256": "475a4f8880ce2fac8c5521533b6e93c045657fe783be2de4bb104bb3de5043d4"
+    },
+    {
+      "path": "resources/netease-api/module/likelist.js",
+      "bytes": 226,
+      "sha256": "127011717cdf38e00d5e5ec83b191ccd73e6e7a05171fa618c33d27532b582c9"
+    },
+    {
+      "path": "resources/netease-api/module/like_v1.js",
+      "bytes": 363,
+      "sha256": "b3aad5987f3e94a9c83eb34699161998db1bb0d02bea5af822dc2c5eda398ed5"
+    },
+    {
+      "path": "resources/netease-api/module/listentogether_accept.js",
+      "bytes": 305,
+      "sha256": "42c65502c7e64e2e296127601bee768d0ea66aef158b0f6799b6e130727967da"
+    },
+    {
+      "path": "resources/netease-api/module/listentogether_end.js",
+      "bytes": 240,
+      "sha256": "5133259b2e8deb4a2d8c6c493a9c7d1c7b2b5b1a1fcef180bfa94cac88af12af"
+    },
+    {
+      "path": "resources/netease-api/module/listentogether_heatbeat.js",
+      "bytes": 333,
+      "sha256": "20e0dd27fdeab3df19551786f05271c7b2a583f874c2e57a762ebe8c46941449"
+    },
+    {
+      "path": "resources/netease-api/module/listentogether_play_command.js",
+      "bytes": 543,
+      "sha256": "cf5dbb2478ae0934153aa9ad69a73c53948167dc7fb36d9499e1491240cd4adc"
+    },
+    {
+      "path": "resources/netease-api/module/listentogether_room_check.js",
+      "bytes": 244,
+      "sha256": "c9248f95a264e56307b7943f7196358a7502b1e23b92955de44dfde0a6dfe43e"
+    },
+    {
+      "path": "resources/netease-api/module/listentogether_room_create.js",
+      "bytes": 246,
+      "sha256": "b85d8955bcb228026e3c06c90ad868d40698ea7832d432b48807e541896c2ac4"
+    },
+    {
+      "path": "resources/netease-api/module/listentogether_status.js",
+      "bytes": 214,
+      "sha256": "15a63a5f78c2167fbf0c5ecde9462a2ea1247854efc4b4617b8ea10f334561b7"
+    },
+    {
+      "path": "resources/netease-api/module/listentogether_sync_list_command.js",
+      "bytes": 622,
+      "sha256": "ce587ebd8434fb866ea6cd615ec36218b1be7182808c4b1fdb4fe072e0c28cea"
+    },
+    {
+      "path": "resources/netease-api/module/listentogether_sync_playlist_get.js",
+      "bytes": 274,
+      "sha256": "a06b46507adf936da6915d3d7334b2916dd5f7b57105ad74d06386558915dfe8"
+    },
+    {
+      "path": "resources/netease-api/module/listen_data_realtime_report.js",
+      "bytes": 307,
+      "sha256": "b79675c72a5948c40d47e5bce47c89c9474d37986bcd60956dc1ec312e2db1d7"
+    },
+    {
+      "path": "resources/netease-api/module/listen_data_report.js",
+      "bytes": 364,
+      "sha256": "7b18ea7a4d33dce4ea97226891f6c298862adc6727b69494c39fbb45452a5619"
+    },
+    {
+      "path": "resources/netease-api/module/listen_data_song_play_rank.js",
+      "bytes": 367,
+      "sha256": "0e657ac46676f813ba447844206a0cb925e3af26dd5c015ba22765d436f7e4b6"
+    },
+    {
+      "path": "resources/netease-api/module/listen_data_today_song.js",
+      "bytes": 239,
+      "sha256": "2b5a0fb992f62ecf4f835d89e73141ca2d2a4749d103efaa26b84a1ddd766816"
+    },
+    {
+      "path": "resources/netease-api/module/listen_data_total.js",
+      "bytes": 227,
+      "sha256": "fdb410ea9e032770f4e77e159b8f714ad0d58abf8cbe278120749f351642edd9"
+    },
+    {
+      "path": "resources/netease-api/module/listen_data_year_report.js",
+      "bytes": 236,
+      "sha256": "7c6657f8a51d7ab88a6b19c3e4bb4f8649adaecafc4dfb6de790f7099559a782"
+    },
+    {
+      "path": "resources/netease-api/module/login.js",
+      "bytes": 952,
+      "sha256": "8067f802442f32444715cf2892ddfbbf3cbb9edce0d26b8c24def42697db2851"
+    },
+    {
+      "path": "resources/netease-api/module/login_cellphone.js",
+      "bytes": 967,
+      "sha256": "af02f632dfcd984c178cd458ee80550693cf916390b340f04dea3d73de486989"
+    },
+    {
+      "path": "resources/netease-api/module/login_refresh.js",
+      "bytes": 424,
+      "sha256": "749d9c08ed2d2961435a79c5adfd29cb6d64f9f9f09b160a4ac54b22cf597d05"
+    },
+    {
+      "path": "resources/netease-api/module/login_status.js",
+      "bytes": 424,
+      "sha256": "9f69e7bc09e8f7db393b16741b724b72ca8dc6d480e9e76b93e4250f59eb65ff"
+    },
+    {
+      "path": "resources/netease-api/module/logout.js",
+      "bytes": 165,
+      "sha256": "1a7ed147663b99427afdb6f93ea6e2f2a9fd66aba01f4fad071e05ad911fda70"
+    },
+    {
+      "path": "resources/netease-api/module/lyric.js",
+      "bytes": 268,
+      "sha256": "f81c151ac74abce8fc1dd9e520d820fa993f59487b46255840c3fb80c474ee91"
+    },
+    {
+      "path": "resources/netease-api/module/lyric_new.js",
+      "bytes": 328,
+      "sha256": "08a3613292d69ff8cb16b5b650543fc1465464488f97f1732b7e436bfc53ffd3"
+    },
+    {
+      "path": "resources/netease-api/module/middle_play_do_lottery.js",
+      "bytes": 439,
+      "sha256": "938e17fb52f158a3d6548345d49f46284adaa691c4001c38c839662fe5bfe41c"
+    },
+    {
+      "path": "resources/netease-api/module/middle_play_lottery_remain_chance.js",
+      "bytes": 345,
+      "sha256": "48dc885db8f4074c1e17ad27b681f29718264b393b6ac30f64f4786b29b0156c"
+    },
+    {
+      "path": "resources/netease-api/module/mlog_music_rcmd.js",
+      "bytes": 348,
+      "sha256": "5ea392fb2af00eed0ea29fc1876af33646e2e631268f816b195f59736925b5b5"
+    },
+    {
+      "path": "resources/netease-api/module/mlog_to_video.js",
+      "bytes": 263,
+      "sha256": "9f286e8850e56301659fd566663d08de4292f18818a12b31604a6781e7b7808b"
+    },
+    {
+      "path": "resources/netease-api/module/mlog_url.js",
+      "bytes": 269,
+      "sha256": "b71476588326219dbedf0504a14348181bcb5546016d654af9629103b5322745"
+    },
+    {
+      "path": "resources/netease-api/module/msg_comments.js",
+      "bytes": 339,
+      "sha256": "d00cc0bcb1f34e9e72525e2e3b1f5496106325fe18c6c5277047ae2e8410a010"
+    },
+    {
+      "path": "resources/netease-api/module/msg_forwards.js",
+      "bytes": 275,
+      "sha256": "efa69704f32ffc83f86a6321eb0f5bfc398b6a4af53e9ad2639bf25d89dc9190"
+    },
+    {
+      "path": "resources/netease-api/module/msg_notices.js",
+      "bytes": 258,
+      "sha256": "c016fe1512c2b9981dd2ea5a0ceebae29b87bd8d5f10dc5b3d23edc5d68adab6"
+    },
+    {
+      "path": "resources/netease-api/module/msg_private.js",
+      "bytes": 282,
+      "sha256": "37fc8c8b9fc016d098010a32353ab393e0c3052247ef9ec416139215b96778ae"
+    },
+    {
+      "path": "resources/netease-api/module/msg_private_history.js",
+      "bytes": 311,
+      "sha256": "c41dc3f06e9791cf4fc34e2d0d09149c266c888d51d5a6f83a9935c9d9cab5aa"
+    },
+    {
+      "path": "resources/netease-api/module/msg_recentcontact.js",
+      "bytes": 226,
+      "sha256": "6347e4eecdbb2f64849bd8d90d481991be1cffcb5c9fd0588061ef2745769de5"
+    },
+    {
+      "path": "resources/netease-api/module/musician_cloudbean.js",
+      "bytes": 204,
+      "sha256": "f72e6d855e6a625783729f6377dc86e5dca88116e7fbf21f792aaf48c58b1fa0"
+    },
+    {
+      "path": "resources/netease-api/module/musician_cloudbean_obtain.js",
+      "bytes": 308,
+      "sha256": "b4f3d0ca3c6a45cee4b189c68b18d8bde3c747d25fdb2ada4ad9f93b66d5bf9c"
+    },
+    {
+      "path": "resources/netease-api/module/musician_data_overview.js",
+      "bytes": 258,
+      "sha256": "482b2d26083d5bcba42885ebb7786db0b43cde05d5883aaa36d3eb8a4e3b308d"
+    },
+    {
+      "path": "resources/netease-api/module/musician_play_trend.js",
+      "bytes": 335,
+      "sha256": "b426e5ef1be79a32fd168eafb75cd017f25088bd4a67c21e1535596386930f8f"
+    },
+    {
+      "path": "resources/netease-api/module/musician_sign.js",
+      "bytes": 210,
+      "sha256": "510c8948ae97d8d82e222652d90b3c6cf71fee5f56a19c1a392a4b07e9cbf982"
+    },
+    {
+      "path": "resources/netease-api/module/musician_tasks.js",
+      "bytes": 252,
+      "sha256": "dca0a1a2fb3e77abdc496c0449b3c64e1217c718de95e21fa02c697305f5d74b"
+    },
+    {
+      "path": "resources/netease-api/module/musician_tasks_new.js",
+      "bytes": 253,
+      "sha256": "c60593f78a8f9a8dcfc258190d7b8ec9bfadc4c17c47ddf14f3d2d12b8b6d7a7"
+    },
+    {
+      "path": "resources/netease-api/module/musician_vip_tasks.js",
+      "bytes": 255,
+      "sha256": "b3f6312f0421a45973b2784b2bc3b8488723c5bf908fb599b4a0657ed7d65191"
+    },
+    {
+      "path": "resources/netease-api/module/music_first_listen_info.js",
+      "bytes": 261,
+      "sha256": "d2e05b532cee7b618488206b4f20357babd09ba8e3dc1463ed2e0923fc12bbbc"
+    },
+    {
+      "path": "resources/netease-api/module/mv_all.js",
+      "bytes": 420,
+      "sha256": "275b1ce9acfacbb4f7a43af9e5d34014f39b8e347e116ee3e0913147f1c1a39e"
+    },
+    {
+      "path": "resources/netease-api/module/mv_detail.js",
+      "bytes": 219,
+      "sha256": "9e96572304d32777e09a1f966bc69ab075e8e752507000713a452f5749115e7f"
+    },
+    {
+      "path": "resources/netease-api/module/mv_detail_info.js",
+      "bytes": 314,
+      "sha256": "a0ae7f5c1f36589e00ddf9010239e279133ce2d8c43990f0f69fe122c281ff55"
+    },
+    {
+      "path": "resources/netease-api/module/mv_exclusive_rcmd.js",
+      "bytes": 260,
+      "sha256": "4e61664117f508e38b0b3d69c550e9eb22b1a51a2ddf7802e0d241892d0b443b"
+    },
+    {
+      "path": "resources/netease-api/module/mv_first.js",
+      "bytes": 297,
+      "sha256": "f369038718d6fabd56653b6c8a69b11367f3e5325a7cf78c6d918dc5a81bf9cf"
+    },
+    {
+      "path": "resources/netease-api/module/mv_sub.js",
+      "bytes": 317,
+      "sha256": "0a24f0a3edc3d72764e4a575706cd85e12eb9d6a9dfed9778f39acceac829b27"
+    },
+    {
+      "path": "resources/netease-api/module/mv_sublist.js",
+      "bytes": 318,
+      "sha256": "af6e39f05e5e6296a555332d12aec2c845a539229f6ca21738a3f413b29b5bf0"
+    },
+    {
+      "path": "resources/netease-api/module/mv_url.js",
+      "bytes": 270,
+      "sha256": "fa5dcad8d1a6323bea8f6fa8841508d4f089c3a60ed52741289106201b74386b"
+    },
+    {
+      "path": "resources/netease-api/module/nickname_check.js",
+      "bytes": 223,
+      "sha256": "85faa42404415bb445283be0b99dd9a311f3908a71358e3708ba06464084bb79"
+    },
+    {
+      "path": "resources/netease-api/module/personalized.js",
+      "bytes": 323,
+      "sha256": "9c272a44dad27d0f18cbb2d169de58b03bf8f2ad3ed8e9cd336a58273c0ec0ec"
+    },
+    {
+      "path": "resources/netease-api/module/personalized_djprogram.js",
+      "bytes": 207,
+      "sha256": "9830c3cde5bd943ea2a6b01739c69c4943b2387b7d25261f3afa8e1fab330d4b"
+    },
+    {
+      "path": "resources/netease-api/module/personalized_mv.js",
+      "bytes": 179,
+      "sha256": "3b1be3daf1d23c9f40d59bbef1457b180ca2776ec8353a0073a71e64bc0ddf30"
+    },
+    {
+      "path": "resources/netease-api/module/personalized_newsong.js",
+      "bytes": 312,
+      "sha256": "45ff8ae4cdd407852a88726fc82bc85a2b76a6efd8956eb0526c2aeb9b7e839f"
+    },
+    {
+      "path": "resources/netease-api/module/personalized_privatecontent.js",
+      "bytes": 212,
+      "sha256": "481c4089eb012edc8eccd4c7f1f2b5e5c29ec09f155309dbee9f66a1d3da239d"
+    },
+    {
+      "path": "resources/netease-api/module/personalized_privatecontent_list.js",
+      "bytes": 316,
+      "sha256": "148632917a44b7404c9fb1974eaeba9cea83e641f2eda757639ecfb9ea3e4a5e"
+    },
+    {
+      "path": "resources/netease-api/module/personal_fm.js",
+      "bytes": 176,
+      "sha256": "9d8ff490dd1dc42c209748ce59b678a5d22de73a7f40864aff28332da93e3e4d"
+    },
+    {
+      "path": "resources/netease-api/module/personal_fm_mode.js",
+      "bytes": 284,
+      "sha256": "a47988091edc1da3054905184db044cab6fc7cd4f3ab2a397326d7ae7d0bfb46"
+    },
+    {
+      "path": "resources/netease-api/module/playlist_category_list.js",
+      "bytes": 292,
+      "sha256": "94bb5f409186b38b112515817c0951cf393d703254754e33963b2a1d462d9a58"
+    },
+    {
+      "path": "resources/netease-api/module/playlist_catlist.js",
+      "bytes": 191,
+      "sha256": "b326a7bb7502155c745852deb1515defa30e6d238076508e1d46462788d55171"
+    },
+    {
+      "path": "resources/netease-api/module/playlist_cover_update.js",
+      "bytes": 652,
+      "sha256": "8fdbcb9b0afb784207a71ac2bd28dbeff71eef3511b61f5c92a1b4ce3f96e0c2"
+    },
+    {
+      "path": "resources/netease-api/module/playlist_create.js",
+      "bytes": 390,
+      "sha256": "6b4ed3828000e600e2ef301e03f7e8c8c032f5a97f497e08e01c5dcc0852190e"
+    },
+    {
+      "path": "resources/netease-api/module/playlist_delete.js",
+      "bytes": 237,
+      "sha256": "9641144cabb2666c4cc9bf7f07a2d2dc8dbc1f218407aa8eee4337909643a1b4"
+    },
+    {
+      "path": "resources/netease-api/module/playlist_desc_update.js",
+      "bytes": 248,
+      "sha256": "a2e3a2b56991a7ef33bf26d6da5d39716e05cadf32fe7e46a6c80c8521c15791"
+    },
+    {
+      "path": "resources/netease-api/module/playlist_detail.js",
+      "bytes": 254,
+      "sha256": "24016c435f942e9debd49053cd0d74fa5117f02db8062258583a10ddfe5af6e2"
+    },
+    {
+      "path": "resources/netease-api/module/playlist_detail_dynamic.js",
+      "bytes": 265,
+      "sha256": "20a21bdd4f3361f45879a7be8df580d6de012c49a7f249f5eba568b7daa9a0d9"
+    },
+    {
+      "path": "resources/netease-api/module/playlist_detail_rcmd_get.js",
+      "bytes": 288,
+      "sha256": "01c4cf2f25de02ce1108ca0a67e97374f0cb6bdf21eb75640c55b12780f5573c"
+    },
+    {
+      "path": "resources/netease-api/module/playlist_highquality_tags.js",
+      "bytes": 234,
+      "sha256": "34bee3b87eb5cc1096ff90da3e2cfcb480b8ae27bb28573ee9b991b18ddf373c"
+    },
+    {
+      "path": "resources/netease-api/module/playlist_hot.js",
+      "bytes": 190,
+      "sha256": "db9e93e334924222d9c57f68b1c4c111117bcc65761a23c5a448c66eb41387d4"
+    },
+    {
+      "path": "resources/netease-api/module/playlist_import_name_task_create.js",
+      "bytes": 1505,
+      "sha256": "37a3c2f919561e2de0a09026f229d9b5b27c4d4b5e1b363b2ef9d547aa55698f"
+    },
+    {
+      "path": "resources/netease-api/module/playlist_import_task_status.js",
+      "bytes": 268,
+      "sha256": "2a4180521515fd3755354d342b56feb05ee3f5274d714f8f929d170b6fd839f2"
+    },
+    {
+      "path": "resources/netease-api/module/playlist_mylike.js",
+      "bytes": 284,
+      "sha256": "daec3fa6da187a04411092d321b878a477246221cc68f6ef94955c35bd07614a"
+    },
+    {
+      "path": "resources/netease-api/module/playlist_name_update.js",
+      "bytes": 245,
+      "sha256": "11a157015641474a2bf06b05f23bc385e8a5ca52356c77cfdd9491bb7747d76c"
+    },
+    {
+      "path": "resources/netease-api/module/playlist_order_update.js",
+      "bytes": 255,
+      "sha256": "86f94d37e3f29a5c27edbbaf6daf12d438df71fad40759afe3d61e8aba2fe795"
+    },
+    {
+      "path": "resources/netease-api/module/playlist_privacy.js",
+      "bytes": 245,
+      "sha256": "d9566a21e59463f5abeb8c4a8e93fee154dcd0360a6e7e140d40db728d01ec34"
+    },
+    {
+      "path": "resources/netease-api/module/playlist_subscribe.js",
+      "bytes": 499,
+      "sha256": "1541d0d2ba4062bf51517c9b4a3d9e95682e701688fa2cc2a93f794858f3a089"
+    },
+    {
+      "path": "resources/netease-api/module/playlist_subscribers.js",
+      "bytes": 284,
+      "sha256": "aa1d863dab3cd26fcccf8fd1377bb976bb1edcb6b13646a55223dfedb6f72c4e"
+    },
+    {
+      "path": "resources/netease-api/module/playlist_tags_update.js",
+      "bytes": 248,
+      "sha256": "e546ecc9d8790cdcf463ab9f95590cc9ea83bd645bba010682ad0a34b7e81920"
+    },
+    {
+      "path": "resources/netease-api/module/playlist_tracks.js",
+      "bytes": 972,
+      "sha256": "882688ccb3053cf93910d1ab8d80ebacb7e89309145191fcee747b4b12714a8c"
+    },
+    {
+      "path": "resources/netease-api/module/playlist_track_add.js",
+      "bytes": 437,
+      "sha256": "dd4b3ee5a067e28c10695dd32d12e1a92f98d8aa29b73ce71f4442471fca4db5"
+    },
+    {
+      "path": "resources/netease-api/module/playlist_track_all.js",
+      "bytes": 918,
+      "sha256": "787aecddc2d29e7a0523974ad78e470b6e647b7d0687697d6cdba0565aca2dfe"
+    },
+    {
+      "path": "resources/netease-api/module/playlist_track_delete.js",
+      "bytes": 440,
+      "sha256": "65228a4d3b1382d48157972c868a5aef99da04731789081aa36bf2627dd6bed1"
+    },
+    {
+      "path": "resources/netease-api/module/playlist_update.js",
+      "bytes": 485,
+      "sha256": "2a8c95d16871a824a9b89beb83fb18a1a46d3e94f412f80f337f74f16394afe7"
+    },
+    {
+      "path": "resources/netease-api/module/playlist_update_playcount.js",
+      "bytes": 225,
+      "sha256": "9fe82dd180498bbe7c5eb1876579183704bcdb452273ed98e7c20ca84943cab2"
+    },
+    {
+      "path": "resources/netease-api/module/playlist_video_recent.js",
+      "bytes": 209,
+      "sha256": "85292982204afd973a22292dbaeb9146f40369e22b6f2784231a60d990223984"
+    },
+    {
+      "path": "resources/netease-api/module/playmode_intelligence_list.js",
+      "bytes": 352,
+      "sha256": "c1726b7ca52e45570b774b29faef52aa2f1fd44c8677522f3a4e26087a9e5b1b"
+    },
+    {
+      "path": "resources/netease-api/module/playmode_song_vector.js",
+      "bytes": 228,
+      "sha256": "2c958ca493d547af0e31e4f59f28c293e80be4b8b26b283ad1011c945e33288a"
+    },
+    {
+      "path": "resources/netease-api/module/pl_count.js",
+      "bytes": 205,
+      "sha256": "4b664fefa570877d308495bcf9a956bb8cecf3bb48bb8dc41b45b844e709cfa0"
+    },
+    {
+      "path": "resources/netease-api/module/program_recommend.js",
+      "bytes": 313,
+      "sha256": "50cdb7f2388acaf245c3105f80eb5c1e0304999ecce55272a33451f83edc3649"
+    },
+    {
+      "path": "resources/netease-api/module/radio_sport_get.js",
+      "bytes": 223,
+      "sha256": "ba2547fe11faa5ea96e939ecd7a2104aebd45252ec9198c412ec3dee0b5a7b6f"
+    },
+    {
+      "path": "resources/netease-api/module/rebind.js",
+      "bytes": 349,
+      "sha256": "d098850aa294024d2f8a4f0f9accc2621a87e50d767e3bb2738ed98375fad030"
+    },
+    {
+      "path": "resources/netease-api/module/recent_listen_list.js",
+      "bytes": 206,
+      "sha256": "53a17ed25e291427c0ffa7aaa3c1a47e9ae9c3dc54a2df8f9ad933a1749dffe8"
+    },
+    {
+      "path": "resources/netease-api/module/recommend_category_configs.js",
+      "bytes": 265,
+      "sha256": "b34719496c9557bf488cb2e79288c5a0cc20fa03b207d1feebd30e0e6b46fef8"
+    },
+    {
+      "path": "resources/netease-api/module/recommend_category_set.js",
+      "bytes": 414,
+      "sha256": "725ee28b35f6f00b118f383d917220460cd12fd7c0cc9de4578a8cc58fde07f9"
+    },
+    {
+      "path": "resources/netease-api/module/recommend_category_songs.js",
+      "bytes": 250,
+      "sha256": "982f283bf13c9edbc713125d10ca412db61d60c404bf237bd21d087b6e9d50e9"
+    },
+    {
+      "path": "resources/netease-api/module/recommend_resource.js",
+      "bytes": 222,
+      "sha256": "c60687445d968c85cd3b62a71964ddb731bd4b73ce682d3e30adc4dffcc59df8"
+    },
+    {
+      "path": "resources/netease-api/module/recommend_songs.js",
+      "bytes": 268,
+      "sha256": "2a09b5ca8f0609c4d0efcac5c10ef49e6d457361ce3134b04f75b0e09edd35b2"
+    },
+    {
+      "path": "resources/netease-api/module/recommend_songs_dislike.js",
+      "bytes": 329,
+      "sha256": "59fe44e57718ccb14c4be0c28d2b25922f5ac184a8be3b7d980fccaf1c135248"
+    },
+    {
+      "path": "resources/netease-api/module/recommend_songs_v1.js",
+      "bytes": 282,
+      "sha256": "e1cc3204313f6bec5587e0d8230cfc77f5f691680965a5cab7657592e1ed2ef3"
+    },
+    {
+      "path": "resources/netease-api/module/record_recent_album.js",
+      "bytes": 244,
+      "sha256": "bd915973ff7219f2eb9bb1296dff59c5232aa6493e0a194813a2f36fc613a80f"
+    },
+    {
+      "path": "resources/netease-api/module/record_recent_dj.js",
+      "bytes": 246,
+      "sha256": "8f259e4958d95f069e16f982f8f335422f1ffee6deb838abffb2e0bab75c15ab"
+    },
+    {
+      "path": "resources/netease-api/module/record_recent_playlist.js",
+      "bytes": 247,
+      "sha256": "f800cccfdafa6f170fb0c5554d526174e74790bff8f3e14791119111da66a9e7"
+    },
+    {
+      "path": "resources/netease-api/module/record_recent_song.js",
+      "bytes": 243,
+      "sha256": "93b65c0d5bf6c9d912ce3c6d5da79f8d5168b3247473b7c0ddb54bbc8638c6db"
+    },
+    {
+      "path": "resources/netease-api/module/record_recent_video.js",
+      "bytes": 247,
+      "sha256": "85686559b2ea654f1fd2c88c5ad4df1ed99be8cd22c12621a1fbd2f866fbd606"
+    },
+    {
+      "path": "resources/netease-api/module/record_recent_voice.js",
+      "bytes": 244,
+      "sha256": "bd9584ca4427177615c01815adb4010dee99d06c083e23f062f07722c9bba8a7"
+    },
+    {
+      "path": "resources/netease-api/module/register_anonimous.js",
+      "bytes": 1532,
+      "sha256": "a3211a71bf02bdee0bf56e85c95347485b4898abaf46e1d70c4cfc22bb3248a7"
+    },
+    {
+      "path": "resources/netease-api/module/register_cellphone.js",
+      "bytes": 441,
+      "sha256": "464cd21bd75a7164cda565d9c9c3b1c4aff36c58f6034e209520c25748843e6a"
+    },
+    {
+      "path": "resources/netease-api/module/register_neapikey.js",
+      "bytes": 1477,
+      "sha256": "31a3af1a5b85a718b2e60253c7ca8cbb0df94bbba6f8c078f8bc7a22d3b3e6d9"
+    },
+    {
+      "path": "resources/netease-api/module/register_xeapikey.js",
+      "bytes": 1827,
+      "sha256": "603877347b416253497a7f52433ad3c7c142b4ab05abcbfc046067126beb7cd4"
+    },
+    {
+      "path": "resources/netease-api/module/related_allvideo.js",
+      "bytes": 295,
+      "sha256": "d475e84f6e452fcde2f814786081758346d1bf45330c346e91272603f14a81d2"
+    },
+    {
+      "path": "resources/netease-api/module/related_playlist.js",
+      "bytes": 1090,
+      "sha256": "a1f3330d0618661f83954be9932a7c615d207daeb90815cd047b3d248aa0d92e"
+    },
+    {
+      "path": "resources/netease-api/module/relay_play_state_submit.js",
+      "bytes": 946,
+      "sha256": "983b6f568330b5a9cd118ea077c397db2a11d4d86ce7a5ab68d682d65fbf30f3"
+    },
+    {
+      "path": "resources/netease-api/module/rep_ugc_activity_collect.js",
+      "bytes": 347,
+      "sha256": "30f698936217437c47d1421c17cf9fe4ad48382ad810848aa633bfcd8cb81e9a"
+    },
+    {
+      "path": "resources/netease-api/module/rep_ugc_activity_get.js",
+      "bytes": 197,
+      "sha256": "c323027e7229a908421bdd212bf66b72817d52c132df3f305d37b5c0f1973a9b"
+    },
+    {
+      "path": "resources/netease-api/module/rep_ugc_exam_info_get.js",
+      "bytes": 600,
+      "sha256": "3fde66ad939e9b5629622fccf10a4442d08003c5744098ab38446ccbd7f56f82"
+    },
+    {
+      "path": "resources/netease-api/module/rep_ugc_exam_question_single_get.js",
+      "bytes": 754,
+      "sha256": "0f36470081e35bc2445b39280da470f311390b6ee1930967df53c2c30309dc37"
+    },
+    {
+      "path": "resources/netease-api/module/rep_ugc_exam_result_get.js",
+      "bytes": 745,
+      "sha256": "045e91dc9b4118a5488a45faac90ee92dff6e62ba30b265bda91841b56ca0b36"
+    },
+    {
+      "path": "resources/netease-api/module/rep_ugc_exam_start.js",
+      "bytes": 580,
+      "sha256": "5ff78a940572fc05806d73e7232cfd7bd9f5e0a02f295d49c2f8b7246a39147a"
+    },
+    {
+      "path": "resources/netease-api/module/rep_ugc_exam_submit.js",
+      "bytes": 920,
+      "sha256": "d736021cdb7ba27e50001759feaf2114b5d2d39a8f980a34977870a561eecb0d"
+    },
+    {
+      "path": "resources/netease-api/module/rep_ugc_user_collect-vip.js",
+      "bytes": 336,
+      "sha256": "8f960d2ee3a74bf97fed7a830034de0ea8cb2a39178987a3cc1c322137707aad"
+    },
+    {
+      "path": "resources/netease-api/module/rep_ugc_user_get.js",
+      "bytes": 199,
+      "sha256": "f629141fbf02384406d11451745db1a46c3cfbe74497057d9017bbea063a74be"
+    },
+    {
+      "path": "resources/netease-api/module/rep_ugc_user_sign.js",
+      "bytes": 194,
+      "sha256": "a403eed12651059242c249c0b5fcdaf741f19aaf6430700ab56a01f5a6dcd084"
+    },
+    {
+      "path": "resources/netease-api/module/rep_ugc_user_vip.js",
+      "bytes": 405,
+      "sha256": "938652756cc384a8e3ac48bc75959ad720e9d12c37ce8ac9d263251c944f12f0"
+    },
+    {
+      "path": "resources/netease-api/module/resource_like.js",
+      "bytes": 481,
+      "sha256": "01d139a5fb7b241aa1e1f08efdf1a60f0415289d393a6ecadd7e6f62b062f823"
+    },
+    {
+      "path": "resources/netease-api/module/sati_resource_list.js",
+      "bytes": 280,
+      "sha256": "9483ca53abd6eefe0ce397ec659226f1b9a0e20e9c4a34b021d7bc95c06318ae"
+    },
+    {
+      "path": "resources/netease-api/module/sati_resource_list_more.js",
+      "bytes": 270,
+      "sha256": "b8b8e76a7013c5e5ef217cfd001d7ed431252847329a414716248a765708082a"
+    },
+    {
+      "path": "resources/netease-api/module/sati_resource_sub.js",
+      "bytes": 267,
+      "sha256": "7911c864a1d1a8fa266ec9d265696ea6e5a145c92ea9ef4b4bd7e3fbe245d722"
+    },
+    {
+      "path": "resources/netease-api/module/sati_resource_sub_list.js",
+      "bytes": 222,
+      "sha256": "598ec0687559fd1d5e77f956915c3f2879dc8363036bd2d1e4e939db395e7fb3"
+    },
+    {
+      "path": "resources/netease-api/module/sati_tag_list.js",
+      "bytes": 213,
+      "sha256": "cffdcbbe043a04052b49bb690e715601931738f73840f53797d4eb9e84d962dd"
+    },
+    {
+      "path": "resources/netease-api/module/sati_timescene_resources_get.js",
+      "bytes": 295,
+      "sha256": "fb5773068ad8a98af7e2399b0f6eb165b0e6df7ee753ede9f0c21447219c352d"
+    },
+    {
+      "path": "resources/netease-api/module/scrobble.js",
+      "bytes": 1817,
+      "sha256": "55335d1aad3eac75aedf71d0556c1c26cd04a5ad81c792ef4df73709d14d575e"
+    },
+    {
+      "path": "resources/netease-api/module/scrobble_v1.js",
+      "bytes": 3450,
+      "sha256": "6f680aa4fe637a51868fde0fa80e92819f895aa7022e1b479c34ed149b818509"
+    },
+    {
+      "path": "resources/netease-api/module/search.js",
+      "bytes": 678,
+      "sha256": "0272ab7a5620253eefc80708f6116876e8ae0c3745d1028a0062d71d8f689bf4"
+    },
+    {
+      "path": "resources/netease-api/module/search_default.js",
+      "bytes": 193,
+      "sha256": "a65dfd804593330f54cb22f057c4c16d6f9ac78f4372d1de19d2bf2294e169eb"
+    },
+    {
+      "path": "resources/netease-api/module/search_hot.js",
+      "bytes": 208,
+      "sha256": "ea366a190326a52a7e0199ab63a03db4210bbaf3658b245b85c78f0869b857b5"
+    },
+    {
+      "path": "resources/netease-api/module/search_hot_detail.js",
+      "bytes": 204,
+      "sha256": "025969627c943d13d89e8fa69a8552fd447534155757e4d874837789d0c97632"
+    },
+    {
+      "path": "resources/netease-api/module/search_match.js",
+      "bytes": 446,
+      "sha256": "690e0b7a2eefc30651ec2bbd17a4ba032230d74e3f5ef763909bf16f7e146ebf"
+    },
+    {
+      "path": "resources/netease-api/module/search_multimatch.js",
+      "bytes": 292,
+      "sha256": "a37c892438f8c7b159339a6be9992f274a5c8a1c11025e2c98c81017f06e4f02"
+    },
+    {
+      "path": "resources/netease-api/module/search_suggest.js",
+      "bytes": 315,
+      "sha256": "d400e46560aaed24d85b02d3d2d192d9a1f10b2b00dcb7a230dd008d39da371b"
+    },
+    {
+      "path": "resources/netease-api/module/search_suggest_pc.js",
+      "bytes": 267,
+      "sha256": "919626d6e359833e5afe864567763ba326b44c9fef17b45c5deb7f1d0fb30cdc"
+    },
+    {
+      "path": "resources/netease-api/module/send_album.js",
+      "bytes": 302,
+      "sha256": "f1b6fa34580dd33251ef16bb34607fd90787e8aebd3d1c586252e0c648ed56aa"
+    },
+    {
+      "path": "resources/netease-api/module/send_playlist.js",
+      "bytes": 305,
+      "sha256": "ebb12c1ae9d883ca0ad45a56c7fc71e3953d359d0a75e13467004d2f5b8f08f5"
+    },
+    {
+      "path": "resources/netease-api/module/send_song.js",
+      "bytes": 301,
+      "sha256": "51f94841576599da996f6ce3cc8459a9511fe43d6f87da06505cdb2c8477d207"
+    },
+    {
+      "path": "resources/netease-api/module/send_text.js",
+      "bytes": 271,
+      "sha256": "b707cc54efb21caaece73f92cdfad4ae87e28d541348e129d0cb0967792db275"
+    },
+    {
+      "path": "resources/netease-api/module/setting.js",
+      "bytes": 194,
+      "sha256": "11d617883182b63466b3ebe7120be27b7e61cef50abb835473809200cfc6f9f0"
+    },
+    {
+      "path": "resources/netease-api/module/share_resource.js",
+      "bytes": 376,
+      "sha256": "6e2f55982fba470e87fe7c456634ff6be8bb3ff4649c8c3995362e4319539aec"
+    },
+    {
+      "path": "resources/netease-api/module/sheet_list.js",
+      "bytes": 247,
+      "sha256": "adad7d6a64acb88b447d1bddaeebe1fa0a72193d04e24e54d7a4269824ed2f75"
+    },
+    {
+      "path": "resources/netease-api/module/sheet_preview.js",
+      "bytes": 223,
+      "sha256": "becbce24164a78e1f03bdb97e5efbdaf720c8ddc39847cd70d6f22f154de20a6"
+    },
+    {
+      "path": "resources/netease-api/module/signin_progress.js",
+      "bytes": 295,
+      "sha256": "b5d89e5598c705121b30507c3952fd9b6122f4c99116ffdeefb2b30072d54fc1"
+    },
+    {
+      "path": "resources/netease-api/module/sign_happy_info.js",
+      "bytes": 186,
+      "sha256": "c602e961e712774979a0c1c496b39dc7a7dca9aecddf19a26b8661a0360d5ee0"
+    },
+    {
+      "path": "resources/netease-api/module/simi_artist.js",
+      "bytes": 251,
+      "sha256": "db9f58140f368e5d0eeeb2497894471efc644ac7ad31d2faf90d99ee3934d01d"
+    },
+    {
+      "path": "resources/netease-api/module/simi_mv.js",
+      "bytes": 225,
+      "sha256": "5237f2b7e8725ea0123c9fad0558a7a36e82f131e793f1e78a8a3ef7555a63c3"
+    },
+    {
+      "path": "resources/netease-api/module/simi_playlist.js",
+      "bytes": 313,
+      "sha256": "778d3532fb192a092943ba0cb6b80f211826b79a7f001a319638213a4e715368"
+    },
+    {
+      "path": "resources/netease-api/module/simi_song.js",
+      "bytes": 312,
+      "sha256": "fb69376cdc70a47389af70c7b57d81cebfeb608453382f1e7a51d6dfb749ed95"
+    },
+    {
+      "path": "resources/netease-api/module/simi_user.js",
+      "bytes": 292,
+      "sha256": "bf2496d62a7d8482b5bc5f49b69c938fd711325dfffbc3414a8b4f418c2623ce"
+    },
+    {
+      "path": "resources/netease-api/module/song_chorus.js",
+      "bytes": 230,
+      "sha256": "b64973dcd8b76ec886ed7c553aa3239576a1d68dabbe9318a14050d60ba5612c"
+    },
+    {
+      "path": "resources/netease-api/module/song_cloud_download.js",
+      "bytes": 248,
+      "sha256": "04a4ea5e88c23f8196b9eae48ea68eb3f0f2dc5555be8aed5dc6b1c052a9117f"
+    },
+    {
+      "path": "resources/netease-api/module/song_copyright_rcmd.js",
+      "bytes": 268,
+      "sha256": "f1beafc26a8ac3da681286c0fbc7d4af3de5000267636e4abac7216446666b62"
+    },
+    {
+      "path": "resources/netease-api/module/song_creators.js",
+      "bytes": 226,
+      "sha256": "cd6c8fc3963833c287670cb9dbb7b8ef1ba3ca7611e955bc29b66f1788212496"
+    },
+    {
+      "path": "resources/netease-api/module/song_detail.js",
+      "bytes": 353,
+      "sha256": "a85e79d888667b645301597a8c755fc468d62be0506fa94ca98e551bf4ee58a9"
+    },
+    {
+      "path": "resources/netease-api/module/song_downlist.js",
+      "bytes": 298,
+      "sha256": "b6a70b41f7ef33f5ba2b09053ca5d31e5a9c5338d03f1c686354df0a1bdc469b"
+    },
+    {
+      "path": "resources/netease-api/module/song_download_url.js",
+      "bytes": 284,
+      "sha256": "0c9fb7824573bdc91a24c2be31aee8b21e81ec98801177629836a4508d087810"
+    },
+    {
+      "path": "resources/netease-api/module/song_download_url_v1.js",
+      "bytes": 816,
+      "sha256": "db004d6017d49d5e1adcafd5a67cf951c3236908c494c8feec037b700c984084"
+    },
+    {
+      "path": "resources/netease-api/module/song_dynamic_cover.js",
+      "bytes": 232,
+      "sha256": "820ea3db6964c99691a2f1b16730b95ce00659f5b6c52ba862b58d87801567d3"
+    },
+    {
+      "path": "resources/netease-api/module/song_like.js",
+      "bytes": 291,
+      "sha256": "cb281f840d3d95e402c0844cc8fe54a5ecade2267452165ec87921c47c3de55f"
+    },
+    {
+      "path": "resources/netease-api/module/song_like_check.js",
+      "bytes": 228,
+      "sha256": "bf43aab6c8845310013d28f53b81fef7ca0a843ee17d429b400663d25b6c128e"
+    },
+    {
+      "path": "resources/netease-api/module/song_lyrics_mark.js",
+      "bytes": 251,
+      "sha256": "a64ccaa9dae08aef053f202233b089e73c102d66255a32c2f91aaa106fc808ce"
+    },
+    {
+      "path": "resources/netease-api/module/song_lyrics_mark_add.js",
+      "bytes": 688,
+      "sha256": "e51c60baf7f314aa298fe954740420f3ea019f129f956fa284e5cfad74720f68"
+    },
+    {
+      "path": "resources/netease-api/module/song_lyrics_mark_del.js",
+      "bytes": 251,
+      "sha256": "170cc7b4091fd664b7cb5bb20244218595b6518cce6d84920e994c9150fbc85c"
+    },
+    {
+      "path": "resources/netease-api/module/song_lyrics_mark_user_page.js",
+      "bytes": 309,
+      "sha256": "5105dce079c47932f17cc46937cb4c07a1760b33733468cd363402e6eb1faa98"
+    },
+    {
+      "path": "resources/netease-api/module/song_monthdownlist.js",
+      "bytes": 309,
+      "sha256": "88ca0c1cc73a1de365810c343b12fa7b52784567f7ed2acdc72a81624e5fcac0"
+    },
+    {
+      "path": "resources/netease-api/module/song_music_detail.js",
+      "bytes": 231,
+      "sha256": "1198571f77aaeba37ffa9f1bb932f2cd519dd418fa336c090cd065800855dc82"
+    },
+    {
+      "path": "resources/netease-api/module/song_order_update.js",
+      "bytes": 278,
+      "sha256": "f93f7892289b65507d86b369a6cd63fb0a00db84060a95902798664862ea778b"
+    },
+    {
+      "path": "resources/netease-api/module/song_purchased.js",
+      "bytes": 294,
+      "sha256": "d8f3076ada92e0596737aacea1fff40bae033ac58821ca26fa8547b4cc9af7e8"
+    },
+    {
+      "path": "resources/netease-api/module/song_red_count.js",
+      "bytes": 224,
+      "sha256": "73603929fb3dc0f89d3cc3a2e7134e2a3490eed71fd622966959673559478819"
+    },
+    {
+      "path": "resources/netease-api/module/song_simi_get.js",
+      "bytes": 329,
+      "sha256": "bc80c07dc487f4c6833eafb41dc32e8974b3be6bdba42df018cb383728e9f5f9"
+    },
+    {
+      "path": "resources/netease-api/module/song_singledownlist.js",
+      "bytes": 295,
+      "sha256": "d0843059643947efb67f6d04f3638f5184403045c4f2c3bc6edd417c777ab099"
+    },
+    {
+      "path": "resources/netease-api/module/song_url.js",
+      "bytes": 583,
+      "sha256": "2fe652fccf3d69c1faec41ea8b0a68377eacaa2bfff33f97d77264f2a1c25269"
+    },
+    {
+      "path": "resources/netease-api/module/song_url_match.js",
+      "bytes": 1093,
+      "sha256": "faf08b20732c1e5eb8208917e40e4355c284db14553fc9b8e19d9b434f0874e4"
+    },
+    {
+      "path": "resources/netease-api/module/song_url_ncmget.js",
+      "bytes": 153,
+      "sha256": "b11777180b30acf2d926023cd4f62be788cebfc0f006ed2a32f7a38b3a81b21d"
+    },
+    {
+      "path": "resources/netease-api/module/song_url_v1.js",
+      "bytes": 2690,
+      "sha256": "974a81eea6153b0fc632369069b75bc9ad6821ae4db41e97d79a58f1c1e4f88e"
+    },
+    {
+      "path": "resources/netease-api/module/song_url_v1_302.js",
+      "bytes": 1640,
+      "sha256": "9600ca2734c63f8f9ba12077442596a8c81bf4afe83ce31515321e6d8b368df1"
+    },
+    {
+      "path": "resources/netease-api/module/song_wiki_info.js",
+      "bytes": 460,
+      "sha256": "babe2da5b28f401d5d04590adacd6d6ec6ef9ca085d17548392d675585321d3b"
+    },
+    {
+      "path": "resources/netease-api/module/song_wiki_summary.js",
+      "bytes": 241,
+      "sha256": "bfecfcd2527b94137a39493c25e38d5c6e5bf215c067c1fc96e739a7fed104b0"
+    },
+    {
+      "path": "resources/netease-api/module/starpick_comments_summary.js",
+      "bytes": 361,
+      "sha256": "ea1bc5b68860507ad8ba6ac6adc89ae568dd8b38a742dc13dba8475d65fb6ae6"
+    },
+    {
+      "path": "resources/netease-api/module/style_album.js",
+      "bytes": 339,
+      "sha256": "3c2aa47989f035dd89b7adb848b9408e32b59677c02b06459d70813763b42f3b"
+    },
+    {
+      "path": "resources/netease-api/module/style_artist.js",
+      "bytes": 326,
+      "sha256": "b6862045faa467c703f3f5e91fa22838f3971a163c717ec064e090066bfee28a"
+    },
+    {
+      "path": "resources/netease-api/module/style_detail.js",
+      "bytes": 234,
+      "sha256": "956b1a55f4f760f6152c1cd31498682e8d03a859d85c4d2257d1703344913fbf"
+    },
+    {
+      "path": "resources/netease-api/module/style_list.js",
+      "bytes": 200,
+      "sha256": "b095fd9fda5eb2f0f33fa6cbcf67c0cadf059caf903c04b1db28e12b729e2850"
+    },
+    {
+      "path": "resources/netease-api/module/style_playlist.js",
+      "bytes": 328,
+      "sha256": "83188e28b2067598783929042b60ec815d57916c9963689ffc262d89907dc8b0"
+    },
+    {
+      "path": "resources/netease-api/module/style_preference.js",
+      "bytes": 226,
+      "sha256": "bd160e5ad8bd0ba8ff1b2b47bdf2e0b74c00da170142994990083fac168eb049"
+    },
+    {
+      "path": "resources/netease-api/module/style_song.js",
+      "bytes": 321,
+      "sha256": "a22d7fc801929b08dd0f2f08926e6fc1529806b6ea52811b6dd55f99056ab9fe"
+    },
+    {
+      "path": "resources/netease-api/module/summary_annual.js",
+      "bytes": 344,
+      "sha256": "03214b3cc469a9e9c506670eb0af5fb010c3773cefbe1bdca6d92b1781a7697e"
+    },
+    {
+      "path": "resources/netease-api/module/thinktank_audit_resource_detail.js",
+      "bytes": 449,
+      "sha256": "ef6c702360265a5629bffa9ee76eaa22875870576fb830d9cea0ee4af794563a"
+    },
+    {
+      "path": "resources/netease-api/module/thinktank_audit_resource_update.js",
+      "bytes": 807,
+      "sha256": "978995c0af81350875cd97f00ee1568ea9dcd31d5bd3faf7955671143c8502f2"
+    },
+    {
+      "path": "resources/netease-api/module/threshold_detail_get.js",
+      "bytes": 248,
+      "sha256": "c0d21c34d674718eaa7c4bea7a3aa2ef699149b8911bf0dd948bea9a66220dfe"
+    },
+    {
+      "path": "resources/netease-api/module/topic_detail.js",
+      "bytes": 208,
+      "sha256": "7333bf60bf374bf15bc3f93368e6fde68d23ab63710b45af127c1591e4c202cb"
+    },
+    {
+      "path": "resources/netease-api/module/topic_detail_event_hot.js",
+      "bytes": 211,
+      "sha256": "506f8de930b030c9b3857dc02a8793c68bca0f626ca1405a70af6bf2ff5561a8"
+    },
+    {
+      "path": "resources/netease-api/module/topic_sublist.js",
+      "bytes": 285,
+      "sha256": "84194cdb13eccef1acfad217e3a02ff6e724de56ca401259b842abf4ca1b3085"
+    },
+    {
+      "path": "resources/netease-api/module/toplist.js",
+      "bytes": 172,
+      "sha256": "c50b3bef037484d253b0402ab321b3b483d16e4ca70e58130e22524bb04f3043"
+    },
+    {
+      "path": "resources/netease-api/module/toplist_artist.js",
+      "bytes": 277,
+      "sha256": "40ab02d46810d269306253d96f379cb7012c720345ca33046bd77a304c20c2b4"
+    },
+    {
+      "path": "resources/netease-api/module/toplist_detail.js",
+      "bytes": 194,
+      "sha256": "cdaa86559a1572d73b7fb886016a8d0274a2fb8e018dd7ac3e96086a7ace56a4"
+    },
+    {
+      "path": "resources/netease-api/module/toplist_detail_v2.js",
+      "bytes": 199,
+      "sha256": "9f209b3af7e8e1668c245798de3875081f540b005ba46f562c756cdad295cbce"
+    },
+    {
+      "path": "resources/netease-api/module/top_album.js",
+      "bytes": 564,
+      "sha256": "19d39b7fd0f561513e6e181b1dd66a2e7ba3684456d9854cb165d3b51d90b7ff"
+    },
+    {
+      "path": "resources/netease-api/module/top_artists.js",
+      "bytes": 279,
+      "sha256": "579c59d228ff097a96e800e6ca7e2267df5a998718d57da684127a9d1f9032d5"
+    },
+    {
+      "path": "resources/netease-api/module/top_list.js",
+      "bytes": 420,
+      "sha256": "e605ccca326f8b5363855eb25f0a099088dc632e9070bfa6d1557937c73b5c51"
+    },
+    {
+      "path": "resources/netease-api/module/top_mv.js",
+      "bytes": 306,
+      "sha256": "06a6565374ea45648d4ac88ba88e02ad6dc3fe12fd649c4ef0ca1df5b4c77bd3"
+    },
+    {
+      "path": "resources/netease-api/module/top_playlist.js",
+      "bytes": 1061,
+      "sha256": "f392b386e39df3b4bdaf385b98a149e1385ebbdf640222a76d959e3321bd3b77"
+    },
+    {
+      "path": "resources/netease-api/module/top_playlist_highquality.js",
+      "bytes": 524,
+      "sha256": "d14e8c89639fec111c3f155a3051ac421128cc6714a4cdd2ccbbb1d11390777a"
+    },
+    {
+      "path": "resources/netease-api/module/top_song.js",
+      "bytes": 394,
+      "sha256": "68a8ec70d8f492243349a968d72546bd55c90219b1b1548b94dcc77aa6eae000"
+    },
+    {
+      "path": "resources/netease-api/module/ugc_album_get.js",
+      "bytes": 233,
+      "sha256": "eca2f38eacbc4cc9647a3cc763ce4d5c76918aabe7401c6fbaf3242cb292d4cb"
+    },
+    {
+      "path": "resources/netease-api/module/ugc_artist_get.js",
+      "bytes": 235,
+      "sha256": "862ecd5a2258c16aeb504d859920125223695b6bc1c6432b70c712837c6b2057"
+    },
+    {
+      "path": "resources/netease-api/module/ugc_artist_search.js",
+      "bytes": 293,
+      "sha256": "e7d7c009c4218c4ba864d2965ec4945f6bc36026c128e09c5f04917d842aa55a"
+    },
+    {
+      "path": "resources/netease-api/module/ugc_detail.js",
+      "bytes": 661,
+      "sha256": "ae11103c569845120c11012ef0e5fed63065ed339312cf5b29168c67e6100ff4"
+    },
+    {
+      "path": "resources/netease-api/module/ugc_mv_get.js",
+      "bytes": 223,
+      "sha256": "5d85b6de226fc553c1767178d3aade7abf664b2f9f755e77fb8e21618605538e"
+    },
+    {
+      "path": "resources/netease-api/module/ugc_song_get.js",
+      "bytes": 231,
+      "sha256": "7bf3dd845cf8510e0a8da80cf166004e5a165704c3e4eb08b132af860f226a5a"
+    },
+    {
+      "path": "resources/netease-api/module/ugc_user_devote.js",
+      "bytes": 227,
+      "sha256": "d8a5bf071d2261f3fef4546f2cad80b54c960b14647cd35dc0bbb25baf962cb8"
+    },
+    {
+      "path": "resources/netease-api/module/user_account.js",
+      "bytes": 188,
+      "sha256": "2fa3cb37934066edcdc5b528f0a346dbf446a03f6af74ef8e1ce280124ddb388"
+    },
+    {
+      "path": "resources/netease-api/module/user_audio.js",
+      "bytes": 241,
+      "sha256": "ead0b6c98e6dbe1ae9660a5fcf2e0aa9c03970a1cf03dff3b88fbe1b949312ec"
+    },
+    {
+      "path": "resources/netease-api/module/user_binding.js",
+      "bytes": 217,
+      "sha256": "558df82b12c70a2e1285f40313aff4bff6fced7eba13dfdee0aa917f9f945cf7"
+    },
+    {
+      "path": "resources/netease-api/module/user_bindingcellphone.js",
+      "bytes": 423,
+      "sha256": "b862f071bbfd838179fcd92505b8fd0486f904682ab4af2951171b47f00b3496"
+    },
+    {
+      "path": "resources/netease-api/module/user_cloud.js",
+      "bytes": 264,
+      "sha256": "079cb0f67cde59aa25b14e9f7fce74e4a27b7c3f7364d5919d7abffc05a5c292"
+    },
+    {
+      "path": "resources/netease-api/module/user_cloud_del.js",
+      "bytes": 231,
+      "sha256": "061455754b705db10673ff20cecd938b6f377716666c58d6e014fc61b333ada3"
+    },
+    {
+      "path": "resources/netease-api/module/user_cloud_detail.js",
+      "bytes": 284,
+      "sha256": "c3badd83ad8ce450ae7d0823eb8ca38c8b9a69d7bdfd49efe7ed31221113e3f5"
+    },
+    {
+      "path": "resources/netease-api/module/user_comment_history.js",
+      "bytes": 363,
+      "sha256": "1f568786ee7943e42de9a10a963e60685b93b5dea617bfa7be1c52478958bb52"
+    },
+    {
+      "path": "resources/netease-api/module/user_detail.js",
+      "bytes": 353,
+      "sha256": "6e940a341956a45d83394dbc13044dc8f7cff9ca332c63d3366baf09d15c1ef8"
+    },
+    {
+      "path": "resources/netease-api/module/user_detail_new.js",
+      "bytes": 446,
+      "sha256": "2d3bc4ff082cc0bbe76f2fa52f7b2edc625912f064ec4636a40f4ed8db86f58a"
+    },
+    {
+      "path": "resources/netease-api/module/user_dj.js",
+      "bytes": 298,
+      "sha256": "11f1d055a3787072d0ea1b5b581a188a56e1cde04db81d32aedab565ce6f5e49"
+    },
+    {
+      "path": "resources/netease-api/module/user_event.js",
+      "bytes": 325,
+      "sha256": "5e93c7ed1e3cc58d9baa335712851a155c29bf2309f35b241b1308d386043824"
+    },
+    {
+      "path": "resources/netease-api/module/user_event_all.js",
+      "bytes": 2933,
+      "sha256": "7a6c95b870d9ddc0f533ac33e4bcdfea6cb040d7e97ffb3428e5d0dddb3b88c1"
+    },
+    {
+      "path": "resources/netease-api/module/user_followeds.js",
+      "bytes": 361,
+      "sha256": "9d8d46a4f8bafcdcb1bce0ba52e9c94d24106e21d575647687147cef7ebf81dd"
+    },
+    {
+      "path": "resources/netease-api/module/user_follows.js",
+      "bytes": 324,
+      "sha256": "8e41baedd3c8fa774c6c4611e4231731a3dbc84ebc2bee31feff1bd422550553"
+    },
+    {
+      "path": "resources/netease-api/module/user_follow_mixed.js",
+      "bytes": 560,
+      "sha256": "3d451601254b90ebab453fd8e4a1161a9e8d31001f3b791c6bb83656ccb54d67"
+    },
+    {
+      "path": "resources/netease-api/module/user_level.js",
+      "bytes": 204,
+      "sha256": "9bf79e55bdb36a53f721fbc5b6aa022e9ed6298282571bbcd2709ec217c716b7"
+    },
+    {
+      "path": "resources/netease-api/module/user_medal.js",
+      "bytes": 217,
+      "sha256": "b7a04e91104c13cf199790c30cbc261066baedc928b621e6d02c1c988e5d7313"
+    },
+    {
+      "path": "resources/netease-api/module/user_mutualfollow_get.js",
+      "bytes": 240,
+      "sha256": "56e9901d647bc18bf6d9211d8d7c0d42610aad5aac6333f77dd89a7189e77c5e"
+    },
+    {
+      "path": "resources/netease-api/module/user_playlist.js",
+      "bytes": 309,
+      "sha256": "8f67866eb8ac7306f326511bda66e8b18583d74396ffba2d16ebf52f6166bbb3"
+    },
+    {
+      "path": "resources/netease-api/module/user_playlist_collect.js",
+      "bytes": 389,
+      "sha256": "7044f969cdb8d4301441b05865c0ce1d7a94bd1f2099e07aabf2b5744c9a8691"
+    },
+    {
+      "path": "resources/netease-api/module/user_playlist_create.js",
+      "bytes": 388,
+      "sha256": "a974e41e2ced2d6b293c5bca3f933d5ca48636146fb3c08b1ed1bfa02d4f76f4"
+    },
+    {
+      "path": "resources/netease-api/module/user_record.js",
+      "bytes": 288,
+      "sha256": "bf898e2a141ce7104eecb9f1ba526dd770826437e724eb98bc88e6cad977d39c"
+    },
+    {
+      "path": "resources/netease-api/module/user_replacephone.js",
+      "bytes": 342,
+      "sha256": "5831c8f210e80b522fdb6cb6527dcf6e333337d588c5e070b74f558c53f4650d"
+    },
+    {
+      "path": "resources/netease-api/module/user_social_status.js",
+      "bytes": 226,
+      "sha256": "7c8c3a6d51361dbd269b1b68466cfcbbd1d56ffe21695226e1a32a91fd2b30af"
+    },
+    {
+      "path": "resources/netease-api/module/user_social_status_edit.js",
+      "bytes": 380,
+      "sha256": "966a79a6f1c573ea090685111e512eb936c1444e45122a521c9eb261ad25e780"
+    },
+    {
+      "path": "resources/netease-api/module/user_social_status_rcmd.js",
+      "bytes": 205,
+      "sha256": "c11ecc6a53fca792f1cc2ce4e9c3b0273d4b5871a9ea629b0d741c387cedf145"
+    },
+    {
+      "path": "resources/netease-api/module/user_social_status_support.js",
+      "bytes": 208,
+      "sha256": "abf7118ac6a2b0913db6dd13c695c72d01bde288cc0d5e55254b6ed4e3bfda5a"
+    },
+    {
+      "path": "resources/netease-api/module/user_subcount.js",
+      "bytes": 176,
+      "sha256": "641b2a812e03ffd249035f679117ddbe37a13b3364a804eb34cdd754ea45f888"
+    },
+    {
+      "path": "resources/netease-api/module/user_update.js",
+      "bytes": 402,
+      "sha256": "8c5a29397d789b96514b7d7c2d6cbbffa1ffa85c87266f28137560ac80993a69"
+    },
+    {
+      "path": "resources/netease-api/module/video_category_list.js",
+      "bytes": 318,
+      "sha256": "4cd2fe445dee678090869fb70987ecac0d123cd18f739ca0f74656e293518057"
+    },
+    {
+      "path": "resources/netease-api/module/video_detail.js",
+      "bytes": 252,
+      "sha256": "1e96af2ff5044033c67a9b7a9c2112b83b76530b41618361365a716e6aa34486"
+    },
+    {
+      "path": "resources/netease-api/module/video_detail_info.js",
+      "bytes": 317,
+      "sha256": "180d3e1873499f69b0f9d3086dc2d3c9175ea19ad15ada2b0c95cde50a4216d0"
+    },
+    {
+      "path": "resources/netease-api/module/video_group.js",
+      "bytes": 368,
+      "sha256": "8f05b5a4efcdf2f121a442cff381e3975ad3077742ad11c74057b86faaf1ce28"
+    },
+    {
+      "path": "resources/netease-api/module/video_group_list.js",
+      "bytes": 232,
+      "sha256": "ce197e919ddfabe948f7b8ffc8354f9254d50cb76832320529116ba78684992a"
+    },
+    {
+      "path": "resources/netease-api/module/video_sub.js",
+      "bytes": 311,
+      "sha256": "46e731ade5d20f57ae68d985733fd06fae54de992bd8607e2a50ec7453409fc1"
+    },
+    {
+      "path": "resources/netease-api/module/video_timeline_all.js",
+      "bytes": 379,
+      "sha256": "4b1fd5cdb2f4b379b511b25e8b16097895e47c58375dc7abc9d30c69180a78c2"
+    },
+    {
+      "path": "resources/netease-api/module/video_timeline_recommend.js",
+      "bytes": 332,
+      "sha256": "f863dee1551550e243760695694a27f9a535a68a669dc6638d1f83f6c733747a"
+    },
+    {
+      "path": "resources/netease-api/module/video_url.js",
+      "bytes": 277,
+      "sha256": "4f3b8ed8ff3e9306a3e77f3fade92401d56689ab366003b4d6d7bb1180f257c2"
+    },
+    {
+      "path": "resources/netease-api/module/vip_growthpoint.js",
+      "bytes": 247,
+      "sha256": "dfa10cccd10060a31fb7ab5102a8f2c387c94a5fda4ae5416d9031f642f72c94"
+    },
+    {
+      "path": "resources/netease-api/module/vip_growthpoint_details.js",
+      "bytes": 321,
+      "sha256": "94149eca49e2b840cb1bd4cfb9fd9b522e2eddf3c9d2e88bb6b05cbca56f981b"
+    },
+    {
+      "path": "resources/netease-api/module/vip_growthpoint_get.js",
+      "bytes": 279,
+      "sha256": "c2f4f3415ab71528503bfd7f94bda76a2e347014eab2946a44a755cdaf6cecec"
+    },
+    {
+      "path": "resources/netease-api/module/vip_growthpoint_getall.js",
+      "bytes": 267,
+      "sha256": "ff7cf50c5f2f8240ea4cb2e0ae0147750403f53f76d268f619f930d29f6acca6"
+    },
+    {
+      "path": "resources/netease-api/module/vip_info.js",
+      "bytes": 261,
+      "sha256": "6bae412ed949cada94b3ebe7f6aa29f0c71d2c52daafccf2d2fdd5492eeb9a7a"
+    },
+    {
+      "path": "resources/netease-api/module/vip_info_v2.js",
+      "bytes": 262,
+      "sha256": "e1618ae988517d5f5b57c3ad2005b0e6664a8fa22e85834fa6fc02afa4b7c867"
+    },
+    {
+      "path": "resources/netease-api/module/vip_sign.js",
+      "bytes": 920,
+      "sha256": "06bb81778c0173e09afc915d2a78410b410ae780cecdba3ac8ad618ab5f632d1"
+    },
+    {
+      "path": "resources/netease-api/module/vip_sign_detail.js",
+      "bytes": 318,
+      "sha256": "d8eec96f3d043044899c33a7a15acbde3ac74978eaf11b8863dcd5015090cbe4"
+    },
+    {
+      "path": "resources/netease-api/module/vip_sign_history.js",
+      "bytes": 374,
+      "sha256": "f12f90586dd2d6d56c2cf9c0dc1123b8333184cb60f057fb08bf42215db9399a"
+    },
+    {
+      "path": "resources/netease-api/module/vip_sign_info.js",
+      "bytes": 254,
+      "sha256": "78a04a17b35b2c5c7eeec4da62fa9727cc5773eded535d5b76fecef0525c5a48"
+    },
+    {
+      "path": "resources/netease-api/module/vip_tasks.js",
+      "bytes": 237,
+      "sha256": "5eb7b6737d41834dcd8bfac90e0098425a40a8f6b1bd03ba3280d9ead025cd89"
+    },
+    {
+      "path": "resources/netease-api/module/vip_tasks_v1.js",
+      "bytes": 313,
+      "sha256": "fe73d42466af679e60811db64f9cd41a226b1c50c37d36f1504f9ee6cf83ef43"
+    },
+    {
+      "path": "resources/netease-api/module/vip_timemachine.js",
+      "bytes": 404,
+      "sha256": "6b5031d4cb1591c31fc8cf572323119503f258c8fe299d4f253d21da427007d0"
+    },
+    {
+      "path": "resources/netease-api/module/voicelist_detail.js",
+      "bytes": 232,
+      "sha256": "68447c6eee842907ccbfd8f74c7b314f18e91050524685c8ec8eb2a3525b1b64"
+    },
+    {
+      "path": "resources/netease-api/module/voicelist_list.js",
+      "bytes": 319,
+      "sha256": "cee55ff4279eb4338f23ce4ad5c014ea060e52818f23de2d95d77fb5f39dc60d"
+    },
+    {
+      "path": "resources/netease-api/module/voicelist_list_search.js",
+      "bytes": 458,
+      "sha256": "ab446bc550e5cadec1b07e981986bb8f91302c188612bf9f40d65be819254af7"
+    },
+    {
+      "path": "resources/netease-api/module/voicelist_my_created.js",
+      "bytes": 280,
+      "sha256": "d7b34be020b947ac4fe57b9b2e3029138cb859159d8b9a7f7ec41a8098161714"
+    },
+    {
+      "path": "resources/netease-api/module/voicelist_search.js",
+      "bytes": 321,
+      "sha256": "ccd15df7432151dfe88a309b8d85f938afdc482ae59630a425127342e200070d"
+    },
+    {
+      "path": "resources/netease-api/module/voicelist_trans.js",
+      "bytes": 464,
+      "sha256": "ab4ba3b0b8b9ae1ba9fdc81a5db77cafee1753612059faa61d79e809dcfbbd43"
+    },
+    {
+      "path": "resources/netease-api/module/voice_delete.js",
+      "bytes": 205,
+      "sha256": "63371bbf0459e29b8fa8f8c79e4195e1a14c34af7f4ce09fe5b8b375a76892b9"
+    },
+    {
+      "path": "resources/netease-api/module/voice_detail.js",
+      "bytes": 211,
+      "sha256": "6bad2d71782be741691b24657d53f0276e0ede0bb38d56908298803bf0734b95"
+    },
+    {
+      "path": "resources/netease-api/module/voice_lyric.js",
+      "bytes": 205,
+      "sha256": "cc7c1f49cf18079c0acdfe03171582792653356117029920ba3da7e9d11a95fd"
+    },
+    {
+      "path": "resources/netease-api/module/voice_upload.js",
+      "bytes": 4938,
+      "sha256": "b279f9d7de8d1da87c2f60b4e4bab0691d23300370b7805928a498739f9af5b3"
+    },
+    {
+      "path": "resources/netease-api/module/weblog.js",
+      "bytes": 214,
+      "sha256": "563eda57dc87c47eb58f3bedaa67c586bcb53f462a50a9880c62a5074a384e83"
+    },
+    {
+      "path": "resources/netease-api/module/yunbei.js",
+      "bytes": 213,
+      "sha256": "255aa81e9c3e8179159e084edfe50be763d008fb19fdefffe8cf429523873162"
+    },
+    {
+      "path": "resources/netease-api/module/yunbei_expense.js",
+      "bytes": 239,
+      "sha256": "afef8b72ec899c87bbc85acd10b6bd5f9d7260ed8c582cb1736acac42b587835"
+    },
+    {
+      "path": "resources/netease-api/module/yunbei_info.js",
+      "bytes": 183,
+      "sha256": "b52f8b2add6acba6cd22da5b89abf0052868ac3e42d30ccb21c93e8d84bc38dc"
+    },
+    {
+      "path": "resources/netease-api/module/yunbei_rcmd_song.js",
+      "bytes": 373,
+      "sha256": "5fa516de2c431d70d1b8657fff2cbf92dc2101625a5a2b3f6abb77f091c5d11e"
+    },
+    {
+      "path": "resources/netease-api/module/yunbei_rcmd_song_history.js",
+      "bytes": 348,
+      "sha256": "97e3ba978d4b3c381cec8451eaaa1c82446719c679d84f5936b022c3bed58012"
+    },
+    {
+      "path": "resources/netease-api/module/yunbei_receipt.js",
+      "bytes": 239,
+      "sha256": "ea3e6f7f5dde4b5344af5fcbcd319014cb0c79e67a904c1dde8ad07674aca085"
+    },
+    {
+      "path": "resources/netease-api/module/yunbei_sign.js",
+      "bytes": 213,
+      "sha256": "ee8612c5660f22448f037379ff26ce88c2553dd2542c1476932edb7569de5551"
+    },
+    {
+      "path": "resources/netease-api/module/yunbei_tasks.js",
+      "bytes": 210,
+      "sha256": "1faab6ceb427478bdc34e61d08fcf70c8da9496aefbd9f8a4e015767393f8e23"
+    },
+    {
+      "path": "resources/netease-api/module/yunbei_tasks_todo.js",
+      "bytes": 212,
+      "sha256": "21451a6f86efb1937d8f7597bc62022019bb6206db05ed83b12c2463c4eb8073"
+    },
+    {
+      "path": "resources/netease-api/module/yunbei_task_finish.js",
+      "bytes": 295,
+      "sha256": "116a69535c57cce4c32fbbf1b664eaa34ff5766ede83f7798bda884b7b6a66a8"
+    },
+    {
+      "path": "resources/netease-api/module/yunbei_task_finish_v1.js",
+      "bytes": 969,
+      "sha256": "f9c06e3ea1a82b8bc9966cda96055e3fbaab9cbbd3dd9c2f44a7fc0db9c5434f"
+    },
+    {
+      "path": "resources/netease-api/module/yunbei_task_list_v1.js",
+      "bytes": 574,
+      "sha256": "edbd80e3d8ed0ac8ff45674c0725ff32e9107309854dbd956cabc3cc2125e469"
+    },
+    {
+      "path": "resources/netease-api/module/yunbei_task_recommend_song.js",
+      "bytes": 742,
+      "sha256": "a08ed5c5f462fc68f9f0b1aa9e6593ae58cf4f6952f94f6a39998b22ced62c72"
+    },
+    {
+      "path": "resources/netease-api/module/yunbei_today.js",
+      "bytes": 186,
+      "sha256": "bbe868e87a5c8918e8c3a313fd754e9aa9bd4526482cb3534d650d6e01103e0f"
+    },
+    {
+      "path": "resources/netease-api/package.json",
+      "bytes": 3459,
+      "sha256": "a500ac53722dd8de1ecb857d76ac1728ac7a69be5d0ab81bcea6cdb3b03a7768"
+    },
+    {
+      "path": "resources/netease-api/plugins/songUpload.js",
+      "bytes": 2731,
+      "sha256": "9317487d565249b6ca7cb443a480df5d344e2b9564943d92541f37e279fd9e34"
+    },
+    {
+      "path": "resources/netease-api/plugins/upload.js",
+      "bytes": 961,
+      "sha256": "f22f317258023667fbd3759741a68be2bc6f7c10d5ccb405d6d262a62d3849c4"
+    },
+    {
+      "path": "resources/netease-api/public/api.html",
+      "bytes": 20171,
+      "sha256": "630b692163f62b2af5ef4921698f88d764e8cc7fc8aed363ff7e1ce1d1c706d1"
+    },
+    {
+      "path": "resources/netease-api/public/api_decrypt.html",
+      "bytes": 19132,
+      "sha256": "148604b0b0cda90aaed8eaaf138e119fe407b9bd98f2e7f3901ca982c27321ea"
+    },
+    {
+      "path": "resources/netease-api/public/audio_match_demo/afp.js",
+      "bytes": 58770,
+      "sha256": "3776f3122d8a516d716ec00f55c24b919f03a2fb4bb009191007327170d33763"
+    },
+    {
+      "path": "resources/netease-api/public/audio_match_demo/afp.wasm.js",
+      "bytes": 308355,
+      "sha256": "4926a6d69527a1afbc7f7d120b9c21947e677d80c484c8b65572fa7d4ce3b99f"
+    },
+    {
+      "path": "resources/netease-api/public/audio_match_demo/index.html",
+      "bytes": 9869,
+      "sha256": "55b70b883509d08e908d838d74c190508f7bfc041204b600bfd56b97f95166b1"
+    },
+    {
+      "path": "resources/netease-api/public/audio_match_demo/rec.js",
+      "bytes": 1533,
+      "sha256": "b2a1d33f7689724b92186255eb4c8907dd798f2304747eb7962fd2008a73d3b5"
+    },
+    {
+      "path": "resources/netease-api/public/avatar_update.html",
+      "bytes": 7774,
+      "sha256": "064b7734b00b07d47140421b4c2db6a0d5d2ea88330959ba2f14c396fe00b733"
+    },
+    {
+      "path": "resources/netease-api/public/cloud.html",
+      "bytes": 16606,
+      "sha256": "906a54736bc7cc1bcf596911035bbf8a6078fef2d9aaae87ddb36596d8b7a129"
+    },
+    {
+      "path": "resources/netease-api/public/docs/.nojekyll",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "resources/netease-api/public/docs/aigen.png",
+      "bytes": 2518710,
+      "sha256": "440cfebedea22b27848b72f4371417f2d1d944ca201a640866b22246daf675a1"
+    },
+    {
+      "path": "resources/netease-api/public/docs/home.md",
+      "bytes": 162633,
+      "sha256": "4fdf300dcec0fe2b70249f3491277c6bbc9924bff51db84ee5fed027e1067170"
+    },
+    {
+      "path": "resources/netease-api/public/docs/index.html",
+      "bytes": 4205,
+      "sha256": "577a8685dd1354953f06728d1aa585fb654e6f14783a85e360322d275fd2ac8d"
+    },
+    {
+      "path": "resources/netease-api/public/docs/logo.svg",
+      "bytes": 1127,
+      "sha256": "56c930d0a568a8b5e43de7b3698c2186fbfa7123cd03581537a7bda2a8d252e7"
+    },
+    {
+      "path": "resources/netease-api/public/docs/netease.png",
+      "bytes": 1203815,
+      "sha256": "32b1981aae16f9ac2be3e2ecc451e3b4b7cd2278508222aa54e8aa2b234b3a0c"
+    },
+    {
+      "path": "resources/netease-api/public/docs/sw.js",
+      "bytes": 3065,
+      "sha256": "6e5a8bfc050be50459f9c2916d0c30322902b2ead4de41fc42c76b4682c73983"
+    },
+    {
+      "path": "resources/netease-api/public/docs/_coverpage.md",
+      "bytes": 488,
+      "sha256": "00bd5df8a8d4e0fe8c5da4d23318555d0fb2b5c03c64a44d9f5da50c3647528d"
+    },
+    {
+      "path": "resources/netease-api/public/free_listen.html",
+      "bytes": 19064,
+      "sha256": "d4e9de3e7c7f987ce668aa75a7aeed8e29c26b79a8e237d65f3713dbaf12f604"
+    },
+    {
+      "path": "resources/netease-api/public/home.html",
+      "bytes": 1071,
+      "sha256": "1024acf79ae96ad224b5015363c934e1edd076c7fe2d78fe1505f18e79dfbeeb"
+    },
+    {
+      "path": "resources/netease-api/public/index.html",
+      "bytes": 6294,
+      "sha256": "6e0c06fbe70515d0aab7a53719affc4b5d24146e06debb67d6ed574388164893"
+    },
+    {
+      "path": "resources/netease-api/public/listen_together_host.html",
+      "bytes": 15306,
+      "sha256": "237e9b375d0c57994d650ff7918c077ed4925bef7222322be8f8fd696955bb1f"
+    },
+    {
+      "path": "resources/netease-api/public/login.html",
+      "bytes": 5061,
+      "sha256": "b012007eaf9efcf47045c70079e39f81afa3d1fd0e9b1537b432a93e6ca14f00"
+    },
+    {
+      "path": "resources/netease-api/public/playlist_cover_update.html",
+      "bytes": 7462,
+      "sha256": "f30bda9b65120308e8fd4476186d317098aa40c491c964f5441650db9ff65657"
+    },
+    {
+      "path": "resources/netease-api/public/playlist_import.html",
+      "bytes": 15008,
+      "sha256": "c46f1b1af976a0d163702cf8ec4f401078bb61870d9e1f98423f7010bc41470d"
+    },
+    {
+      "path": "resources/netease-api/public/qrlogin-nocookie.html",
+      "bytes": 4948,
+      "sha256": "589d5f193eaca9246caa9c9ec410d36c84431ce75cfa6b521d64c5ad7377d169"
+    },
+    {
+      "path": "resources/netease-api/public/qrlogin.html",
+      "bytes": 4952,
+      "sha256": "68dcb2a454ec3e2b6a87857d5bdfa162e4c9ac86867eb8815ece70e33729727e"
+    },
+    {
+      "path": "resources/netease-api/public/scrobble.html",
+      "bytes": 13955,
+      "sha256": "6e616355eb678052776ed77c57f2e5af54e564feecbbb0f4ba7148684affb542"
+    },
+    {
+      "path": "resources/netease-api/public/static/2170.png",
+      "bytes": 1486947,
+      "sha256": "1401d5e41cba3b8caf19a9d1b5f49c016271839ae6c1858ce2453511973604de"
+    },
+    {
+      "path": "resources/netease-api/public/static/docs.png",
+      "bytes": 102312,
+      "sha256": "e9e7c927e3b338d3fc56b3e0f01e81d1b1950b5462cb5a8bde556ecfdad134c0"
+    },
+    {
+      "path": "resources/netease-api/public/static/eapi_params.png",
+      "bytes": 2639112,
+      "sha256": "3656d164d0ad84d2b4f17404dd53ab50dc41938570c08aadfbf1da0599ce6a03"
+    },
+    {
+      "path": "resources/netease-api/public/static/eapi_response.png",
+      "bytes": 2202112,
+      "sha256": "32b7d35aee9582d650abee3454e8d8fa121b14eb2272b54d50a341bff18cb746"
+    },
+    {
+      "path": "resources/netease-api/public/static/module_test.png",
+      "bytes": 2005547,
+      "sha256": "c44a4f8c255e055682eedb0adce01d41ca8bb76ffaa316dc9da4ff65d163c600"
+    },
+    {
+      "path": "resources/netease-api/public/static/neteaselogo.png",
+      "bytes": 633811,
+      "sha256": "78f7078bafcf6a653c408c84dcaf8d4fb9bca1c4e839c4e1d4683b2bde5cc2f4"
+    },
+    {
+      "path": "resources/netease-api/public/ugc.html",
+      "bytes": 25467,
+      "sha256": "b852d81c60c920182e4eae359a59958d3065db913add6debcec396e1600e5432"
+    },
+    {
+      "path": "resources/netease-api/public/ugc_lottery.html",
+      "bytes": 16374,
+      "sha256": "dc9fd682a92d109ab2bebb5f61692559da2bf96d9b5a9eb79d9c872d1142e272"
+    },
+    {
+      "path": "resources/netease-api/public/unblock_test.html",
+      "bytes": 4160,
+      "sha256": "3cafb50e21bf3c53bd308e97345f2418aa1ad768e7e2dc7007b179771cc723db"
+    },
+    {
+      "path": "resources/netease-api/public/voice_upload.html",
+      "bytes": 9191,
+      "sha256": "33ac08c5544f52799b7e06af16352595e3b7b7e9ecb0ec8b663cdab465dff39e"
+    },
+    {
+      "path": "resources/netease-api/public/yidun.html",
+      "bytes": 9019,
+      "sha256": "5ef440598fc3c39a2afb57e7a3b9f6f15c419ba169b4a9b135dfb24a7e81bc33"
+    },
+    {
+      "path": "resources/netease-api/public/yunbei_task.html",
+      "bytes": 18489,
+      "sha256": "b51441c2b48ba33dd98258e064eb9ddf34786d36fd0cc6922ca432a2cdf13892"
+    },
+    {
+      "path": "resources/netease-api/README.MD",
+      "bytes": 10070,
+      "sha256": "c0cb510199dc5aa8107c7dbc5f7a4ca4581d6ca410b0d9d8f09f19ae77857204"
+    },
+    {
+      "path": "resources/netease-api/server.js",
+      "bytes": 12794,
+      "sha256": "d755348d2bda076cb851a880e0c97adc0214b921af9ea56592f9c7d3e9581f28"
+    },
+    {
+      "path": "resources/netease-api/util/apicache.js",
+      "bytes": 22533,
+      "sha256": "2cc635eef11da405e2214d9f666bba7d82cf554492d7e255bf2db487fb7602c1"
+    },
+    {
+      "path": "resources/netease-api/util/client-sign.js",
+      "bytes": 4277,
+      "sha256": "655fd15a7391dd0af918dd17e6bcb8b590cc0c18a4f756a8294888b7d1c00e70"
+    },
+    {
+      "path": "resources/netease-api/util/config.json",
+      "bytes": 1109,
+      "sha256": "25c30bd41a877b9992e870a457dedd02ac033041adcfb3ca3f9bdc7fdc288665"
+    },
+    {
+      "path": "resources/netease-api/util/crypto.js",
+      "bytes": 12563,
+      "sha256": "45bdb719176d66d864f876da3d7436eab5d99a37f031d1f6fd5025b4191c577c"
+    },
+    {
+      "path": "resources/netease-api/util/fileHelper.js",
+      "bytes": 1996,
+      "sha256": "891316940ab5992bf40703eb6a536053c60efb662efca23418c454c48f6f4c7e"
+    },
+    {
+      "path": "resources/netease-api/util/index.js",
+      "bytes": 6609,
+      "sha256": "646f9efb73715193ae9b8fe34452555e260759b550783b1c8642ef627b1b7761"
+    },
+    {
+      "path": "resources/netease-api/util/logger.js",
+      "bytes": 1066,
+      "sha256": "f1c1ff07eaf06822ca8fcf880f149555e982060198178e68a3bf682c43458363"
+    },
+    {
+      "path": "resources/netease-api/util/memory-cache.js",
+      "bytes": 1344,
+      "sha256": "3d0d0a323d88329096277e57d995484a9dfeedc457bb9b41fbbb500d6346db91"
+    },
+    {
+      "path": "resources/netease-api/util/ncbl.js",
+      "bytes": 13732,
+      "sha256": "0decb8d8c1d06d649cd4c71e55d9aeced3853e2e9e65ddc26528ef3cad2dd0c0"
+    },
+    {
+      "path": "resources/netease-api/util/neapiConfig.js",
+      "bytes": 6707,
+      "sha256": "63024133bcf55072281fc9cd4a158bb5060e4d03a65866aaefd9233041369005"
+    },
+    {
+      "path": "resources/netease-api/util/neapiKey.js",
+      "bytes": 1310,
+      "sha256": "9c412748270c218c1e5d03352f99b40de7d73bc38b3be3bf78c3afb02cceb1df"
+    },
+    {
+      "path": "resources/netease-api/util/option.js",
+      "bytes": 639,
+      "sha256": "2bdd9827630ea91e5bdb008b1652126c5d29c3bab59dc4cf25a87f1a19208224"
+    },
+    {
+      "path": "resources/netease-api/util/request.js",
+      "bytes": 19647,
+      "sha256": "c2b89eeae88d711617d5dfd5a794eff151c622219308431d07e50857422eca2c"
+    },
+    {
+      "path": "resources/netease-api/util/xeapiKey.js",
+      "bytes": 555,
+      "sha256": "84b2ea59c3e08d42e44a545938216bd7dbd85bf981749f2aa26bf114a12c1f09"
+    },
+    {
+      "path": "resources/netease-api/util/zstd.js",
+      "bytes": 1375,
+      "sha256": "b1e45365cba1247bb6b2786bfef659ea5d601f771032a3d34da95a61f2639825"
+    },
+    {
+      "path": "resources/updater/apply.js",
+      "bytes": 46888,
+      "sha256": "6f4e27696b116d41085c126c4f650b8e27daa4830fc95459124c8ec75d1c3a68"
+    },
+    {
+      "path": "resources/updater/HXL-Updater.ps1",
+      "bytes": 21804,
+      "sha256": "b234a63aa6559259abb984ad2cef541b85b6037fc4eefe951a0b8c63fabf2567"
+    },
+    {
+      "path": "resources/updater/self-heal.ps1",
+      "bytes": 8031,
+      "sha256": "3e0d99253ac9cddbc5de6b49c9f7f9841876a2c0568176e9584af4fb01c8830a"
+    },
+    {
+      "path": "resources/zzz-global/persistent-baseline.json",
+      "bytes": 457938,
+      "sha256": "92cbd40022a53e08223a4529d65766a606d447222b7146b1fdb1035397d9bb5f"
+    },
+    {
+      "path": "scripts/build-vela-endfield.js",
+      "bytes": 2603,
+      "sha256": "e11d7048c27415ed21b2ff0e4e83192cbd9a0a0d970975775f5dcd32e9593f91"
+    },
+    {
+      "path": "scripts/dev/check-load-order.cjs",
+      "bytes": 6582,
+      "sha256": "03033d49f768dab9cc42cd317ab8804e42f21d075fb79cfcf4f2232c50bbc974"
+    },
+    {
+      "path": "scripts/dev/check-script-globals.cjs",
+      "bytes": 3715,
+      "sha256": "93036c8b261299e6e528c28a36082b9f21506ab81037635120afeeba5f07f7e5"
+    },
+    {
+      "path": "scripts/dev/diag-live-danmaku.cjs",
+      "bytes": 9508,
+      "sha256": "83fa650822a6d680219fd81e57ebcb45e724b29fe178c7902702fef7a5799cda"
+    },
+    {
+      "path": "scripts/dev/test-channel-pack.cjs",
+      "bytes": 25418,
+      "sha256": "f74de594d669f14ccb945864ee4ba65a9092f4a77cc2698b561acdbd485779a9"
+    },
+    {
+      "path": "scripts/dev/test-close-action.cjs",
+      "bytes": 10015,
+      "sha256": "e3ba5fec992247b3d103f9db41679eca598c7d5b008140461c8b93e1ea40ee86"
+    },
+    {
+      "path": "scripts/dev/test-elevation-flow.cjs",
+      "bytes": 3236,
+      "sha256": "709f7eebeeaa4bf5f89a10d59b6bfe9bd6e594849a975111050e3a7a83b35cfe"
+    },
+    {
+      "path": "scripts/dev/test-playlist-queue.cjs",
+      "bytes": 5921,
+      "sha256": "3226f123605f023ff31f0d95e948d765673fc75201c09702d20e806273a94c44"
+    },
+    {
+      "path": "scripts/dev/test-playlist-remove.cjs",
+      "bytes": 10586,
+      "sha256": "8c02f841c2e98c2f651c91df58620db7d85f69cb6d890d918c73e83f7876efe3"
+    },
+    {
+      "path": "scripts/dev/test-predownload-partial.cjs",
+      "bytes": 4164,
+      "sha256": "ef9be4d21f89b5f4832c136b97019ca0ae13d7f762dd7c7e2b073aac068a042e"
+    },
+    {
+      "path": "scripts/dev/test-predownload-progress.cjs",
+      "bytes": 11099,
+      "sha256": "0e2d5f24a5609cb2f783de2e1567f09b8bcb1ba959ccf8e7177f580548f65c03"
+    },
+    {
+      "path": "scripts/dev/test-predownload-sim.cjs",
+      "bytes": 10729,
+      "sha256": "868b66c79ad72be4ec85024bf5d2069a55b48abc20d816e05667132e91c2469b"
+    },
+    {
+      "path": "scripts/dev/test-song-ui.cjs",
+      "bytes": 9884,
+      "sha256": "3db9c762763c2e80895f8134691aa401e82619ff059a73d5b5b9ad1c6847a8dc"
+    },
+    {
+      "path": "scripts/dev/test-start-dock-predownload.cjs",
+      "bytes": 11543,
+      "sha256": "5598b63ad0cb960ef4d9eadfdd8f5f257c714d531eb6e0741c727ffa2fe5fdd0"
+    },
+    {
+      "path": "scripts/game/extract-game-icons.py",
+      "bytes": 14032,
+      "sha256": "a1bde6ec316dd2cbd6698e1c716d715fe2f6cc57967e79cf58d1d9f2e5d70c5b"
+    },
+    {
+      "path": "scripts/game/fetch-missing-icons.py",
+      "bytes": 4189,
+      "sha256": "53e1936e7a3fb758a213608fb751eaad08466db0106bfb7ccf94c2ed193e2f23"
+    },
+    {
+      "path": "scripts/game/gen-caps-snapshot.js",
+      "bytes": 6169,
+      "sha256": "f309613e8b97ef97f09713669d06d04aa239dd6ff3ef060329ef53f084c3056b"
+    },
+    {
+      "path": "scripts/icon-tools/dump_pe_icon.py",
+      "bytes": 3690,
+      "sha256": "67b93685f71d26f918fc9a944a5ab1417f63cead3729d7d2f11f1a03105bdb80"
+    },
+    {
+      "path": "scripts/icon-tools/icons_to_png.py",
+      "bytes": 1930,
+      "sha256": "b59e57d745f815be69f838fcc8f20233b016ca22b75529dc618ed92389c7c2b8"
+    },
+    {
+      "path": "scripts/icon-tools/inject-icon.js",
+      "bytes": 2017,
+      "sha256": "35599291fdd0df3032576e897c964d047dd8ffa02bb25f81a1cfc1e3fcb2ed4c"
+    },
+    {
+      "path": "scripts/icon-tools/make_ico.py",
+      "bytes": 2806,
+      "sha256": "d75b7e36b6d3710ba1a501e302033244f81f11a6df677a102ea0bb4ba87d7a0f"
+    },
+    {
+      "path": "scripts/minify-esm-css.js",
+      "bytes": 1717,
+      "sha256": "55a86781ff1b02a733dd9439fd3655ccd74c3052e0c58a761a43abc2f60e4577"
+    },
+    {
+      "path": "scripts/publish-portable.ps1",
+      "bytes": 9072,
+      "sha256": "2a04dc2feac14d439018e34da4d8b5c24182a05d4e946eafd37197b86caf579d"
+    },
+    {
+      "path": "scripts/release/build-delta.js",
+      "bytes": 17432,
+      "sha256": "788ad2af205ec8fd275184e4c25c1630b71ddb834819a8e97706d6cb8e0566d9"
+    },
+    {
+      "path": "scripts/release/build-readme.js",
+      "bytes": 41095,
+      "sha256": "dd9a113763fdb4294a719c80ff0bcd3b05dfd6cab5e31e5ed1f289ac2e7b2020"
+    },
+    {
+      "path": "scripts/release/gh-push.js",
+      "bytes": 10169,
+      "sha256": "db9bd17460e9530bfd0f717e0eb086a8a61f234c1a7ec6f95363c80af8bd5e06"
+    },
+    {
+      "path": "scripts/release/gh-release.js",
+      "bytes": 7877,
+      "sha256": "2cefd3d03c5f1d1ed438a2e5c1562802c5bd2a3d13d4fe9f14dc2e90b946766b"
+    },
+    {
+      "path": "scripts/release/gitcode-sync.js",
+      "bytes": 7997,
+      "sha256": "17da068fcc625f694d7fce16310273f5a4bf15c28f70d8e5f2b9ecfec132e3fc"
+    },
+    {
+      "path": "scripts/release/gitee-dist-release.js",
+      "bytes": 11200,
+      "sha256": "7c0060e16d7b29fbcd1db273666888c8f18e995b4c7e882497f836b1be37d02c"
+    },
+    {
+      "path": "scripts/release/gitee-docs-sync.js",
+      "bytes": 4298,
+      "sha256": "f7439a2a059913ca92fa9a0158a8f921af55ad9f7672ec0fb8e63db9092377ab"
+    },
+    {
+      "path": "scripts/release/gitee-release.js",
+      "bytes": 11415,
+      "sha256": "76cb61b7b93e274b5f87ef5a1bd7c98c628acda34e78c1d8dd6cd75489d95873"
+    },
+    {
+      "path": "scripts/release/gitee-src-sync.js",
+      "bytes": 7736,
+      "sha256": "168c2e85f44211b85ce0da59ce05db8fb6d36edf8b3026925482786358627cc8"
+    },
+    {
+      "path": "scripts/release/gitee-sync.js",
+      "bytes": 7759,
+      "sha256": "0ca485e8fab063487100cba0f27eb94e068745f2bf9072c381c84bb44e286000"
+    },
+    {
+      "path": "scripts/release/sign-manifest.js",
+      "bytes": 4385,
+      "sha256": "8cb2cebb8ce08ba24ecaf079a57258e5636c8fe914a999c5684127b4e47d3608"
+    },
+    {
+      "path": "scripts/release/sync-version-docs.js",
+      "bytes": 7431,
+      "sha256": "942eda9c82a0845e61198458a593a4971652ed18a30faf4edbd53df70650bdf8"
+    },
+    {
+      "path": "scripts/release/_archive/cf-worker.js",
+      "bytes": 2907,
+      "sha256": "8be92e67460719fcde9c03c5005165cd08ec5d5ee1872f13ee76ec1d6b109122"
+    },
+    {
+      "path": "scripts/release/_archive/doc-sync.js",
+      "bytes": 2404,
+      "sha256": "1149129b7060c236a862b03e08ae6c3a4e5c9fe515c21f2c1b72cba516d0c523"
+    },
+    {
+      "path": "scripts/release/_archive/finish212.ps1",
+      "bytes": 3123,
+      "sha256": "a2be356ef42ecda405542b444cdc861b59b90aaf33db947e828d10b21bdcedc6"
+    },
+    {
+      "path": "scripts/release/_archive/fix-manifest-url.js",
+      "bytes": 531,
+      "sha256": "c0f2b10f3af4405fa4f86120a3a3582938fba168a33f3d31247e594dc202b366"
+    },
+    {
+      "path": "scripts/release/_archive/gh-check.js",
+      "bytes": 1291,
+      "sha256": "0c703050579eeae231a6071c9638167c2837425ad5cbde20a0a79c7019daa60e"
+    },
+    {
+      "path": "scripts/release/_archive/gh-contrib.js",
+      "bytes": 668,
+      "sha256": "b86f7eee1dd3d77a20c545534b295b2c755e3bac6e535d39544a981bffb970e0"
+    },
+    {
+      "path": "scripts/release/_archive/gh-fix-body-219.js",
+      "bytes": 3400,
+      "sha256": "23812f5c26cbf0902591e57b4a7a2604c898e2455d2518bea249ebac888a0eb7"
+    },
+    {
+      "path": "scripts/release/_archive/gh-meta.js",
+      "bytes": 1545,
+      "sha256": "a59871fe085a580c120d10fd3b34b0c8fee5de5902cb6c7f155dea933ebba8d2"
+    },
+    {
+      "path": "scripts/release/_archive/gh-release-body-219.js",
+      "bytes": 1899,
+      "sha256": "3a36c2c5d292011b3e47a568ae200a78ee68d2594c48c291ebce7dee78085d96"
+    },
+    {
+      "path": "scripts/release/_archive/gh-replace-asset.js",
+      "bytes": 2656,
+      "sha256": "83b1f1d2adff5ff2b749d2b3df453cf17cbf8c210558fcece3127b4607144672"
+    },
+    {
+      "path": "scripts/release/_archive/gh-topics.js",
+      "bytes": 664,
+      "sha256": "2ee1f3e71edf4bb0afecc7ed9e3182f5b38015863398f2017cccdef2d9f9639c"
+    },
+    {
+      "path": "scripts/release/_archive/hdrive-copy.ps1",
+      "bytes": 1663,
+      "sha256": "a16e297e204399a87f571ab059fd1be52c4346926c7703609e414103ce23bd05"
+    },
+    {
+      "path": "scripts/release/_archive/latest-2.0.4.json",
+      "bytes": 831,
+      "sha256": "02b5b8b9cf17ab1f17cba15e0c2661fcea0cf8625b85ebbfd7fbe355dd83a4fc"
+    },
+    {
+      "path": "scripts/release/_archive/latest-2.1.8.json",
+      "bytes": 627,
+      "sha256": "10e9e0bdaaa0cdd0f3e9774df4b4ef1fdb4d9f5cb1ffe5f4536b71d1f241ccf8"
+    },
+    {
+      "path": "scripts/release/_archive/latest-2.1.9.json",
+      "bytes": 680,
+      "sha256": "4f1794124afe7acba8a4bbcad8a8415565441042aee817cbb504f42363267e20"
+    },
+    {
+      "path": "scripts/release/_archive/patch-build-manifest.js",
+      "bytes": 3352,
+      "sha256": "b88451585555844f191db648984187d5f30febac56f44c2a995cff4b0bea56a4"
+    },
+    {
+      "path": "scripts/release/_archive/prune-before-release.ps1",
+      "bytes": 6057,
+      "sha256": "b4bae46b320a224bf5a8bd26d98d1eed69c5d38715da5a6219eb1c0f5d81a6a2"
+    },
+    {
+      "path": "scripts/release/_archive/rel-218-body.md",
+      "bytes": 789,
+      "sha256": "ed8103f480f202745dfcf0f94c3a67ce94bf598d7c289fb372ccc3be16d92f6e"
+    },
+    {
+      "path": "scripts/release/_archive/restructure-repo.js",
+      "bytes": 3569,
+      "sha256": "91d8f1a8d72ba51c2d21ec9c29c066296c29daa792e3e4ed09955dda87f91f32"
+    },
+    {
+      "path": "scripts/release/_archive/test-manifest-219.js",
+      "bytes": 2528,
+      "sha256": "aab7f80bdae61999bcea37c4bc617e10e664df21100acccf35ba2addf7a02386"
+    },
+    {
+      "path": "scripts/release/_archive/verify-doc-numbers.js",
+      "bytes": 1438,
+      "sha256": "439fd703b2438dde5bab07b839da5fe298dd50c5e0eb197204451e90375c1c84"
+    },
+    {
+      "path": "scripts/release/_archive/verify-update-source.js",
+      "bytes": 685,
+      "sha256": "a912e607dc078bd31404288708c0f9595d8c50f9caa2444d1ce52f114e78de92"
+    },
+    {
+      "path": "scripts/release/_archive/zipcheck.js",
+      "bytes": 1646,
+      "sha256": "5f0f04c5dfe28a8a56285ab8adcbc303d8d5699cd6f8e62fda0b7890f6e3241e"
+    },
+    {
+      "path": "scripts/selftest-update.js",
+      "bytes": 9109,
+      "sha256": "296a347450446466997671de89c21c36e0f805da30ca3d89aaf82fc08836b8b9"
+    },
+    {
+      "path": "scripts/silver/click-start-out.txt",
+      "bytes": 488,
+      "sha256": "af6b21422626bc19e8466916004882e82b846d92346bb88efed6d0995467f3f5"
+    },
+    {
+      "path": "scripts/silver/click-start-uia.ps1",
+      "bytes": 5927,
+      "sha256": "821921e3021370a21ade7f753bf871d03892160d515818a6fd53c7ec5e5cf10a"
+    },
+    {
+      "path": "scripts/silver/decrypt-manifest.js",
+      "bytes": 2308,
+      "sha256": "5d02789c3a6f5bc40b8093ab748c4f20a8880f008bfe1fa25dc80784cce135b6"
+    },
+    {
+      "path": "scripts/silver/dump-chains.js",
+      "bytes": 2007,
+      "sha256": "ee541bb545195d2a519630fe851774b6197697152ad8a9e123787b29570eeba1"
+    },
+    {
+      "path": "scripts/silver/dump-launch-payload.py",
+      "bytes": 11256,
+      "sha256": "9cc0c9acc79b966ebae221ec0e370c65733a6c9b37f5c0ebe6b17eb316155e34"
+    },
+    {
+      "path": "scripts/silver/extract-endpoints.js",
+      "bytes": 1983,
+      "sha256": "5da297116660100714d7dd82524f7110c0a6a545d83a4596ee86c045c331ff25"
+    },
+    {
+      "path": "scripts/silver/make-asinvoker-copy.js",
+      "bytes": 2036,
+      "sha256": "fdc46d86ccafc284d22f3ba05085909be1b1b1849568489bc3675fb8053715be"
+    },
+    {
+      "path": "scripts/silver/probe-cdn-nodes.js",
+      "bytes": 2866,
+      "sha256": "99151d33b8327babb244d63fde670cf28efc92220ce5cd04bad8cfd16b6c218f"
+    },
+    {
+      "path": "scripts/silver/raw/raw-bilibili.json",
+      "bytes": 1466,
+      "sha256": "72da5184edd1a64e5b5066f87d3076f78c2f1b33de85670e621c63b87c7f3e18"
+    },
+    {
+      "path": "scripts/silver/raw/raw-global.json",
+      "bytes": 1532,
+      "sha256": "8bd44207de6e3a955dd02e57e92f6323d1c768b0277ef7a5b39aa5a8165d77de"
+    },
+    {
+      "path": "scripts/silver/raw/raw-official.json",
+      "bytes": 1466,
+      "sha256": "2f972e75cd8a0b2051165fcc5bc242079b1739c358a9071beb218bd0ceb96e56"
+    },
+    {
+      "path": "scripts/silver/records/after-click.png",
+      "bytes": 330828,
+      "sha256": "196fbdf4cc6911773460537061ee9ad6c7a8d007412246dfd0324ba42a1ae9aa"
+    },
+    {
+      "path": "scripts/silver/records/bilibili/20261213T145713Z.json",
+      "bytes": 1486,
+      "sha256": "ff12ccbb8b367a9c9a2611556ba6c92d02c072e957f54362c0f2f25a19946b82"
+    },
+    {
+      "path": "scripts/silver/records/bilibili/20261213T145823Z.json",
+      "bytes": 1486,
+      "sha256": "ff12ccbb8b367a9c9a2611556ba6c92d02c072e957f54362c0f2f25a19946b82"
+    },
+    {
+      "path": "scripts/silver/records/cn/20261213T145704Z.json",
+      "bytes": 1466,
+      "sha256": "2f972e75cd8a0b2051165fcc5bc242079b1739c358a9071beb218bd0ceb96e56"
+    },
+    {
+      "path": "scripts/silver/records/cn/20261213T145820Z.json",
+      "bytes": 1466,
+      "sha256": "2f972e75cd8a0b2051165fcc5bc242079b1739c358a9071beb218bd0ceb96e56"
+    },
+    {
+      "path": "scripts/silver/records/direct-v2-053733.png",
+      "bytes": 6853231,
+      "sha256": "a219951a7484cbb1ad850a3b1f1329775fb2bae27ad31979d76647e3f08a76a6"
+    },
+    {
+      "path": "scripts/silver/records/direct-v2-053805.png",
+      "bytes": 6853231,
+      "sha256": "a219951a7484cbb1ad850a3b1f1329775fb2bae27ad31979d76647e3f08a76a6"
+    },
+    {
+      "path": "scripts/silver/records/global/20261213T145721Z.json",
+      "bytes": 1532,
+      "sha256": "8bd44207de6e3a955dd02e57e92f6323d1c768b0277ef7a5b39aa5a8165d77de"
+    },
+    {
+      "path": "scripts/silver/records/global/20261213T145826Z.json",
+      "bytes": 1532,
+      "sha256": "8bd44207de6e3a955dd02e57e92f6323d1c768b0277ef7a5b39aa5a8165d77de"
+    },
+    {
+      "path": "scripts/silver/records/launch-payload-30000-001.bin",
+      "bytes": 65536,
+      "sha256": "a8f1bb91169cc9c6304703cdf8ed6d8edf80a929bef4ef3c5e4dc4e8c23de28e"
+    },
+    {
+      "path": "scripts/silver/records/launch-payload-30000-002.bin",
+      "bytes": 4096,
+      "sha256": "60ffb87f371dd067c41705e7899927b2c6179a88e0f0d35e4df6afc6fc8e3d90"
+    },
+    {
+      "path": "scripts/silver/records/launch-payload-30000-003.bin",
+      "bytes": 65536,
+      "sha256": "8c456c401f14b6e825bd07c85143259317dd419b49f36e2050ffdacbb9c16b2b"
+    },
+    {
+      "path": "scripts/silver/records/launch-payload-30000-004.bin",
+      "bytes": 65536,
+      "sha256": "5b3dc6070cf3b824600d5c4ac3f80cf0500546617a40745e4c053f30537d141b"
+    },
+    {
+      "path": "scripts/silver/records/launch-payload-30000-005.bin",
+      "bytes": 65536,
+      "sha256": "e393fca3a64afac005844d849a32952e5e1285031204895e14e8514427f9e323"
+    },
+    {
+      "path": "scripts/silver/records/launch-payload-30000-006.bin",
+      "bytes": 65536,
+      "sha256": "ec67dcebc04794d0bbfa0434724f456527ae60827a98003d0044915d1976f975"
+    },
+    {
+      "path": "scripts/silver/records/launch-payload-30000-007.bin",
+      "bytes": 65536,
+      "sha256": "62b6c598751fdeaffb996609dd0eeb4be0a977c598e8c2ecaeeced27399b56f1"
+    },
+    {
+      "path": "scripts/silver/records/launch-payload-30000-008.bin",
+      "bytes": 65536,
+      "sha256": "5f1fff92432a709ef4e4f7fcf5760546d35cae1f0d90f1fdbcca0a1dbe0c0215"
+    },
+    {
+      "path": "scripts/silver/records/launch-payload-30000-009.bin",
+      "bytes": 65536,
+      "sha256": "d91a264ded382a3d08a8acf1ecc194752eec47dbc3f47d71395763e064b3e9c8"
+    },
+    {
+      "path": "scripts/silver/records/launch-payload-30000-010.bin",
+      "bytes": 65536,
+      "sha256": "ba1c8d90255590c7dcb24af47898a630b3a19470911dbc4aef875b0eacbdbede"
+    },
+    {
+      "path": "scripts/silver/records/launch-payload-30000-011.bin",
+      "bytes": 65536,
+      "sha256": "643a2728609baee4df897b98650fe76b90b16bac404a741688a28d26850947a5"
+    },
+    {
+      "path": "scripts/silver/records/launch-payload-30000-012.bin",
+      "bytes": 49152,
+      "sha256": "b8c626ea2bcd919b38dc27628b3449a0cf9d1953acebe146fa9ac6462083dd26"
+    },
+    {
+      "path": "scripts/silver/records/launch-payload-30000-013.bin",
+      "bytes": 49152,
+      "sha256": "973f2f7e2bac804c8c20f254c7f6e2467d11a32e03921e81d90db5d374dd24d0"
+    },
+    {
+      "path": "scripts/silver/records/launch-payload-30000-014.bin",
+      "bytes": 65536,
+      "sha256": "89e6a14c0b4d57cb9377d8f46ea71314b6d8cbe4f5bcc919cb734f02ceb6f59f"
+    },
+    {
+      "path": "scripts/silver/records/launch-payload-30000-015.bin",
+      "bytes": 40960,
+      "sha256": "fb11469b9e224df410f547c945f11264f39e77add0ad18223ac6cc8f6f5cfce1"
+    },
+    {
+      "path": "scripts/silver/records/launch-payload-30000-016.bin",
+      "bytes": 65536,
+      "sha256": "5b5b38b14b017885d845285bc63887c71061544b029fdace78e458e80e438c26"
+    },
+    {
+      "path": "scripts/silver/records/launch-payload-30000-017.bin",
+      "bytes": 24576,
+      "sha256": "a4a73ac3bc0b04731265571b48f5eccdf80c1bab04e42b666729c7fc03e7ac45"
+    },
+    {
+      "path": "scripts/silver/records/launch-payload-30000-018.bin",
+      "bytes": 65536,
+      "sha256": "14353b114b58815f5e6ff317c0062975d5156187a0f52beb58616a176e6af2a8"
+    },
+    {
+      "path": "scripts/silver/records/launch-payload-30000-019.bin",
+      "bytes": 4096,
+      "sha256": "ddfe4a9f37b658281aceded98bc2098de0c14d089b7a5e1c3c7783233ad592d8"
+    },
+    {
+      "path": "scripts/silver/records/launch-payload-30000-020.bin",
+      "bytes": 4096,
+      "sha256": "df1f543b01eb82a6dbb693079e9ba3f6f1df96a2a0fff245b9087296e247cabc"
+    },
+    {
+      "path": "scripts/silver/records/launch-payload-30000-021.bin",
+      "bytes": 65536,
+      "sha256": "e8bea391961bc2304898d00653d343086738ec65c4c9a01c8503a67e4c406fce"
+    },
+    {
+      "path": "scripts/silver/records/launch-payload-30000-022.bin",
+      "bytes": 4096,
+      "sha256": "b21d1e5206c10a41f174c6d48204aa392a2876ba981cee737ee1a886e3d4a649"
+    },
+    {
+      "path": "scripts/silver/records/launch-payload-30000-023.bin",
+      "bytes": 32768,
+      "sha256": "fd4c9fda9cd3f9ae7c962b0ddf37232294d55580e1aa165aa06129b8549389eb"
+    },
+    {
+      "path": "scripts/silver/records/launch-payload-30000-024.bin",
+      "bytes": 65536,
+      "sha256": "1c3bb0b3ed5b73685c3804046c42b4834aa8da8721ed67adafdb6f525f0e75f7"
+    },
+    {
+      "path": "scripts/silver/records/launch-payload-30000-025.bin",
+      "bytes": 65536,
+      "sha256": "6c24340a010bf7555ae0f72245fbe60d4dff84cdb541c0cf69dff1fab82558e2"
+    },
+    {
+      "path": "scripts/silver/records/launch-payload-30000-026.bin",
+      "bytes": 4096,
+      "sha256": "dcce9e6b96b18872189f92ac543d03dad38bbf63ec866ebf413e64cd3f806d30"
+    },
+    {
+      "path": "scripts/silver/records/launch-payload-30000-027.bin",
+      "bytes": 65536,
+      "sha256": "c7e3438e857be9086d6d25cb35815549e68fa0104026720688b63c325d1db696"
+    },
+    {
+      "path": "scripts/silver/records/launch-payload-30000-028.bin",
+      "bytes": 65536,
+      "sha256": "8efa42515e277cc8e0c7df61d9eddbf0bb706fe8efcd4b72701c8e4d263b8d97"
+    },
+    {
+      "path": "scripts/silver/records/launch-payload-30000-029.bin",
+      "bytes": 65536,
+      "sha256": "e4b2827b0aae14f34314ad5abf9370180006cb624684bc2a897ed4d6c9cba00b"
+    },
+    {
+      "path": "scripts/silver/records/launch-payload-30000-030.bin",
+      "bytes": 65536,
+      "sha256": "6a670f4a1800b79919820c211ce3cf2f3b378e866b111c588f89da69951f8021"
+    },
+    {
+      "path": "scripts/silver/records/launch-payload-30000-031.bin",
+      "bytes": 65536,
+      "sha256": "6e054d730105b9394a4fc429bfe04f5b68f9b2b00c6d5662b7d52b338676b7ca"
+    },
+    {
+      "path": "scripts/silver/records/launch-payload-30000-032.bin",
+      "bytes": 65536,
+      "sha256": "a05d33f7e539467271bbd3a94baa9ffd8a3809218360db9e1a92f06ce61b76eb"
+    },
+    {
+      "path": "scripts/silver/records/launch-payload-30000-033.bin",
+      "bytes": 65536,
+      "sha256": "bacffd65c934aa76adc113cb17f0c9315be8e1b7efabb0f13386038fbe87d7fc"
+    },
+    {
+      "path": "scripts/silver/records/launch-payload-30000-034.bin",
+      "bytes": 65536,
+      "sha256": "40251e2a33d1c460c6f7f4ee2efad96b3c9ccc86c91ced7dba6c7cce4e6856ee"
+    },
+    {
+      "path": "scripts/silver/records/launch-payload-30000-035.bin",
+      "bytes": 65536,
+      "sha256": "0f247b085da57a1324da939cd6b8e03c6323f7bf89f2a774b82485d3dc9026f9"
+    },
+    {
+      "path": "scripts/silver/records/launch-payload-30000-036.bin",
+      "bytes": 65536,
+      "sha256": "a5957b537f6856864cd215137360a0eb17fcbb17848e985446de193feb842a31"
+    },
+    {
+      "path": "scripts/silver/records/launch-payload-30000-037.bin",
+      "bytes": 65536,
+      "sha256": "20f0b49370c7e2a0d2be42cdde6f8d7fc497b63a5bd92a06ee8d8687fc4b608a"
+    },
+    {
+      "path": "scripts/silver/records/launch-payload-30000-038.bin",
+      "bytes": 65536,
+      "sha256": "3ea62482c0230c75133c5dac5d9689edfe0ef442d13a48b9cfb41ebcc465d242"
+    },
+    {
+      "path": "scripts/silver/records/launch-payload-30000-039.bin",
+      "bytes": 65536,
+      "sha256": "bdf9bc0c4b8dfbb2b6ea65a58bf7b1090bcf600232acbb52151600802bb4b2ef"
+    },
+    {
+      "path": "scripts/silver/records/launch-payload-30000-040.bin",
+      "bytes": 4096,
+      "sha256": "fc04907e270968c4947dd702799614393977224c75e9ac769cefe0ae0b4eb820"
+    },
+    {
+      "path": "scripts/silver/records/launch-payload-30000-041.bin",
+      "bytes": 4096,
+      "sha256": "81c4912714b4365d5ee49bd86f979af7b3fb82f20d52a62e3b34282d843a54f7"
+    },
+    {
+      "path": "scripts/silver/records/launch-payload-30000-042.bin",
+      "bytes": 65536,
+      "sha256": "1ecc93deb2428644965b1bcf4a59f25cd17081ab0bb404f1ccb10a2482f7da8f"
+    },
+    {
+      "path": "scripts/silver/records/launch-payload-30000-043.bin",
+      "bytes": 2048,
+      "sha256": "4746844a93b5c3f4e9fe7dace4a779b0b9dae3be2b11b3565ab148776b77718f"
+    },
+    {
+      "path": "scripts/silver/records/launch-payload-30000-043.bin.decrypted.json",
+      "bytes": 379,
+      "sha256": "9a196a3650a103548337dd326aaeb4b8a187b5eddd0531e48196599d48155962"
+    },
+    {
+      "path": "scripts/silver/records/launch-payload-30000-044.bin",
+      "bytes": 24576,
+      "sha256": "dcbad2cc674f287654a4dc529d6a02fee7b0af71cb5854de625f41a91ef7d42b"
+    },
+    {
+      "path": "scripts/silver/records/launch-payload-30000-045.bin",
+      "bytes": 65536,
+      "sha256": "b3c0e043ef625649d19c76064dc489224ce33877bbc5daf612560e5730aa8e1d"
+    },
+    {
+      "path": "scripts/silver/records/launch-payload-30000-046.bin",
+      "bytes": 65536,
+      "sha256": "7398c95fe3aa904d3a3bc2e75d47e725b25fa57c4bd97c991b6da32c6dd17c20"
+    },
+    {
+      "path": "scripts/silver/records/launch-payload-30000-047.bin",
+      "bytes": 65536,
+      "sha256": "bd87861c7f49ade633ae77eb4618ea6078dce9aad8b7189d33ed3f4acaf96f50"
+    },
+    {
+      "path": "scripts/silver/records/state.json",
+      "bytes": 6934,
+      "sha256": "95c5a63a55cb5f3c563fe739cbd10d736265cc9c08b953d9a43b084f044e652e"
+    },
+    {
+      "path": "scripts/silver/refresh-snapshot.py",
+      "bytes": 15026,
+      "sha256": "94b651bd84840d5e6f2ff5fcc186d4d11e333eca673c46250431b3656bc691c7"
+    },
+    {
+      "path": "scripts/silver/register-watch-task.ps1",
+      "bytes": 1999,
+      "sha256": "c00c39189e1c2471820dd879bc4372c2047126ec9429d4ba10c5c44e429d1bbc"
+    },
+    {
+      "path": "scripts/silver/run-payload-capture.ps1",
+      "bytes": 1544,
+      "sha256": "8f224077c9586f52d6f8c8f3365601e55f631a977b4ec4b31a584a440dd2db64"
+    },
+    {
+      "path": "scripts/silver/scan-patch-keys.js",
+      "bytes": 1735,
+      "sha256": "ff1d56514d4627f0ddd58fcab5e67fe2815893540549c90c6eb261169614f90a"
+    },
+    {
+      "path": "scripts/silver/scan-strings.js",
+      "bytes": 1783,
+      "sha256": "46decf80b0eac86a26763ca193f83aeb2348c882acd6b7efbdf7a83e31d143f7"
+    },
+    {
+      "path": "scripts/silver/snap-out-bilibili.txt",
+      "bytes": 532,
+      "sha256": "33ad0432833de4a588aa040efcf6e76a27e8c95b8168b88e42a9d0c6e1b11369"
+    },
+    {
+      "path": "scripts/silver/snap-out-cn.txt",
+      "bytes": 1006,
+      "sha256": "3623f3f854e110dfa15c626f5f3fcff3decefed23ea247abc240ae097736197b"
+    },
+    {
+      "path": "scripts/silver/snap-out-global.txt",
+      "bytes": 816,
+      "sha256": "ee5f4d551e52de792c7edd277a02caf75e8582945ef8dfddb72ca3aeddf0943e"
+    },
+    {
+      "path": "scripts/silver/snap-out.txt",
+      "bytes": 346,
+      "sha256": "8406159640a01c4c4d03bd284c393d8d3e7be039de6a518c55f9987771cdf722"
+    },
+    {
+      "path": "scripts/silver/snapshot-hook.js",
+      "bytes": 1851,
+      "sha256": "08d7220acbb04fec0699805ce37241c074ed0c7ad5f7ca942c5e26c51393ca26"
+    },
+    {
+      "path": "scripts/silver/watch-diff.py",
+      "bytes": 8082,
+      "sha256": "1d246179cdaa0c43f6cc9b67d9b65c6a88f424606be5eaa40138e45a267ad2b9"
+    },
+    {
+      "path": "src/app.js",
+      "bytes": 109153,
+      "sha256": "e17006e583a512f3a0378cba287facfb24ffd0fdb03ca877a35c0a8fb7126bc3"
+    },
+    {
+      "path": "src/assets/char-book.webp",
+      "bytes": 161608,
+      "sha256": "0f5ede64e35b2a4c81379242c4b19be40f0f96cfde0f2828bb8556f205b24cae"
+    },
+    {
+      "path": "src/assets/char-cool.webp",
+      "bytes": 117888,
+      "sha256": "91cf35948b36a60af5887f97e53aae4e7895f22dcb2db02b22318caa87f4f33d"
+    },
+    {
+      "path": "src/assets/char-portrait.webp",
+      "bytes": 71708,
+      "sha256": "6ca3102a06fde04ec352fdbc959983536b180f5e263c052a3f05e3890aa794c8"
+    },
+    {
+      "path": "src/assets/char-sweet.webp",
+      "bytes": 216386,
+      "sha256": "eaf9450e64cc9fca04287145cba2009c6502a869eef5f5e16925b56c23b6a9eb"
+    },
+    {
+      "path": "src/assets/character-face.webp",
+      "bytes": 71708,
+      "sha256": "6ca3102a06fde04ec352fdbc959983536b180f5e263c052a3f05e3890aa794c8"
+    },
+    {
+      "path": "src/assets/character.webp",
+      "bytes": 480454,
+      "sha256": "43db91cb42f7b6004c37ed65c3099488eac4503d88fe88a1369269f220409031"
+    },
+    {
+      "path": "src/assets/charm-dock.png",
+      "bytes": 80832,
+      "sha256": "c903c0352e2058ef5ae0d03352e0f96a71f0fb6dec4819086c0171b4e0189af6"
+    },
+    {
+      "path": "src/assets/charm-fireworks.webp",
+      "bytes": 75276,
+      "sha256": "11f104c256d8511c2fda64bd0f1098f339834877a1c105d15761042803aafdcf"
+    },
+    {
+      "path": "src/assets/charm-flame.webp",
+      "bytes": 26626,
+      "sha256": "92f4b71c6d7c23563662e50851d7a1ce540b28fd3974861a284e9c81adf27720"
+    },
+    {
+      "path": "src/assets/charm-stars.webp",
+      "bytes": 23492,
+      "sha256": "d10dc125519e3fb8d5141d8bb5a4b158c8f33c68e8bfda92ba5ff271f4393a88"
+    },
+    {
+      "path": "src/assets/setup-bg.webp",
+      "bytes": 247912,
+      "sha256": "82f81373db37dfb26e0914af8bda57bd956cd76f50b0fdf860f8edbff260c4b0"
+    },
+    {
+      "path": "src/assets/setup-logo.webp",
+      "bytes": 71708,
+      "sha256": "6ca3102a06fde04ec352fdbc959983536b180f5e263c052a3f05e3890aa794c8"
+    },
+    {
+      "path": "src/assets/sparkle-hero.webp",
+      "bytes": 90006,
+      "sha256": "01addce8ad818f93fca434b05cbaeb9af4164033d1a63575a2a2f096d416a73a"
+    },
+    {
+      "path": "src/assets/sparkle-mask.webp",
+      "bytes": 50644,
+      "sha256": "39b532c92c08fea31edc5f7ebc2a394c94f56dd03dc72162c2d8b44b98c8723d"
+    },
+    {
+      "path": "src/assets/sparxie-charm.webp",
+      "bytes": 31234,
+      "sha256": "5534cd4baf13a374c6c515342a6914e7648d6478313097709b71f54864598af3"
+    },
+    {
+      "path": "src/data/news.json",
+      "bytes": 282138,
+      "sha256": "d9ba114a572a060211a1d6092dbe687c82d8764346eff4db0a4588fe1c86ab5d"
+    },
+    {
+      "path": "src/index.html",
+      "bytes": 30202,
+      "sha256": "c5b571a3f729e4323805b9b843b1e09592d1e53ab70328f9551319880038c03b"
+    },
+    {
+      "path": "src/plugin-runtime.js",
+      "bytes": 33609,
+      "sha256": "42c8c380dd8c5b4965e2bd9acbcca590ce1c992f2cd4eea57f916501d25104a2"
+    },
+    {
+      "path": "src/plugin-ui.css",
+      "bytes": 8457,
+      "sha256": "aeedf0bf47868d9835022c105def96716355be45b1e1e6c854c87a5ee8d24817"
+    },
+    {
+      "path": "src/record-model.js",
+      "bytes": 76475,
+      "sha256": "a8b8ffe3dd1c17c3dbb3697a7b508713a5596d6b95c8130c97cd983496734a05"
+    },
+    {
+      "path": "src/services/audio-fx.js",
+      "bytes": 21949,
+      "sha256": "0efe343f356f25b6d3e8bcaf9d60109c7c9509a7dc60a2d5bb9befb0c7b381fa"
+    },
+    {
+      "path": "src/services/helpers.js",
+      "bytes": 941,
+      "sha256": "0a0dbd451f58056880450ebfc5e97d042048c38c27e32c6bbe9f529e6e9b87d8"
+    },
+    {
+      "path": "src/services/ui-sound.js",
+      "bytes": 6879,
+      "sha256": "94d22f95d9264ff7e757f8a6e19d01aa1176f8977b6cf0921c314a0e03be567d"
+    },
+    {
+      "path": "src/services/update.js",
+      "bytes": 21432,
+      "sha256": "4a1bbe0601daaacc812528d975f64996cc944770b0192c6801c01c89b06aa061"
+    },
+    {
+      "path": "src/song-ui.js",
+      "bytes": 51847,
+      "sha256": "556682afa6148d0ed7b52ab3f48e287bed6497f148b6fee88c30f0f9508d265e"
+    },
+    {
+      "path": "src/splash.html",
+      "bytes": 6507,
+      "sha256": "bcb3b60b707a555852c56c22b3d081d26b5747d34696f54bab55059203d795e2"
+    },
+    {
+      "path": "src/styles.css",
+      "bytes": 939289,
+      "sha256": "d8553da34a3dd2adeda8b989f05d7af1d823e15fd620b012ecf6716602292dac"
+    },
+    {
+      "path": "src/uninstall.css",
+      "bytes": 10268,
+      "sha256": "8a6bd15abeb2799625e7a31a78da46449f3bf7411ac60afff690930ddcf4e129"
+    },
+    {
+      "path": "src/uninstall.html",
+      "bytes": 3107,
+      "sha256": "3acd121af53bc76669ea966948c8024cf4b948cb68dc403da3939b13c370f2d0"
+    },
+    {
+      "path": "src/uninstall.js",
+      "bytes": 5028,
+      "sha256": "c81805c7dd4c7d21f396e8be7311dc271605a4ca975305f65f996a4dbbe9e9cc"
+    },
+    {
+      "path": "src/views/account-center.js",
+      "bytes": 38622,
+      "sha256": "b2013461bc21259fb4d112ba7ff364f72c067ef5fdb80cbf9438e924dd7b2851"
+    },
+    {
+      "path": "src/views/actions.js",
+      "bytes": 283640,
+      "sha256": "9b86ee6bbd30bd32d27aabedea40538ff1d31af53e12b72afea0301ebfb90cfc"
+    },
+    {
+      "path": "src/views/bindings.js",
+      "bytes": 31077,
+      "sha256": "820083bcbe593bd5311ba3134733048a107098641a765fa6af50efe045280d9f"
+    },
+    {
+      "path": "src/views/chrome.js",
+      "bytes": 85182,
+      "sha256": "8409e5c58d7bfbd7c4b1643b56fd70566b0464bc681f8544959472f39f95fbde"
+    },
+    {
+      "path": "src/views/downloads.js",
+      "bytes": 23037,
+      "sha256": "15d3b6428e528f1d5ef5f54c7724532c6954f9f7bd756c0a567f565c422d7ca6"
+    },
+    {
+      "path": "src/views/gacha.js",
+      "bytes": 136371,
+      "sha256": "f4fbb8064b7dbefc3ec0bb21e7b2467a3d5e5625ebafff6b057e4cb347ce879a"
+    },
+    {
+      "path": "src/views/home.js",
+      "bytes": 80675,
+      "sha256": "d749ed30946258441932e188939ae3da9e5253a4ce10fa8aa504e8234cadcac2"
+    },
+    {
+      "path": "src/views/library.js",
+      "bytes": 11065,
+      "sha256": "f15944f91fc1e0b10fdd8e90b591758a106cc735e3fe6e550c47c8755ab68094"
+    },
+    {
+      "path": "src/views/modals.js",
+      "bytes": 174802,
+      "sha256": "50f698c8e3fde8366349eaed98b272c6aa5990f8a4cabaee429f7a11d238a1b7"
+    },
+    {
+      "path": "src/views/roster.js",
+      "bytes": 14671,
+      "sha256": "deee82ae743f0c96ed5400b54ac53bd03787fb8bbe129f9ace2af5959b79bb3c"
+    },
+    {
+      "path": "src/views/servers.js",
+      "bytes": 108145,
+      "sha256": "417b4fac17a78008d4f5d9e61bc2e56a5f064e5f16cf1e667a7f67665d48eade"
+    },
+    {
+      "path": "src/views/settings.js",
+      "bytes": 91393,
+      "sha256": "f0a11beba581a3e82f2bf5d18aefdd54a246faf055d890346cef55928133f79b"
+    },
+    {
+      "path": "src/views/song-playlist.js",
+      "bytes": 90767,
+      "sha256": "d954b281aad28a9f06a4736865b1e8f28b8a23e20081069810ac6e39a1e411f3"
+    },
+    {
+      "path": "src/views/song-view.js",
+      "bytes": 80512,
+      "sha256": "0d6fb370581495594f0fe08dbcebc513eaf7910c0dd8b83128f01804c6774178"
+    },
+    {
+      "path": "src/views/song.js",
+      "bytes": 106815,
+      "sha256": "ccf0a89393d8bb61edd29a8b70aa95aa3190fd986c5d911d980f5c8d2f4121be"
+    },
+    {
+      "path": "src/views/toasts.js",
+      "bytes": 7258,
+      "sha256": "b9038f72bc4e93e2fea57142cd9738bea10eb0e6d9dbccc9da3db206d7e7bf34"
+    },
+    {
+      "path": "src/views/tools.js",
+      "bytes": 170662,
+      "sha256": "3e5b2b3b803fefe911e85b36875f9116144f7eaf052d9e1aff0ef671dab804a7"
+    },
+    {
+      "path": "src/__migrate.html",
+      "bytes": 973,
+      "sha256": "5a170ecbbbfa37226ed87b2471b6f4198fb7d6f7cef705741d555c9002a02b88"
+    },
+    {
+      "path": "src-esm/app.js",
+      "bytes": 116205,
+      "sha256": "dd595f24c684d283d48252f6491bc39169d76f1e7fb921c44e61b9858558f698"
+    },
+    {
+      "path": "src-esm/assets/char-book.webp",
+      "bytes": 161608,
+      "sha256": "0f5ede64e35b2a4c81379242c4b19be40f0f96cfde0f2828bb8556f205b24cae"
+    },
+    {
+      "path": "src-esm/assets/char-cool.webp",
+      "bytes": 117888,
+      "sha256": "91cf35948b36a60af5887f97e53aae4e7895f22dcb2db02b22318caa87f4f33d"
+    },
+    {
+      "path": "src-esm/assets/char-portrait.webp",
+      "bytes": 71708,
+      "sha256": "6ca3102a06fde04ec352fdbc959983536b180f5e263c052a3f05e3890aa794c8"
+    },
+    {
+      "path": "src-esm/assets/char-sweet.webp",
+      "bytes": 216386,
+      "sha256": "eaf9450e64cc9fca04287145cba2009c6502a869eef5f5e16925b56c23b6a9eb"
+    },
+    {
+      "path": "src-esm/assets/character-face.webp",
+      "bytes": 71708,
+      "sha256": "6ca3102a06fde04ec352fdbc959983536b180f5e263c052a3f05e3890aa794c8"
+    },
+    {
+      "path": "src-esm/assets/character.webp",
+      "bytes": 480454,
+      "sha256": "43db91cb42f7b6004c37ed65c3099488eac4503d88fe88a1369269f220409031"
+    },
+    {
+      "path": "src-esm/assets/charm-dock.png",
+      "bytes": 80832,
+      "sha256": "c903c0352e2058ef5ae0d03352e0f96a71f0fb6dec4819086c0171b4e0189af6"
+    },
+    {
+      "path": "src-esm/assets/charm-fireworks.webp",
+      "bytes": 75276,
+      "sha256": "11f104c256d8511c2fda64bd0f1098f339834877a1c105d15761042803aafdcf"
+    },
+    {
+      "path": "src-esm/assets/charm-flame.webp",
+      "bytes": 26626,
+      "sha256": "92f4b71c6d7c23563662e50851d7a1ce540b28fd3974861a284e9c81adf27720"
+    },
+    {
+      "path": "src-esm/assets/charm-stars.webp",
+      "bytes": 23492,
+      "sha256": "d10dc125519e3fb8d5141d8bb5a4b158c8f33c68e8bfda92ba5ff271f4393a88"
+    },
+    {
+      "path": "src-esm/assets/game-icons/arknights.png",
+      "bytes": 136160,
+      "sha256": "a5b9b656f7bd673ac08149cbbdc75334ae2ecf3f067b1ff95affb039c0504a5e"
+    },
+    {
+      "path": "src-esm/assets/game-icons/azurpromilia.png",
+      "bytes": 121913,
+      "sha256": "5ef509786f4c9cdb63e262d3ac2d83da9f894590924a07414a347fa53b21906b"
+    },
+    {
+      "path": "src-esm/assets/game-icons/bh3.png",
+      "bytes": 127555,
+      "sha256": "27c765562697ee7987bc4fa4ba8f2566e0a6038b8eabb9295fd6679caf75c19d"
+    },
+    {
+      "path": "src-esm/assets/game-icons/endfield.png",
+      "bytes": 142496,
+      "sha256": "72b9e2cd8b680caa3db75563efeeb950ef65d5167a462e0e98585bfce7508004"
+    },
+    {
+      "path": "src-esm/assets/game-icons/genshin.png",
+      "bytes": 77979,
+      "sha256": "7f1cafac4576938f6d670d764c4f3b811deb12f534cb92733066d30a3eef226f"
+    },
+    {
+      "path": "src-esm/assets/game-icons/hyg.png",
+      "bytes": 76496,
+      "sha256": "2c2decc522fa537136fbceda987ac05a2131d24f0be32c55eb0a23b3e015792c"
+    },
+    {
+      "path": "src-esm/assets/game-icons/neverness.png",
+      "bytes": 92083,
+      "sha256": "e088b46ffaeb95a9af4c3333322d95d3e29af0e4ad388e2e6b96f1b8627c7382"
+    },
+    {
+      "path": "src-esm/assets/game-icons/starrail.png",
+      "bytes": 86690,
+      "sha256": "c515f7cee8865248aea730ee426f00d80eec741b764daa712659c2bfb56028c6"
+    },
+    {
+      "path": "src-esm/assets/game-icons/wutheringwaves.png",
+      "bytes": 116853,
+      "sha256": "31dcf84ce26fbfcae853939004edaca71deb247138530d80dd340ea28ff96786"
+    },
+    {
+      "path": "src-esm/assets/game-icons/zzz.png",
+      "bytes": 84017,
+      "sha256": "eb4f9c1ef7a854e1b5a170fddffef3bf3fd3552b93eef7dd7eaa7c05c4762c38"
+    },
+    {
+      "path": "src-esm/assets/game-icons/_icon-report.json",
+      "bytes": 3232,
+      "sha256": "9d3f6f57a060ceaf31d4df5936483b1b7be2574a6b2b78b523de6bc40682380f"
+    },
+    {
+      "path": "src-esm/assets/setup-bg.webp",
+      "bytes": 247912,
+      "sha256": "82f81373db37dfb26e0914af8bda57bd956cd76f50b0fdf860f8edbff260c4b0"
+    },
+    {
+      "path": "src-esm/assets/setup-logo.webp",
+      "bytes": 71708,
+      "sha256": "6ca3102a06fde04ec352fdbc959983536b180f5e263c052a3f05e3890aa794c8"
+    },
+    {
+      "path": "src-esm/assets/sparkle-hero.webp",
+      "bytes": 90006,
+      "sha256": "01addce8ad818f93fca434b05cbaeb9af4164033d1a63575a2a2f096d416a73a"
+    },
+    {
+      "path": "src-esm/assets/sparkle-mask.webp",
+      "bytes": 50644,
+      "sha256": "39b532c92c08fea31edc5f7ebc2a394c94f56dd03dc72162c2d8b44b98c8723d"
+    },
+    {
+      "path": "src-esm/assets/sparxie-charm.webp",
+      "bytes": 31234,
+      "sha256": "5534cd4baf13a374c6c515342a6914e7648d6478313097709b71f54864598af3"
+    },
+    {
+      "path": "src-esm/data/news.json",
+      "bytes": 282138,
+      "sha256": "d9ba114a572a060211a1d6092dbe687c82d8764346eff4db0a4588fe1c86ab5d"
+    },
+    {
+      "path": "src-esm/index.html",
+      "bytes": 31449,
+      "sha256": "11a666c63cfbc7d3ee67f81c232489c3a41e44707ed6809c2a22133c7018063a"
+    },
+    {
+      "path": "src-esm/plugin-runtime.js",
+      "bytes": 33852,
+      "sha256": "69ca4a42c6417f69c4273ecaf5322952ec6894c755646485b09e7bc348fbd951"
+    },
+    {
+      "path": "src-esm/plugin-ui.css",
+      "bytes": 8457,
+      "sha256": "aeedf0bf47868d9835022c105def96716355be45b1e1e6c854c87a5ee8d24817"
+    },
+    {
+      "path": "src-esm/record-model.js",
+      "bytes": 76718,
+      "sha256": "d518062b91adb02701a34c2dcdb7cf1aa9d1eec731d2388251cf4dddcbaa6ca9"
+    },
+    {
+      "path": "src-esm/services/audio-fx-const.js",
+      "bytes": 2199,
+      "sha256": "c611b74059ff786bc3eae30316f99159238670b7160880a8661a54a87e64076d"
+    },
+    {
+      "path": "src-esm/services/audio-fx.js",
+      "bytes": 21133,
+      "sha256": "03cf1fc2e5286cc230dc6d23dc650dc1c7118d7913d45ed86ecb4b2e03f95b97"
+    },
+    {
+      "path": "src-esm/services/helpers.js",
+      "bytes": 1198,
+      "sha256": "90e9c3e51c0477388d6263958dcf18d771da54bee7f55b18b2f1426d1d49c652"
+    },
+    {
+      "path": "src-esm/services/ui-sound.js",
+      "bytes": 7213,
+      "sha256": "20226b83724bb5020e667deba85cdb1b2f3d38a210968646a165722394272492"
+    },
+    {
+      "path": "src-esm/services/update.js",
+      "bytes": 22070,
+      "sha256": "ea360a39e4ef1a9b73d304ee0cf3696dfe6c913b6279d4f6321df7ee490e69c7"
+    },
+    {
+      "path": "src-esm/song-ui.js",
+      "bytes": 52966,
+      "sha256": "3daadd4aa62cb9cbf5269a7d7af9c202b13539c62fe0de0973e7a96b98b2868d"
+    },
+    {
+      "path": "src-esm/styles/game.css",
+      "bytes": 95047,
+      "sha256": "045a8ee465911799a8e8a9136087a96bb6b0ade1ef70672f2c214cbc894cb694"
+    },
+    {
+      "path": "src-esm/styles/growth.css",
+      "bytes": 72480,
+      "sha256": "3038da8d5bcfd6933e7f998bf44513ffedb2183094dc34f329f85a50623d28d9"
+    },
+    {
+      "path": "src-esm/styles.css",
+      "bytes": 588765,
+      "sha256": "7d51167d251071f6ba08b000d52ab32461fb05e45962ed1bdea76587c04b9b02"
+    },
+    {
+      "path": "src-esm/uninstall.css",
+      "bytes": 10268,
+      "sha256": "8a6bd15abeb2799625e7a31a78da46449f3bf7411ac60afff690930ddcf4e129"
+    },
+    {
+      "path": "src-esm/views/account-center.js",
+      "bytes": 39460,
+      "sha256": "20fe76093d4eea9da385994acd747b4eb7f9ae198d10353afd700d5217cc3968"
+    },
+    {
+      "path": "src-esm/views/actions.js",
+      "bytes": 309384,
+      "sha256": "a2e3dc056baf1ffdb168414db0368396e1f1289e8c884824e041d3d253c35ad4"
+    },
+    {
+      "path": "src-esm/views/bindings.js",
+      "bytes": 32368,
+      "sha256": "8da1fbd5c1cfc56c07d0065312b001cead3042694e18bd885e3c61ec90ac2147"
+    },
+    {
+      "path": "src-esm/views/chrome.js",
+      "bytes": 91911,
+      "sha256": "b62ec186ba69fdaf135d4ce641641200aec5777d3f5ba7dd274f617bde7a9174"
+    },
+    {
+      "path": "src-esm/views/downloads.js",
+      "bytes": 23676,
+      "sha256": "6ed7a57ef9061864e1d19b1410ba8f636840059a472b2a511929a60ad552d8a3"
+    },
+    {
+      "path": "src-esm/views/gacha.js",
+      "bytes": 137406,
+      "sha256": "a309f491616d2efdf5bb4291d2405b65ac6d9beedaf80ed256930048d96d08af"
+    },
+    {
+      "path": "src-esm/views/game/caps-snapshot.js",
+      "bytes": 4986,
+      "sha256": "3613e29e4ba7c730390b280f0d88ce450681f3d605ee027daced7c2bf852beb0"
+    },
+    {
+      "path": "src-esm/views/game/caps.js",
+      "bytes": 16179,
+      "sha256": "2d2a50f89d29a22a22b1fcf1ea306d9d883032e1aa5f40f25def3b2b9c2c5e60"
+    },
+    {
+      "path": "src-esm/views/game/index.js",
+      "bytes": 40431,
+      "sha256": "17f6ea9c45de5bf9ef34ad5652b98694a5b3fc9e22cbf2afebdd0d04d657dc2f"
+    },
+    {
+      "path": "src-esm/views/game/state.js",
+      "bytes": 5140,
+      "sha256": "298372786b9f744c534e1c56bbcdfe90114e940d6ab271dcdd31b04aad90dae5"
+    },
+    {
+      "path": "src-esm/views/game/surfaces/codex.js",
+      "bytes": 90055,
+      "sha256": "3ab61b38005b8369665ee27f333cf6c21e14e83cfe7928d7e6149b946a63c5fd"
+    },
+    {
+      "path": "src-esm/views/game/surfaces/growth.js",
+      "bytes": 31641,
+      "sha256": "7dc2d8a376e2e585bcc95437894977acdaaa0616209fd546d149d755f3d00930"
+    },
+    {
+      "path": "src-esm/views/game/surfaces/note-live.js",
+      "bytes": 17026,
+      "sha256": "278e254765137d5e633b1606cc8466baf3ee7a488415e5332b5527327a95f92f"
+    },
+    {
+      "path": "src-esm/views/game/surfaces/overview.js",
+      "bytes": 17762,
+      "sha256": "a8eb4fd153cec674d78a66acadd86ee464f600114d891e16bdbc49727b4b2036"
+    },
+    {
+      "path": "src-esm/views/game/surfaces/plugins-surface.js",
+      "bytes": 2214,
+      "sha256": "418d5935019a64f9bbf8213bc317184515d1ca8c9aa96ea002c19a8c812c4cdc"
+    },
+    {
+      "path": "src-esm/views/home.js",
+      "bytes": 84283,
+      "sha256": "8a0dc32ceff4335ac4018fec9c3d53cbedf3474703bb613728b332dd4943f20d"
+    },
+    {
+      "path": "src-esm/views/library.js",
+      "bytes": 11565,
+      "sha256": "5ebbec989240dc930fe4e87ae249cdb94e080951d054abfd618c0361764571c2"
+    },
+    {
+      "path": "src-esm/views/modals.js",
+      "bytes": 192709,
+      "sha256": "7a1da0c5b55eb0b370bc651b1a09b64d215cac90de3bd92e1c0f655b6a49b184"
+    },
+    {
+      "path": "src-esm/views/roster.js",
+      "bytes": 15192,
+      "sha256": "5362c21df55180b8d6125c26dda00708dba2d4fd744af7b324b201a23149c8c4"
+    },
+    {
+      "path": "src-esm/views/servers.js",
+      "bytes": 111738,
+      "sha256": "32a316df3f3cba891ebc8074349af65c27ea83cdb4e4fbd956a93d63e0eac5e7"
+    },
+    {
+      "path": "src-esm/views/settings.js",
+      "bytes": 100880,
+      "sha256": "2a3c1e9084d4876718e5717975887ab3fa693257cbdf0ad10a098bcaa94ae075"
+    },
+    {
+      "path": "src-esm/views/song-playlist.js",
+      "bytes": 92129,
+      "sha256": "7bcb72775ae48fc5a24fdf1f012bba96895bb819ae1df39fa05b0a37129c1d67"
+    },
+    {
+      "path": "src-esm/views/song-view.js",
+      "bytes": 82025,
+      "sha256": "2cdb3e0920da05afd7b06fa63689e41f5cfeb3bbdab2a7233482bcbfee563034"
+    },
+    {
+      "path": "src-esm/views/song.js",
+      "bytes": 108531,
+      "sha256": "0c276f7d0ee47c4c8c8fe0d53e7d54915b5ce092cbc7183b2b47a0e3c50070fb"
+    },
+    {
+      "path": "src-esm/views/toasts.js",
+      "bytes": 7956,
+      "sha256": "c549f02f345883b43b2963255aa3d601180cfe0a424a78f25c63071fce0fd3e6"
+    },
+    {
+      "path": "src-esm/views/tools.js",
+      "bytes": 176411,
+      "sha256": "9cb2ed9c13445dd7d48ccf4abb1bac669d627136b147e3cd33b084d3ee89ca1e"
+    },
+    {
+      "path": "启动-安全模式.bat",
+      "bytes": 108,
+      "sha256": "bd7f2f479a1e504a6de31594ccd4dccce3580549d73163a2a95b7a8a74b145d3"
+    },
+    {
+      "path": "更新说明.md",
+      "bytes": 142239,
+      "sha256": "a05ecd97097b406cc606482b09686aa39b72b2f1610ebc360f47bae37e7f722f"
+    }
+  ]
+}

@@ -729,15 +729,9 @@ const SERVER_CHANNELS = [
 /**
  * 蓝色星原：旅谣的渠道谱系（2026-11-26 接入）。
  *
- * 当前官方只发一条线：注册表 HKCU\Software\AzurPromilia\ 下只有
- *   35_C000            （gameId=35, channelCode=C000）
- *   Game_35_C000_SC1003V（subChannelCode=SC1003V）
- * 官网/启动器日志里 channelCode 恒为 C000、subChannelCode 恒为 SC1003V。
- *
- * 但这**不是写死只能一个渠道** —— 渠道列表本身就是给「以后做硬链接 / 多服」
- * 留的口子：等官方开国际服或 B服，或者我方接了硬链接互切，只要往下面数组
- * 里加一行就行，界面、服务器管理、切换逻辑都是照着这份列表渲染的，
- * 不需要改别处。当前只有官方一条线，所以只有一行。
+ * 官服/B服使用 HKCU\Software\AzurPromilia 下的 35_C000 / 35_C001；
+ * C500 同时兼容 Azurpromilia_TC 与 AzurPromilia 下的 43_C500。
+ * 三个渠道均可复用同一官方启动器，切换时写入对应 app_config.dat。
  */
 const AZUR_CHANNELS = [
   ['official', '官服'],

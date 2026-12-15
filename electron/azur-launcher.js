@@ -167,39 +167,9 @@ function delay(ms) {
   return new Promise((r) => setTimeout(r, ms));
 }
 
-/** 找 launcher.exe：在候选根目录下按 <版本号>\launcher.exe 的布局搜。 */
+/** 兼容旧调用：统一走动态发现与手填优先的选择逻辑。 */
 function findLauncher(customPath) {
-  const manual = String(customPath || '').trim();
-  if (manual) {
-    try {
-      if (fs.statSync(manual).isFile() && /launcher\.exe$/i.test(manual)) {
-        return { ok: true, exe: manual, manual: true, root: path.dirname(manual) };
-      }
-    } catch {
-      /* 手填无效，继续自动找 */
-    }
-  }
-
-  for (const root of LAUNCHER_ROOTS) {
-    if (!fs.existsSync(root)) continue;
-    /* 直接在这个目录 */
-    const direct = path.join(root, LAUNCHER_EXE);
-    if (fs.existsSync(direct)) return { ok: true, exe: direct, root };
-
-    /* <root>\<版本>\launcher.exe —— 官方布局，版本号会变 */
-    let entries = [];
-    try {
-      entries = fs.readdirSync(root, { withFileTypes: true });
-    } catch {
-      continue;
-    }
-    for (const e of entries) {
-      if (!e.isDirectory()) continue;
-      const cand = path.join(root, e.name, LAUNCHER_EXE);
-      if (fs.existsSync(cand)) return { ok: true, exe: cand, root: path.join(root, e.name) };
-    }
-  }
-  return { ok: false, error: '没找到蓝色星原官方启动器（launcher.exe）。请在设置里指定它的位置。' };
+  return findLauncherForChannel('', customPath);
 }
 
 /**
@@ -211,8 +181,12 @@ function findLauncher(customPath) {
  */
 function pidsOfMany(names) {
   const clean = [...new Set(names.map((n) => String(n || '').replace(/\.exe$/i, '')).filter(Boolean))];
-  const out = {};
-  for (const n of clean) out[n] = [];
+  const out = { available: true };
+  const keyByLower = new Map();
+  for (const n of clean) {
+    out[n] = [];
+    keyByLower.set(n.toLowerCase(), n);
+  }
   if (!clean.length) return out;
   try {
     const list = clean.map((n) => `'${n}'`).join(',');
@@ -225,17 +199,20 @@ function pidsOfMany(names) {
     for (const line of String(text || '').split(/\r?\n/)) {
       const m = /^(\S+)\s+(\d+)$/.exec(line.trim());
       if (!m) continue;
-      const key = m[1].replace(/\.exe$/i, '');
+      const processName = m[1].replace(/\.exe$/i, '');
+      // Windows 进程名大小写不固定；不能拿原始大小写直接索引，否则会漏检游戏。
+      const key = keyByLower.get(processName.toLowerCase()) || processName;
       if (!out[key]) out[key] = [];
       out[key].push(Number(m[2]));
     }
   } catch {
-    /* 查询失败按「没有」处理 */
+    // 查询失败不等于进程不存在。调用方必须据此避免误判「启动器已退出」。
+    out.available = false;
   }
   return out;
 }
 
-/** 取某进程名的所有 PID。 */
+/** 取某进程名的所有 PID；查询失败时仍返回空数组，关键启动决策请直接用 pidsOfMany。 */
 function pidsOf(name) {
   const key = String(name || '').replace(/\.exe$/i, '');
   return pidsOfMany([key])[key] || [];
@@ -343,79 +320,6 @@ async function connectCdp(wsUrl) {
 }
 
 /**
- * 判别一个启动器目录属于哪一套（启动器族）。
- *
- * 为什么必须判别：`res/app_config.dat` 只说明「这套启动器当前配置成哪个渠道」，
- * 不能说明它本身是不是国际服那一套。国服官服与 B服 共用一套 manjuu.com 启动器
- * （只靠 app_config.dat 区分 C000/C001），而国际服是另一套独立程序，asar 里内嵌的
- * 接口域名是 jimi-global，与国服的 manjuu.com 完全不同。
- *
- * 2026-12-04 用户实测：把 C500 的配置写进国服启动器再启动，官方界面直接报
- * 「初始化失败，请检查网络后重试」—— 因为它拿国际服配置去请求国服域名。
- * 所以选启动器必须先看族，再谈渠道配置。
- *
- * @returns {'global' | 'cn' | ''} 无法读取时返回空串
- */
-const familyCache = new Map();
-function launcherFamily(dir) {
-  const root = path.resolve(String(dir || ''));
-  if (!root) return '';
-  if (familyCache.has(root)) return familyCache.get(root);
-  let family = '';
-  /*
-   * 注意：路径里含 ".asar"，Electron 的 fs asar 补丁会把它当成归档去解析然后报
-   * ENOENT（实测 family 恒为空）。这里临时置 process.noAsar 让它按普通文件读，
-   * 读完立刻恢复 —— 包在 try/finally 里，不会把这个标志泄漏给其它模块。
-   */
-  const previousNoAsar = process.noAsar;
-  try {
-    process.noAsar = true;
-    const asar = path.join(root, 'resources', 'app.asar');
-    const size = fs.statSync(asar).size;
-    /*
-     * 特征串都落在 asar 尾部几 MB 内（实测 28.9MB 文件，偏移约 28.97MB），
-     * 所以只读最后 4MB 就够；万一将来位置变了，再退回整文件读一次。
-     */
-    const tail = Math.min(4 * 1024 * 1024, size);
-    const fd = fs.openSync(asar, 'r');
-    let text = '';
-    try {
-      const buf = Buffer.alloc(tail);
-      fs.readSync(fd, buf, 0, tail, size - tail);
-      text = buf.toString('latin1');
-    } finally {
-      fs.closeSync(fd);
-    }
-    if (text.includes('jimi-global')) family = 'global';
-    else if (text.includes('manjuu.com')) family = 'cn';
-    if (!family) {
-      const all = fs.readFileSync(asar).toString('latin1');
-      if (all.includes('jimi-global')) family = 'global';
-      else if (all.includes('manjuu.com')) family = 'cn';
-    }
-  } catch {
-    family = '';
-  } finally {
-    process.noAsar = previousNoAsar;
-  }
-  familyCache.set(root, family);
-  return family;
-}
-
-/**
- * 某个渠道号需要哪一套启动器。
- *
- * 2026-12-14 用户最新实测结论：**国际服也能用国服启动器**，和 B服一样，
- * 写入对应渠道的 res/app_config.dat 即可。因此 C500 不再要求 global 族。
- * 这里保留返回值仅用于日志/兼容性展示，不参与候选过滤。
- */
-function familyForChannel(channelCode) {
-  if (channelCode === 'C500') return 'any';
-  if (channelCode === 'C000' || channelCode === 'C001') return 'any';
-  return '';
-}
-
-/**
  * 按渠道挑 launcher.exe。
  *
  * 2026-12-14 起三渠道均可复用任意官方启动器：目标渠道由上层写入
@@ -427,46 +331,22 @@ function familyForChannel(channelCode) {
  */
 function findLauncherForChannel(channelCode, customPath) {
   const channels = require('./azur-channel');
-  const manual = String(customPath || '').trim();
-  const candidates = discoverLauncherDirs(manual);
-  // 空渠道只用于“找任意一个可用启动器”（例如旧调用方取目录），不要落进
-  // “没有目标族、兜底候选也不收”的死角。
-  const wantFamily = familyForChannel(channelCode) || 'any';
-  /*
-   * 两轮查找：
-   *   ① 族对 + 当前配置已经是目标渠道 → 直接可用，最常见；
-   *   ② 族对但配置不是目标渠道 → 也返回它，交给上层（applyChannelToLauncher）
-   *      把配置写回来。否则会出现「国际服启动器只是配置被改成国服了」
-   *      却被判成「没装国际服启动器」的假告警。
-   * 第二轮只收族明确的候选：族读不出来的不能凭配置去猜，保持原行为。
-   */
-  let familyMatchOnly = null;
+  const targetCode = String(channelCode || '').toUpperCase();
+  const candidates = discoverLauncherDirs(String(customPath || '').trim());
+  let fallback = null;
+
   for (const item of candidates) {
+    let isFile = false;
     try {
-      if (path.basename(item.exe).toLowerCase() !== 'launcher.exe' || !fs.statSync(item.exe).isFile()) continue;
-      /*
-       * 先过族这一关：国际服和国服是不同的程序，配置写对也没用。
-       * 族的判别失败（读不到）时放行，交给下面的配置比对兜底，不要凭空拒绝用户已装好的启动器。
-       */
-      const asarFamily = launcherFamily(item.dir);
+      isFile = path.basename(item.exe).toLowerCase() === 'launcher.exe' && fs.statSync(item.exe).isFile();
+    } catch {
+      continue;
+    }
+    if (!isFile) continue;
+
+    let configCode = '';
+    try {
       const config = fs.readFileSync(path.join(item.dir, 'res', 'app_config.dat'));
-      /*
-       * ★ 2026-12-12 修「硬链接完后切不回官服」：
-       *
-       * 原来族只认 launcherFamily()（读启动器 asar 尾部的特征串），而它读不到时返回 ''。
-       * 一旦为 ''，下面第 443 行的「族不符才跳过」会放行，但第 453 行的
-       * 「族必须明确相等才兜底」又不成立 —— 于是这个候选既不匹配、也不进兜底，
-       * 函数最后返回 ok:false，servers:activate 直接抛「无法确认启动器的渠道」。
-       * 用户看到的就是「切到 B服 之后点不回官服」。
-       *
-       * 实测 asar 读不到并不罕见：安全软件在扫描/锁定它、权限受限、
-       * 或者刚做完几十 GB 硬链接时磁盘繁忙超时（launcherFamily 里的 statSync 会抛）。
-       *
-       * 所以这里改成**用配置本身认族**：app_config.dat 只有三份已知样本，
-       * 谁能对上就是哪个渠道，进而推出族。这比读 29 MB 的 asar 既快又稳，
-       * 而且在「asar 读不到」时正好补上缺的那一环。
-       */
-      let configCode = '';
       for (const code of ['C000', 'C001', 'C500']) {
         const sample = channels.bundledConfigPath(code);
         if (sample && config.equals(fs.readFileSync(sample))) {
@@ -474,34 +354,28 @@ function findLauncherForChannel(channelCode, customPath) {
           break;
         }
       }
-      const configFamily = configCode === 'C500' ? 'global' : configCode ? 'cn' : '';
-      /* asar 族优先；读不到就用配置推出来的族 */
-      const family = asarFamily || configFamily;
-      if (wantFamily && wantFamily !== 'any' && family && family !== wantFamily) continue;
-      /* 目标渠道的配置已经是它 → 直接可用 */
-      if (channelCode && configCode === channelCode) {
-        return { ok: true, ...item, channelCode, family, manual: Boolean(item.manual) };
-      }
-      /*
-       * 用户手填的 launcher.exe 拥有最高优先级：即使它当前是另一个渠道，
-       * 也直接返回给上层写 config。不能继续扫描后被“另一个已装且恰好匹配”
-       * 的启动器顶掉，否则用户会觉得自定义路径保存了却不生效。
-       */
-      if (item.manual && channelCode && configCode !== channelCode) {
-        return { ok: true, ...item, channelCode: '', family, manual: true, needsConfig: true };
-      }
-      /*
-       * 其它候选（配置不是目标渠道）：交给上层 applyChannelToLauncher 改写配置。
-       * 2026-12-14 起三渠道都允许复用，wantFamily='any'，族只用于日志展示，
-       * 不再作为兜底门槛；配置样本认不出来（例如启动器更新后字节变化）也允许，
-       * 因为下一步会用随包的目标渠道配置整份替换。
-       */
-      if (!familyMatchOnly && wantFamily && (wantFamily === 'any' || family === wantFamily)) {
-        familyMatchOnly = { ok: true, ...item, channelCode: '', family, manual: Boolean(item.manual), needsConfig: true };
-      }
-    } catch { /* 无法读取的候选继续检查下一项 */ }
+    } catch {
+      /* 配置缺失/被占用时仍保留候选，启动前统一获取并补写。 */
+    }
+
+    // 手填路径是用户明确选择，不能被另一个“恰好匹配”的自动候选顶掉。
+    if (item.manual) {
+      return {
+        ok: true, ...item, root: item.dir, channelCode: configCode, manual: true,
+        needsConfig: targetCode ? configCode !== targetCode : false,
+      };
+    }
+
+    // discoverLauncherDirs 的来源已经限定为蓝原卸载项/蓝原目录；
+    // 配置或 asar 暂时读不出不能成为排除理由，启动前会补写目标配置。
+    const accepted = {
+      ok: true, ...item, root: item.dir, channelCode: configCode, manual: false,
+      needsConfig: targetCode ? configCode !== targetCode : false,
+    };
+    if (targetCode && configCode === targetCode) return accepted;
+    if (!fallback) fallback = accepted;
   }
-  if (familyMatchOnly) return familyMatchOnly;
+  if (fallback) return fallback;
   /*
    * 找不到时的提示。2026-12-14 已按用户实测改为三渠道可复用任意启动器；
    * 保留 C500 分支只是为了带上 channelCode / missingLauncher 等既有字段。
@@ -639,25 +513,79 @@ function ensureInstallRegistry(channelCode, runtimeRoot, onLog = () => {}) {
   return { touched };
 }
 
+/**
+ * 启动 / 官方任务前确保指定目录使用目标渠道配置。
+ * 配置获取沿用 azur-channel 的既有缓存、内置样本与本地提取链路；
+ * 真正落盘由 applyChannelConfig 先 unlink，防止硬链接写穿。
+ */
+async function ensureLauncherChannel(options = {}) {
+  const code = String(options.channelCode || '').toUpperCase();
+  const launcherDir = String(options.launcherDir || '').trim();
+  const onLog = typeof options.onLog === 'function' ? options.onLog : () => {};
+  const channels = require('./azur-channel');
+  if (!channels.KNOWN_CHANNELS[code]) return { ok: false, error: `未知的蓝色星原渠道号：${code}` };
+  if (!launcherDir) return { ok: false, error: '没有可写入渠道配置的官方启动器目录' };
+
+  // 已是目标字节时无需获取配置，也兼容尚未传 userData 的旧调用方。
+  const target = path.join(launcherDir, 'res', 'app_config.dat');
+  const bundled = channels.bundledConfigPath(code);
+  if (bundled) {
+    try {
+      if (fs.readFileSync(target).equals(fs.readFileSync(bundled))) {
+        onLog(`[azur] 启动前确认 ${code} 配置无需改动：${launcherDir}`);
+        return { ok: true, changed: false, path: target, channelCode: code, source: 'bundled' };
+      }
+    } catch {
+      /* 目标缺失或不可读：继续走获取与写入，由下面给出明确错误。 */
+    }
+  }
+  if (!options.userData) {
+    return { ok: false, error: '缺少启动器用户数据目录，无法准备蓝色星原渠道配置' };
+  }
+
+  let acquired;
+  try {
+    acquired = await channels.acquireChannelConfig({
+      userData: options.userData,
+      channelCode: code,
+      launcherRoots: [launcherDir],
+    });
+  } catch (error) {
+    return { ok: false, error: error.message || String(error) };
+  }
+  onLog(`[azur] 渠道配置来源：${acquired.source}（${acquired.size} 字节）`);
+
+  try {
+    const applied = await channels.applyChannelConfig(options.userData, code, launcherDir);
+    onLog(
+      applied.changed
+        ? `[azur] 启动前已写入 ${code} 配置：${launcherDir}（${applied.size} 字节）`
+        : `[azur] 启动前确认 ${code} 配置无需改动：${launcherDir}`
+    );
+    return { ok: true, ...applied, channelCode: code, source: acquired.source };
+  } catch (error) {
+    return { ok: false, error: error.message || String(error) };
+  }
+}
+
 async function launchViaAzurLauncher(options = {}) {
   const onProgress = typeof options.onProgress === 'function' ? options.onProgress : () => {};
   const onLog = typeof options.onLog === 'function' ? options.onLog : () => {};
 
-  /* 三渠道可复用同一个启动器；若当前配置不是目标渠道，上层已先完成写入 */
+  /* 三渠道可复用同一个启动器；真正写入在下方启动前统一兜底。 */
   const found = findLauncherForChannel(options.channelCode, options.customLauncher);
   if (!found.ok) return { ok: false, code: found.code || 'LAUNCHER_NOT_FOUND', error: found.error };
 
-  /* 让官方启动器认到花筱灵已经备好的运行时，避免「明明装了却要重下」 */
-  if (options.runtimeRoot) {
-    try {
-      ensureInstallRegistry(options.channelCode, options.runtimeRoot, onLog);
-    } catch (error) {
-      onLog(`[azur] 注册表补写异常：${error.message}`);
-    }
+  /* 已经有一套在跑就别重复拉；进程状态未知时也不能安全替换渠道配置。 */
+  const gameProcs = pidsOfMany([GAME_PROCESS]);
+  if (!gameProcs.available) {
+    return {
+      ok: false,
+      reason: 'process-unknown',
+      error: '无法确认蓝色星原是否正在运行（进程查询失败）。请先手动退出游戏和官方启动器后重试。',
+    };
   }
-
-  /* 已经有一套在跑就别重复拉 */
-  if (pidsOf(GAME_PROCESS).length) {
+  if (gameProcs.AzurPromilia.length) {
     return { ok: false, error: '蓝色星原已经在运行了。' };
   }
 
@@ -670,6 +598,25 @@ async function launchViaAzurLauncher(options = {}) {
       reason: 'manual-required',
       error: '当前渠道的蓝色星原启动器已打开，请在该窗口点击「启动游戏」。',
     };
+  }
+
+  const ensured = await ensureLauncherChannel({
+    userData: options.userData,
+    channelCode: options.channelCode,
+    launcherDir: found.dir,
+    onLog,
+  });
+  if (!ensured.ok) {
+    return { ok: false, reason: 'channel-config', error: `写入官方启动器渠道配置失败：${ensured.error}` };
+  }
+
+  /* 配置写完后再补注册表，避免用旧渠道的安装记录启动新渠道。 */
+  if (options.runtimeRoot) {
+    try {
+      ensureInstallRegistry(options.channelCode, options.runtimeRoot, onLog);
+    } catch (error) {
+      onLog(`[azur] 注册表补写异常：${error.message}`);
+    }
   }
 
   const port = await pickPort();
@@ -720,9 +667,10 @@ async function launchViaAzurLauncher(options = {}) {
    if (!target) {
      /* 区分「启动器还在但暂时连不上」与「启动器根本没起来」：
         前者常见于启动器正在更新/下载资源，此时 CDP 页面可能还没就绪。 */
-     const launcherAlive = pidsOf(LAUNCHER_PROCESS).length > 0;
-     if (launcherAlive) {
-       onLog('[azur] 等待 CDP 超时，但启动器进程仍在运行（可能在更新/下载资源）');
+     const launcherProcs = pidsOfMany([LAUNCHER_PROCESS]);
+     const launcherAlive = launcherProcs[LAUNCHER_PROCESS].length > 0;
+     if (!launcherProcs.available || launcherAlive) {
+       onLog('[azur] 等待 CDP 超时，启动器进程仍在运行或进程状态未知（可能在更新/下载资源）');
        return {
          ok: false,
          reason: 'launcher-busy',
@@ -831,6 +779,8 @@ async function launchViaAzurLauncher(options = {}) {
   let launcherGoneStreak = 0;
   let retrySent = 0;
   let lastRetryAt = -10000;
+  let busySeen = 0;
+  const busyPattern = /正在安装|正在下載|正在下载|正在更新|正在校驗|正在校验|下载中|下載中|更新中|校驗中|校验中/;
   /*
    * 三个必须一起看的信号：
    *   ① 游戏进程出现 → 成功
@@ -855,7 +805,10 @@ async function launchViaAzurLauncher(options = {}) {
     if (gameList.length) { gamePid = gameList[0]; break; }
 
     const launcherList = procs[LAUNCHER_PROCESS] || [];
-    if (launcherList.length === 0) {
+    if (!procs.available) {
+      // PowerShell/WMI 暂时失败不能算“启动器已退出”，否则会误杀等待。
+      launcherGoneStreak = 0;
+    } else if (launcherList.length === 0) {
       launcherGoneStreak++;
       if (launcherGoneStreak >= 3) {
         onLog('[azur] 官方启动器已退出且游戏进程未出现，停止等待');
@@ -881,6 +834,19 @@ async function launchViaAzurLauncher(options = {}) {
         const t2 = await connectCdp(target.webSocketDebuggerUrl);
         try {
           const txt = String(await t2.evaluate(`(document.body ? document.body.innerText.replace(/\\s+/g,' ') : '')`) || '');
+          if (busyPattern.test(txt)) {
+            busySeen++;
+            if (busySeen >= 2) {
+              onLog(`[azur] 官方启动器仍在更新/下载/校验，停止重复触发：${txt.slice(0, 80)}`);
+              return {
+                ok: false,
+                reason: 'launcher-busy',
+                error: '官方启动器正在更新、下载或校验游戏。请在官方窗口等待完成后再启动；花筱灵不会重复点击开始。',
+              };
+            }
+          } else {
+            busySeen = 0;
+          }
           if (/磁碟空間|磁盘空间|空間不足|空间不足|選擇遊戲安裝目錄|选择游戏安装目录/.test(txt)) {
             onLog(`[azur] 等待中页面提示：${txt.slice(0, 60)}`);
             return {
@@ -1011,6 +977,15 @@ async function openLauncherCdp(options = {}) {
   const found = findLauncherForChannel(options.channelCode, options.customLauncher);
   if (!found.ok) return { ok: false, reason: 'no-launcher', error: found.error };
 
+  const ensured = await ensureLauncherChannel({
+    userData: options.userData,
+    channelCode: options.channelCode,
+    launcherDir: found.dir,
+    onLog,
+  });
+  if (!ensured.ok) return { ok: false, reason: 'channel-config', error: ensured.error };
+  if (options.runtimeRoot) ensureInstallRegistry(options.channelCode, options.runtimeRoot, onLog);
+
   const elevateExe = findElevateExe();
   if (!elevateExe) {
     return {
@@ -1033,8 +1008,9 @@ async function openLauncherCdp(options = {}) {
 
   const target = await waitCdp(port, 60000);
   if (!target) {
-    const alive = pidsOf(LAUNCHER_PROCESS).length > 0;
-    return alive
+    const procs = pidsOfMany([LAUNCHER_PROCESS]);
+    const alive = procs[LAUNCHER_PROCESS].length > 0;
+    return (!procs.available || alive)
       ? {
         ok: false,
         reason: 'launcher-busy',
@@ -1091,8 +1067,12 @@ async function runLauncherTask(options = {}) {
     return { ok: false, error: '未知的蓝色星原任务：' + task };
   }
 
-  /* 更新/预下载都要求游戏没在跑：官方启动器会拒绝，我们提前说清楚 */
-  if (pidsOf(GAME_PROCESS).length) {
+  /* 更新/预下载都要求游戏没在跑；状态未知时同样不替换渠道配置。 */
+  const gameProcs = pidsOfMany([GAME_PROCESS]);
+  if (!gameProcs.available) {
+    return { ok: false, reason: 'process-unknown', error: '无法确认游戏是否正在运行，请先手动退出游戏后重试。' };
+  }
+  if (gameProcs.AzurPromilia.length) {
     return { ok: false, reason: 'game-running', error: '蓝色星原正在运行，请先关闭游戏再操作更新 / 预下载。' };
   }
 
@@ -1227,7 +1207,7 @@ async function probeAzurState(options = {}) {
   /* 三渠道可复用同一个启动器；若当前配置不是目标渠道，上层已先完成写入 */
   const found = findLauncherForChannel(options.channelCode, options.customLauncher);
   if (!found.ok) return { ok: false, error: found.error };
-  return { ok: true, launcher: found.exe, root: found.root };
+  return { ok: true, launcher: found.exe, root: found.dir };
 }
 
 module.exports = {
@@ -1235,7 +1215,9 @@ module.exports = {
   findLauncherForChannel,
   launchViaAzurLauncher,
   runLauncherTask,
+  ensureLauncherChannel,
   ensureInstallRegistry,
+  pidsOfMany,
   probeAzurState,
   launcherDirsFromUninstall,
   LAUNCHER_ROOTS,

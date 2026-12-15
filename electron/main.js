@@ -1816,9 +1816,13 @@ const GAME_DETECTION = {  genshin: {
     exe: 'AzurPromilia.exe',
     registry: [
       'HKCU\\Software\\AzurPromilia',
+      // C500 同时兼容 Azurpromilia_TC 与 AzurPromilia 下的 43_C500。
+      'HKCU\\Software\\Azurpromilia_TC',
       'HKCU\\Software\\Manjuu_Game',
       'HKLM\\SOFTWARE\\AzurPromilia',
       'HKLM\\SOFTWARE\\WOW6432Node\\AzurPromilia',
+      'HKLM\\SOFTWARE\\Azurpromilia_TC',
+      'HKLM\\SOFTWARE\\WOW6432Node\\Azurpromilia_TC',
     ],
     paths: [
       'AzurPromilia_Game\\AzurPromilia.exe',
@@ -7946,7 +7950,7 @@ function publicGame(game) {
   const endfieldHasBase =
     game.builtinKey === 'endfield' ? Boolean(endfieldBaseServer(game)) : false;
 
-  // 蓝原：国服 C000/B服 C001 共用一套启动器（config 换渠道），国际服 C500 独立程序。
+  // 蓝原：C000/C001/C500 可复用同一官方启动器，目标渠道由 app_config.dat 决定。
   let azurLauncherReady = null;
   let azurLauncherChannel = '';
   if (game.builtinKey === 'azurpromilia') {

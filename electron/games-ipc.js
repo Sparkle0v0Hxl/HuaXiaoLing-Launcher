@@ -1083,6 +1083,7 @@ function installGamesIpc(ctx) {
             }
             azurResult = await azurLauncher.launchViaAzurLauncher({
               customLauncher: found.exe, channelCode: code,
+              userData: app.getPath('userData'),
               runtimeRoot: path.dirname(target),
               elevated: typeof currentElevation === 'function' && Boolean(currentElevation()),
               onProgress: (msg) => writeLaunchLog(msg), onLog: (msg) => writeLaunchLog(msg),
