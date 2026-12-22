@@ -21,6 +21,9 @@ const ok = (name, pass, detail) =>
   results.push({ name, pass: !!pass, detail: detail == null ? '' : String(detail) });
 
 const mainSource = read('electron/main.js');
+const windowIpcSource = read('electron/window-ipc.js');
+const settingsIpcSource = read('electron/settings-ipc.js');
+const electronSource = mainSource + '\n' + windowIpcSource + '\n' + settingsIpcSource;
 const preloadSource = read('electron/preload.js');
 const appSource = read('src/app.js');
 /* 第 14 批起设置页整段搬到 views/settings.js（说明文案在那边），
@@ -129,31 +132,31 @@ if (closeMatch) {
 
 /* ── 2. 记住选择：IPC + 默认值 + 白名单 ─────────────────────────── */
 ok('默认设置里有 closeAction（null = 没选过）', /closeAction:\s*null/.test(mainSource));
-ok('有 window:close-choice 处理器', /ipcMain\.handle\('window:close-choice'/.test(mainSource));
-ok('有 window:close-cancel 处理器（取消后能再问）', /ipcMain\.handle\('window:close-cancel'/.test(mainSource));
+ok('有 window:close-choice 处理器', /ipcMain\.handle\('window:close-choice'/.test(electronSource));
+ok('有 window:close-cancel 处理器（取消后能再问）', /ipcMain\.handle\('window:close-cancel'/.test(electronSource));
 ok(
   '回答后同时写 closeAction 与 closeToTray',
-  /settings\.closeAction = action;[\s\S]{0,120}settings\.closeToTray = action === 'tray'/.test(mainSource),
+  /settings\.closeAction = action;[\s\S]{0,160}settings\.closeToTray = action === 'tray'/.test(electronSource),
   '两个键没同步写'
 );
 ok(
   '回答「收进托盘」时也检查托盘是否存在',
-  /action === 'tray' && tray/.test(mainSource),
+  /action === 'tray' && tray/.test(electronSource),
   'close-choice 没检查 tray'
 );
 ok(
   '没勾「不再询问」时不写设置（只执行这一次，下次还会问）',
-  /if \(remember\) \{[\s\S]{0,220}settings\.closeAction = action/.test(mainSource),
+  /if \(remember\) \{[\s\S]{0,240}settings\.closeAction = action/.test(electronSource),
   'remember 没有拦住写盘'
 );
 ok(
   'settings:update 白名单放行 closeAction',
-  /const allowed = \[[\s\S]{0,900}'closeAction'/.test(mainSource),
+  /const allowed = \[[\s\S]{0,2400}'closeAction'/.test(settingsIpcSource),
   '白名单里没有 closeAction'
 );
 ok(
   'closeAction 有专门校验（不能被 Boolean 兜底压成 true）',
-  /key === 'closeAction'[\s\S]{0,260}patch\.closeAction === 'tray'/.test(mainSource),
+  /key === 'closeAction'[\s\S]{0,600}patch\.closeAction === 'tray'/.test(settingsIpcSource),
   '缺 closeAction 的字符串校验分支'
 );
 ok(

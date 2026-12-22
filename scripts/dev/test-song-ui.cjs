@@ -80,8 +80,12 @@ const playlistSource = read(path.join(SRC, 'views', 'song-playlist.js'));
 const musicSources = `${appSource}\n${playlistSource}`;
 const parseMatch = musicSources.match(/function parseSongRequest\(message\) \{[\s\S]*?\n\}/);
 ok('能从音乐相关文件抽到 parseSongRequest', Boolean(parseMatch), 'app.js / views/song-playlist.js 里都没有');
+/* 新版 parseSongRequest 依赖同文件顶层的 LIVE_SONG_* 常量，必须一起抽出来拼进 Function */
+const liveConsts = ['LIVE_SONG_CMD', 'LIVE_SONG_HEAD_RE', 'LIVE_SONG_LEADIN_RE', 'LIVE_SONG_LIKE_RE']
+  .map((name) => (musicSources.match(new RegExp(`const ${name} = [^\\n]+`)) || [''])[0])
+  .filter(Boolean);
 if (parseMatch) {
-  const fn = new Function(`${parseMatch[0]}; return parseSongRequest;`)();
+  const fn = new Function(`${liveConsts.join('\n')}\n${parseMatch[0]}; return parseSongRequest;`)();
   eq('点歌 + 空格', fn('点歌 晴天'), '晴天');
   eq('点歌 + 全角冒号', fn('点歌：晴天'), '晴天');
   eq('点歌 + 半角冒号', fn('点歌:晴天'), '晴天');

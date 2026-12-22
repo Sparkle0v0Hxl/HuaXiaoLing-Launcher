@@ -46,8 +46,10 @@ function shouldSkipDir(name) {
   return SKIP_DIRS.has(name.toLowerCase());
 }
 
-function shouldSkipFile(name) {
-  return SKIP_EXT.has(path.extname(name).toLowerCase());
+function skipFile(name) {
+  const lower = String(name || '').toLowerCase();
+  if (SKIP_EXT.has(path.extname(lower))) return true;
+  return /\.(hxlink|hxold|hxl-new|hxl-old|hxl-reuse|hxplaced)-/i.test(lower);
 }
 
 async function collectFiles(root, signal) {
@@ -69,7 +71,7 @@ async function collectFiles(root, signal) {
         if (shouldSkipDir(entry.name)) continue;
         await walk(full, rel);
       } else if (entry.isFile()) {
-        if (shouldSkipFile(entry.name)) continue;
+        if (skipFile(entry.name)) continue;
         let stat;
         try {
           stat = await fsp.stat(full);
@@ -166,10 +168,41 @@ async function sameInode(a, b) {
 }
 
 async function replaceWithLink(source, target) {
-  const tmp = `${target}.hxlink-${process.pid}-${Date.now()}`;
+  const stamp = `${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const tmp = `${target}.hxlink-${stamp}`;
+  const backup = `${target}.hxold-${stamp}`;
   await fsp.link(source, tmp);
+  let backedUp = false;
   try {
-    await fsp.rename(tmp, target);
+    try {
+      await fsp.rename(target, backup);
+      backedUp = true;
+    } catch (error) {
+      if (error?.code !== 'ENOENT') throw error;
+    }
+    try {
+      await fsp.rename(tmp, target);
+    } catch (error) {
+      if (backedUp) {
+        try {
+          await fsp.rename(backup, target);
+          backedUp = false;
+        } catch {
+          /* 还原失败时保留 backup 路径，至少数据不丢 */
+        }
+      }
+      if (backedUp) {
+        throw new Error(`无法替换目标文件，原文件已保留在 ${backup}：${error.message}`);
+      }
+      throw error;
+    }
+    if (backedUp) {
+      try {
+        await fsp.unlink(backup);
+      } catch {
+        /* 备份清理失败不影响已完成的替换 */
+      }
+    }
   } catch (error) {
     try {
       await fsp.unlink(tmp);
@@ -465,6 +498,10 @@ module.exports = {
   linkTrees,
   previewTrees,
   collectFiles,
+  replaceWithLink,
+  sameInode,
+  skipFile,
+  fullDigest,
   // 采样策略对外暴露，便于自测直接验「偏移是否覆盖均匀、是否越界」
   sampleOffsets,
   sampleDigest,

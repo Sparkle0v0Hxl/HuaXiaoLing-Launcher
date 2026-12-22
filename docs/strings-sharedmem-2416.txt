@@ -1,0 +1,164 @@
+﻿00255800 A urn
+00255808 A game runnable success, next is check device is valid
+00255840 A m_gameStatusModel is null
+00255860 W startgame
+00255878 A start check game is running
+00255898 A update_game
+002558a8 A game is running, refuse update
+002558c8 A game is running, refuse update and return
+002558f8 A game is not running
+00255910 A refuse download because silverPalacerPath is empty, return
+0025594c A pt_BR
+00255954 A id_ID
+00255960 A GameStatusButton
+00255978 A m_gameStateContentIconLabel_
+00255998 A m_toPauseContentMainTextLabel
+002559c0 A auto __cdecl GameControllerWidget::{ctor}::<lambda_1>::operator ()(enum QProcess::ProcessError) const
+00255a28 A [GameControllerWidget]
+00255a40 A start game process error, error: 
+00255a68 A error message: 
+00255a78 A start game failed, error: 
+00255a98 A Game_Start_Failed
+00255ab0 A Game_Start_Failed_Need_Repair
+00255ad0 A Have Downloaded?
+00255ae8 A locate game
+00255b00 A void __cdecl GameControllerWidget::onCheckGameUpdateTimeout(void)
+00255b48 A onCheckGameUpdateTimeout 
+00255b68 W click_find_game
+00255b88 A onLocateGameBtnClickeddlg
+00255ba8 A locate_game
+00255bb8 W locate_game
+00255bd0 A Uninstalling completed
+00255be8 A Uninstalling failed
+00255c00 A int __cdecl GameControllerWidget::isDownLoading(void)
+00255c38 A m_statusBtn is null
+00255c50 A m_downloadInfoWidget
+00255c68 A m_btnsFrame
+00255c78 A m_settingBtn
+00255c88 A :/images/svgs/game/game_control_wd_settings.svg
+00255cb8 A #A8A8A8
+00255cc0 A m_statusBtn
+00255cd0 A m_locateGame
+00255ce0 A m_tipLabel
+00255cf0 A auto __cdecl GameControllerWidget::InitConnect::<lambda_1>::operator ()(const class QString &) const
+00255d58 A recive start game signal, open game exe: 
+00255d88 A game exe not exist 
+00255da0 A auto __cdecl GameControllerWidget::InitConnect::<lambda_2>::operator ()(__int64,__int64) const
+00255e00 A auto __cdecl GameControllerWidget::InitConnect::<lambda_3>::operator ()(__int64) const
+00255e60 A void __cdecl GameControllerWidget::InitConnect::<lambda_3>::operator ()(__int64) const
+00255eb8 A [GameControllerWidget] downloadSpeed is 0
+00255ef0 A auto __cdecl GameControllerWidget::InitConnect::<lambda_4>::operator ()(int) const
+00255f50 A auto __cdecl GameControllerWidget::InitConnect::<lambda_5>::operator ()(int) const
+00255fb0 A bool __cdecl GameControllerWidget::parseDownloadJson(const class QString &,class QList<struct DownloadItem> &)
+00256020 A JSON parse error:
+00256038 A Invalid JSON structure, expected object at root
+00256068 A files
+00256070 A file_name
+0025607c A size
+00256084 A url
+00256090 A void __cdecl GameControllerWidget::dealGameStatusUpdateGame(void)
+002560d8 A GameControllerState_UpdateGame
+00256100 A void __cdecl GameControllerWidget::dealGameStatusUpdateGameError(void)
+00256150 A void __cdecl GameControllerWidget::launchGameCrashMonitor(void)
+00256190 A [GameCrashMonitor] exe not found:
+002561b8 W hesdk_monitor_meta.json
+002561e8 A [GameCrashMonitor] removed stale meta:
+00256210 A [GameCrashMonitor] failed to remove stale meta:
+00256240 A "%1" --scan-mode
+00256258 A [GameCrashMonitor] launched, pid:
+00256280 A defaultMeta:
+00256290 A [GameCrashMonitor] CreateProcess failed:
+002562bc A Win64
+002562c8 A Binaries
+002562e0 A void __cdecl GameControllerWidget::OnIpcRestartRequested(unsigned __int64,unsigned int,void *)
+00256340 A [GameControllerWidget] ipc restart busy, requestId:
+00256378 A [GameControllerWidget] ipc restart reply failed, win32:
+002563b0 A requestId:
+002563c0 A [GameControllerWidget] ipc restart accepted, requestId:
+00256400 A void __cdecl GameControllerWidget::continueRestartAfterGameExit(void)
+00256448 A [GameControllerWidget] ipc restart entered start button
+00256480 A bool __cdecl GameControllerWidget::prepareIpcPipe(void)
+002564b8 A [GameControllerWidget] generate ipc pipe name failed, win32:
+002564f8 A [GameControllerWidget] create ipc pipe failed, win32:
+00256530 A [GameControllerWidget] ipc pipe ready
+00256558 A click_id
+00256568 A -Ticket=%1
+00256578 A -InstallDir=%1
+00256590 A void __cdecl GameControllerWidget::executeStartGame(const class QString &,const class QString &)
+002565f8 A Failed to create shared memory
+00256618 A env
+0025661c A Ticket
+00256628 A InstallDir
+00256638 A Timestamp
+00256648 A SubPlatform
+00256658 A TrackId
+00256660 A DeviceUDID
+00256670 A IpcPipeName
+00256680 A [GameControllerWidget] shared memory payload does not fit
+002566c0 A start game args, gamePath:
+002566e0 A , m_memoryKey
+002566f0 A plaintext-----
+00256700 A  stdMemoryKey
+00256710 A -Key=%1
+00256718 A -ClickId=%1
+00256728 A oneTimeLaunchParamFlag
+00256740 A start game args:
+00256758 W HESDK_LAUNCHER_DIR
+00256780 A [GameControllerWidget] HESDK_LAUNCHER_DIR=
+002567b0 A  exePath not exist start game failed 
+002567d8 A start game failed, exePath not exist 
+00256800 A void __cdecl GameControllerWidget::onGameStarted(void)
+00256838 A [GameControllerWidget] update one-time launch parameter flag:
+00256878 A success:
+00256888 A start game success
+002568a0 A yyyy-MM-dd
+002568b0 A void __cdecl GameControllerWidget::onGameFinished(int,enum QProcess::ExitStatus)
+00256908 A  game finished
+00256918 A void __cdecl GameControllerWidget::releaseSharedMemory(void)
+00256958 A releaseSharedMemory 
+00256970 A bool __cdecl GameControllerWidget::createSharedMemory(int)
+002569b0 A  createSharedMemory
+002569c8 A  createSharedMemory success
+002569e8 A SharedMemory already exists, try attach & detach
+00256a20 A Create shared memory failed:
+00256a40 A p'XA
+00256a69 A 'XA
+00256a90 A p(XA
+00256ac9 A (XA
+00256b00 A std::unordered_map<CdnType,std::tuple<QString,int>,std::hash<CdnType>,std::equal_to<CdnType>,std::allocator<std::pair<const CdnType,std::tuple<QString,int>>>>
+00256ba0 A qctrl_components::QctrlWindow*
+00256bc0 A QProcess::ProcessError
+00256c00 A ap<CdnType,std::::allocator<std:ype,std::tuple<Q:pair<const CdnT_to<CdnType>,stdType>,std::equalstd::unordered_mt>,std::hash<Cdntuple<QString,in
+00256ca0 A p)XA
+00256cc9 A )XA
+00256d28 A h*XA
+00256d51 A *XA
+00256d78 A h+XA
+00256da1 A +XA
+00256dc8 A h,XA
+00256df1 A ,XA
+00256e18 A h-XA
+00256e41 A -XA
+00256e68 A h.XA
+00256e91 A .XA
+00256eb8 A h/XA
+00256ee1 A /XA
+00256f08 A h0XA
+00256f31 A 0XA
+00256f58 A h1XA
+00256f81 A 1XA
+00256fa8 A h2XA
+00256fd1 A 2XA
+00256ff8 A h3XA
+00257021 A 3XA
+00257048 A h4XA
+00257071 A 4XA
+00257098 A h5XA
+002570c1 A 5XA
+002570e8 A h6XA
+00257111 A 6XA
+00257138 A h7XA
+00257161 A 7XA
+00257188 A h8XA
+002571b1 A 8XA
+002571d8 A h9XA

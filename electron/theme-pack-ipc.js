@@ -174,9 +174,10 @@ function installThemePackIpc(ctx) {
       /*
        * 内置包也能改：写到老平铺布局 userData/art-pack/<name>.png，
        * 协议解析顺序里它排在「选定主题包之后、内置图之前」，所以覆盖生效但不破坏安装包。
-       * 品牌头像（character-face.png）任何情况下都只能走平铺（包里那张会被忽略）。
+       * 选中的是自定义主题包时（包括品牌头像）一律写进该包自己的 _custom 目录，
+       * 不再落到全局平铺层 —— 否则换主题包 / 还原时会串图或误删别的包的设置。
        */
-      const useFlat = !id || name === 'character-face.png';
+      const useFlat = !id;
 
       const win = BrowserWindow.fromWebContents(event.sender);
       const picked = await dialog.showOpenDialog(win, {
@@ -206,7 +207,7 @@ function installThemePackIpc(ctx) {
       const name = String((input && input.name) || '');
       if (!themePack.ART_NAME_SET.has(name)) return { ok: false, error: '这个文件名不在主题包白名单里' };
       const id = activePackId(store());
-      const useFlat = !id || name === 'character-face.png';
+      const useFlat = !id;
       const file = useFlat
         ? path.join(themePack.packRoot(userData()), name)
         : path.join(themePack.packRoot(userData()), id, themePack.CUSTOM_DIR, name);

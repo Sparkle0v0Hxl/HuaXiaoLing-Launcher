@@ -38,9 +38,9 @@ ok('改用 playlistBlockRange 定位本歌单那一段', /function playlistBlock
 const fromIndexFn = (songPlaylist.match(/async function playPlaylistFromIndex\([\s\S]*?\n\}/) || [''])[0];
 ok('能抽出 playPlaylistFromIndex', Boolean(fromIndexFn));
 ok(
-  '在段内找歌（不是整个队列）',
-  /for \(let i = block\.start; i >= 0 && i < block\.end; i \+= 1\)/.test(fromIndexFn),
-  '循环范围没限定在 block 内'
+  '先在新插入的这段里找歌（从 insertAt 往后，不是整队列从头扫）',
+  /for \(let i = insertAt; i < state\.songs\.length; i \+= 1\)/.test(fromIndexFn),
+  '查找起点不是 insertAt'
 );
 ok(
   '没命中时插进队列，而不是甩到队尾',

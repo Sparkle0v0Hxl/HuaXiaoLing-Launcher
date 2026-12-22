@@ -1,0 +1,7 @@
+渠道：bilibili（B服）
+启动器：H:\SilverPalaceLauncherBilibili\1.2.8.2373\SilverPalaceLauncherCN.exe
+日志：H:\花筱灵启动器-源码\scripts\silver\snap-out-bilibili.txt
+已启动 SilverPalaceLauncherCN.exe pid=2264
+  [SNAP] hooked, waiting for getGameDataV7
+响应明文已存：H:\TRAE\temp_20261213_02\raw-bilibili.json
+响应里没找到需要的字段：version='1.0.0.0' md5='421c08a53aa5ded5eb79bf9e968595e6' url='cn_release/Win64/Release/1.0.0.0/20261128-235708-494/files/zip_manifest_38_encrypt.json'

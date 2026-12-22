@@ -1721,6 +1721,7 @@ module.exports = {
   readGameConfig,
   readManifest,
   writeMetadata,
+  metadataConfigFor,
   planUpdate,
   // 阶段②③
   downloadOne,

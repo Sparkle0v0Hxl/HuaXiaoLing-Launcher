@@ -269,18 +269,22 @@ async function readGraphics(registryKey, isInteresting) {
  * 写回单个值，并备份旧值。
  *
  * type 决定写回时的注册表类型：
- *   - JSON 字符串（原来的 GraphicsSettings_Model 之类）→ REG_SZ
+ *   - JSON 字符串（REG_SZ）→ 原样写文本
+ *   - 星铁 GraphicsSettings_Model / PCResolution：真实类型是 REG_BINARY，
+ *     内容是 UTF-8 JSON + 结尾 NUL（与 starrail-fps.js 写 FPS 的方式一致）
  *   - 原来就是 DWORD 的数值项 → REG_DWORD
  * 不传 type 时沿用读到的原类型，读不到才退回 REG_SZ。
+ *
+ * 2026-12-22 修：以前只要内容是 JSON 就强行写 REG_SZ，星铁游戏只认 REG_BINARY，
+ * 写进去游戏读不到（或被当成损坏配置）；明确是 REG_BINARY 的 JSON 现在按
+ * UTF-8 + NUL 的十六进制写回。
  */
 async function writeValue(registryKey, name, value, backupPath, type) {
   const previous = await readValueEntry(registryKey, name);
-  // JSON 这类字符串值要是被读成了 REG_BINARY 的 UTF-16，按原类型写回会变成一堆乱码，
-  // 所以「内容是 JSON / 普通字符串」时一律写成 REG_SZ。
   const looksText = /^\s*[[{]/.test(String(value));
-  const writeType = !type && looksText && (!previous.type || previous.type === 'REG_BINARY')
-    ? 'REG_SZ'
-    : type || previous.type || 'REG_SZ';
+  // 只有「原来是 REG_BINARY 但现在读到的是空/无法识别的类型」这种可疑情况才退回 REG_SZ。
+  // 明确是 REG_BINARY 的继续按 REG_BINARY 写（见下面 encodeBinaryJson）。
+  const writeType = type || previous.type || 'REG_SZ';
 
   /*
    * 布尔值必须先翻译成注册表认识的形式，否则 reg add 会直接报
@@ -298,8 +302,19 @@ async function writeValue(registryKey, name, value, backupPath, type) {
       return { ok: false, reason: `「${name}」是 ${writeType}，只能写整数，收到的是「${String(value)}」` };
     }
   } else if (writeType === 'REG_BINARY') {
-    // 二进制值不在这个界面里改：写不好会毁掉整条配置
-    return { ok: false, reason: `「${name}」是二进制值，暂时不支持在界面里修改` };
+    // 只允许写「可解析的 JSON 文本」：按 UTF-8 + 结尾 NUL 编码成十六进制。
+    // 其它二进制（图片、压缩数据等）一律拒绝，绝不乱写。
+    const text = String(value);
+    if (!looksText) {
+      return { ok: false, reason: `「${name}」是二进制值，暂时不支持在界面里修改` };
+    }
+    try {
+      const parsed = JSON.parse(text);
+      if (!parsed || typeof parsed !== 'object') throw new Error('not object');
+    } catch {
+      return { ok: false, reason: `「${name}」是二进制值，只支持写回 JSON 对象` };
+    }
+    data = Buffer.from(`${text}\0`, 'utf8').toString('hex').toUpperCase();
   } else {
     data = String(value);
   }
@@ -362,11 +377,12 @@ async function updateJsonField(registryKey, name, field, value, backupPath, type
 
   // 值没变就别写注册表：省一次写操作，也免得把用户没动过的项反复覆盖
   if (!changed) {
-    return { ok: true, unchanged: true, previous: previous.raw, value: json[field], type: 'REG_SZ', field };
+    return { ok: true, unchanged: true, previous: previous.raw, value: json[field], type: previous.type || 'REG_SZ', field };
   }
 
   json[field] = next;
-  const written = await writeValue(registryKey, name, JSON.stringify(json), backupPath, type || 'REG_SZ');
+  // 原值是什么类型就写回什么类型：星铁这两条 JSON 是 REG_BINARY，其余游戏多为 REG_SZ。
+  const written = await writeValue(registryKey, name, JSON.stringify(json), backupPath, type || previous.type || 'REG_SZ');
   if (!written.ok) return written;
   return { ok: true, unchanged: false, previous: previous.raw, value: next, type: written.type, field };
 }

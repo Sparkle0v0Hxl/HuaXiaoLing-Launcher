@@ -35,6 +35,7 @@ function installRosterIpc(ctx) {
         uid: String(input.uid || ''),
         server: String(input.server || ''),
         providerId,
+        accountId: String(account.id || ''),
         cookie: account.cookie,
         force: input.force === true,
       });
@@ -50,6 +51,7 @@ function installRosterIpc(ctx) {
         uid: String(input.uid || ''),
         server: String(input.server || ''),
         providerId,
+        accountId: String(account.id || ''),
         cookie: account.cookie,
         characterId: Number(input.characterId) || 0,
       });

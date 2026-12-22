@@ -44,6 +44,15 @@ function extractFunction(source, name) {
 }
 
 const mainSource = read('electron/main.js');
+const endfieldIpcSource = read('electron/endfield-ipc.js');
+const serversIpcSource = read('electron/servers-ipc.js');
+const electronSource = [
+  mainSource,
+  endfieldIpcSource,
+  serversIpcSource,
+  read('electron/games-ipc.js'),
+  read('electron/app-ipc.js'),
+].join('\n');
 const preloadSource = read('electron/preload.js');
 const serverSource = read('src/views/servers.js');
 const packSource = read('electron/endfield-packs.js');
@@ -315,7 +324,7 @@ if (sizeFn) {
 ok('有流式下载函数 downloadToFile', /async function downloadToFile\(/.test(packSource));
 ok(
   'downloadToFile 支持取消信号',
-  /async function downloadToFile\(url, destination, options = \{\}\)[\s\S]{0,400}options\.signal/.test(
+  /async function downloadToFile\(url, destination, options = \{\}\)[\s\S]{0,1400}options\.signal/.test(
     packSource
   )
 );
@@ -324,7 +333,11 @@ ok(
   '进度里带字节数（进度条要用）',
   /bytes: processedBytes/.test(packSource) && /totalBytes,/.test(packSource)
 );
-ok('进度里带速度', /speed: bytesPerSecond\(downloadedBytes, startedAt\)/.test(packSource));
+ok(
+  '进度里带速度',
+  /speed:\s*sampleSpeed\(\)\s*\|\|\s*bytesPerSecond\(downloadedBytes, startedAt\)/.test(packSource) ||
+    /speed:\s*bytesPerSecond\(/.test(packSource)
+);
 ok(
   '单个大文件下载时也推进度',
   /onChunk: \(chunkBytes\) => \{/.test(packSource)
@@ -341,18 +354,18 @@ for (const channel of [
   'endfield:channel-pack-cancel',
   'servers:channel-pack-plan',
 ]) {
-  ok(`主进程注册了 ${channel}`, mainSource.includes(`'${channel}'`));
+  ok(`主进程注册了 ${channel}`, electronSource.includes(`'${channel}'`));
 }
 for (const api of ['packStatus', 'packDownload', 'packCancel', 'onPackProgress', 'channelPackPlan']) {
   ok(`preload 暴露了 ${api}`, new RegExp(`\\b${api}:`).test(preloadSource));
 }
 ok(
   'Steam 渠道明确标成不能自动补',
-  /canDownload: spec\.directory !== 'EndSteam'/.test(mainSource)
+  /canDownload: spec\.directory !== 'EndSteam'/.test(electronSource)
 );
 ok(
   '下载前校验方舟清单确实是方舟的',
-  /const valid = await verifyArknightsSource\(spec\.profile\)/.test(mainSource)
+  /const valid = await verifyArknightsSource\(spec\.profile\)/.test(electronSource)
 );
 ok('切服前会问渠道包', /const packReady = await ensureChannelPackReady\(game, server\)/.test(serverSource));
 ok(
@@ -381,11 +394,17 @@ const settingsSource = read('src/views/settings.js');
 const downloadsSource = read('src/views/downloads.js');
 
 ok('释放逻辑集中在一个函数里', /async function releaseChannelPacks\(scope\)/.test(actionsSource));
-ok('终末地释放只删终末地', /case 'release-endfield-packs':\s*\n\s*await releaseChannelPacks\('endfield'\);/.test(actionsSource));
-ok('方舟释放只删方舟', /case 'release-arknights-packs':\s*\n\s*await releaseChannelPacks\('arknights'\);/.test(actionsSource));
+ok(
+  '终末地释放只删终末地',
+  /async function __act_release_endfield_packs\([\s\S]{0,160}releaseChannelPacks\('endfield'\)/.test(actionsSource)
+);
+ok(
+  '方舟释放只删方舟',
+  /async function __act_release_arknights_packs\([\s\S]{0,160}releaseChannelPacks\('arknights'\)/.test(actionsSource)
+);
 ok(
   '合并行的「释放」走 scope=all，但确认框分开写两边各占多少',
-  /case 'release-channel-packs':\s*\n\s*await releaseChannelPacks\('all'\);/.test(actionsSource) &&
+  /async function __act_release_channel_packs\([\s\S]{0,160}releaseChannelPacks\('all'\)/.test(actionsSource) &&
     /终末地 \$\{packBytesText\(endBytes\)\}/.test(actionsSource) &&
     /明日方舟 \$\{packBytesText\(arkBytes\)\}/.test(actionsSource)
 );
@@ -407,8 +426,12 @@ ok('Steam 行不给下载按钮、写明只能手动提供', /需手动提供/.t
 ok('窗口关掉就取消进度订阅', /onClose: stopPackManagerWatching/.test(downloadsSource));
 ok('进度按 game+channel 精确落到某一行', /data-pack-row="\$\{key\}"/.test(downloadsSource) && /progress\.downloadedBytes/.test(downloadsSource));
 ok('单渠道释放走 directories 参数', /directories: \[directory\]/.test(actionsSource));
-ok('主进程按白名单过滤目录名（防路径穿越）', /allDirs\.has\(String\(name\)\)/.test(mainSource));
-ok('管理窗口有「下载全部」入口', /channel-pack-download-all/.test(downloadsSource) && /case 'channel-pack-download-all'/.test(actionsSource));
+ok('主进程按白名单过滤目录名（防路径穿越）', /allDirs\.has\(String\(name\)\)/.test(electronSource));
+ok(
+  '管理窗口有「下载全部」入口',
+  /channel-pack-download-all/.test(downloadsSource) &&
+    /case ['"]channel-pack-download-all['"]/.test(actionsSource)
+);
 
 /* ── 9. 自动更新：切过服才默认开 ────────────────────────────────── */
 const homeSource = read('src/views/home.js');
@@ -417,10 +440,19 @@ ok('明日方舟也有自己那条「未决定」的自动更新', /autoUpdateAr
 ok('自动更新只在明确开启时才跑', /store\.data\.settings\[flagKey\] !== true\) return;/.test(mainSource));
 ok('两个游戏的自动更新各跑各的（不共用一个键）', /autoUpdateChannelPacksFor\('endfield'\)[\s\S]{0,120}autoUpdateChannelPacksFor\('arknights'\)/.test(mainSource));
 ok('不再用「不等于 false」当开着', !/autoUpdate(Endfield|Arknights)Packs === false\) return;/.test(mainSource));
-ok('切服成功记下用过切服', /store\.data\.settings\.hasSwitchedServer = true;/.test(mainSource));
-ok('切服成功把未决定的自动更新打开', /autoUpdateEndfieldPacks == null\) \{[\s\S]{0,80}autoUpdateEndfieldPacks = true;/.test(mainSource));
-ok('切方舟的服只打开方舟那条自动更新', /builtinKey === 'arknights'\) \{[\s\S]{0,120}autoUpdateArknightsPacks = true;/.test(mainSource));
-ok('手动关掉的不被切服改回开', !/autoUpdateEndfieldPacks === false[\s\S]{0,80}autoUpdateEndfieldPacks = true/.test(mainSource));
+ok('切服成功记下用过切服', /settings\.hasSwitchedServer = true;/.test(serversIpcSource));
+ok(
+  '切服成功把未决定的自动更新打开',
+  /autoUpdateEndfieldPacks == null\) \{[\s\S]{0,140}autoUpdateEndfieldPacks = true;/.test(serversIpcSource)
+);
+ok(
+  '切方舟的服只打开方舟那条自动更新',
+  /builtinKey === 'arknights'\) \{[\s\S]{0,300}autoUpdateArknightsPacks = true;/.test(serversIpcSource)
+);
+ok(
+  '手动关掉的不被切服改回开',
+  !/autoUpdateEndfieldPacks === false[\s\S]{0,120}autoUpdateEndfieldPacks = true/.test(serversIpcSource)
+);
 ok('老数据有一次迁移（没切过服的 true 归零）', /channelPackAutoMigrated/.test(mainSource) && /hasSwitchedServer[\s\S]{0,120}autoUpdateEndfieldPacks = null;/.test(mainSource));
 ok('设置页开关只在明确 true 时显示开启', /switchMarkup\('autoUpdateEndfieldPacks', settings\.autoUpdateEndfieldPacks === true\)/.test(settingsSource) && /switchMarkup\('autoUpdateArknightsPacks', settings\.autoUpdateArknightsPacks === true\)/.test(settingsSource));
 ok('开关说明写清「切过服之后默认开启」', /切过终末地的服之后默认开启/.test(settingsSource) && /切过明日方舟的服之后默认开启/.test(settingsSource));
@@ -431,9 +463,15 @@ ok('管理窗口用窄窗（modal-pack），不再套无定义的 wide', /class=
 /* ── 10. 渠道 SDK 互斥（2026-10-31 国际服启动崩溃）───────────────── */
 ok('国际服运行时会清掉国服的 hgsdk.dll', /global: \['hgsdk\.dll'/.test(mainSource));
 ok('官服运行时会清掉 Gryphline 那套 gfsdk', /official: \['gfsdk\.dll'/.test(mainSource));
-ok('B服保留 hgsdk（走鹰角账号），只清 Gryphline', /bilibili: \['gfsdk\.dll', 'glfoundation\.dll'\]/.test(mainSource) && !/bilibili: \[[^\]]*hgsdk/.test(mainSource));
+ok(
+  'B服保留 hgsdk（走鹰角账号），只清 Gryphline',
+  /bilibili: \['gfsdk\.dll', 'glfoundation\.dll'/.test(mainSource) && !/bilibili: \[[^\]]*hgsdk/.test(mainSource)
+);
 ok('hgsdk.dll 只给国服/B服 补回，不补给别人', /if \(channel === 'official' \|\| channel === 'bilibili'\) refill\.push\('hgsdk\.dll'\)/.test(mainSource));
-ok('补缺之后按渠道再清一次外渠道 SDK', /const purged = await purgeForeignChannelFiles\(runtimeRoot, channel\)/.test(mainSource));
+ok(
+  '补缺之后按渠道再清一次外渠道 SDK',
+  /const purgedAfter = await purgeForeignChannelFiles\(workRoot, channel\)/.test(mainSource)
+);
 ok('外渠道件清理清单挂进 reconcile 的已知件表', /ENDFIELD_FOREIGN_FILES\[channel\][\s\S]{0,40}KNOWN\.add/.test(mainSource));
 
 /* ── 11. Gryphline 三个渠道要整包差异（2026-10-31 国际服仍然崩）─────── */
@@ -442,13 +480,28 @@ ok('外渠道件清理清单挂进 reconcile 的已知件表', /ENDFIELD_FOREIGN
  * Endfield.exe / GameAssembly.dll / UnityPlayer.dll / CefView / Qt / ACE 全是另一份。
  * 只盖 SDK 拼出来的运行时启动 3 秒就 0xc0000005。这三条必须按「与国服清单的差异」打包。
  */
-ok('国际服按「与官服清单的差异」打包', /directory: 'EndGlobal'[\s\S]{0,900}deltaOf: 'EndOfficial'/.test(packSource));
-ok('Play 也按整包差异', /directory: 'EndPlay'[\s\S]{0,900}deltaOf: 'EndOfficial'/.test(packSource));
-ok('Steam 也按整包差异', /directory: 'EndSteam'[\s\S]{0,900}deltaOf: 'EndOfficial'/.test(packSource));
-ok('官服 / B服 不做整包差异（它们和国服二进制一致）', !/directory: 'EndOfficial'[\s\S]{0,600}deltaOf/.test(packSource) && !/directory: 'EndBilibili'[\s\S]{0,600}deltaOf/.test(packSource));
-ok('差异包与渠道件白名单取并集（基础客户端是 B服时 SDK 也要换）', /const merged = new Map\(files\.map/.test(packSource) && /if \(!known \|\| known !== file\.md5\) merged\.set/.test(packSource));
-ok('国服清单当基线时有 10 分钟缓存', /const rawManifestCache = new Map\(\)/.test(packSource));
-ok('运行时标记存的是渠道包签名（包变了就重建）', /const packSignature = packSignatureOf\(packDir\)/.test(mainSource) && /markerText !== packSignature/.test(mainSource));
+ok(
+  '国际服 / Play / Steam 不再按 deltaOf 大包铺底（回退纯 SDK 小包，packRev 4）',
+  !/directory: 'End(Global|Play|Steam)'[\s\S]{0,300}deltaOf:/.test(packSource)
+);
+ok(
+  '官服 / B服 不做整包差异（它们和国服二进制一致）',
+  !/directory: 'End(Official|Bilibili)'[\s\S]{0,300}deltaOf:/.test(packSource)
+);
+ok(
+  'deltaOf 差异合并分支保留为兜底（当前无 profile 启用）',
+  /if \(!allFiles && profile\.deltaOf\) \{/.test(packSource) && /不再叠 deltaOf|回退大包/.test(packSource)
+);
+ok(
+  '渠道包采用 packRev 规约（旧大包由状态门禁判未就绪）',
+  /packRev:\s*4/.test(packSource) && /function packDownloadedState/.test(packSource)
+);
+ok('清单有内存缓存（MANIFEST_MEMO_MS）', /const MANIFEST_MEMO_MS =/.test(packSource));
+ok(
+  '运行时标记存的是渠道包签名（包变了就重建）',
+  /const packSignature = packSignatureOf\(packDir\)/.test(mainSource) &&
+    /String\(\(marker && marker\.pack\) \|\| ''\) !== packSignature/.test(mainSource)
+);
 ok('包签名 = 文件数:总字节，不看 mtime', /return `\$\{count\}:\$\{bytes\}`/.test(mainSource));
 
 /*
@@ -456,10 +509,13 @@ ok('包签名 = 文件数:总字节，不看 mtime', /return `\$\{count\}:\$\{by
  * 文件，「U8Data 在不在」会把这份残缺包判成已就绪 → 不下载、直接拼运行时 → 崩。
  * 差异渠道必须靠状态文件证明「按整套差异完整下过一遍」。
  */
-ok('差异渠道的就绪看状态文件，不看 U8Data', /if \(profile && profile\.deltaOf\) return packDownloadedState/.test(packSource));
+ok(
+  '带 packRev 的渠道就绪看状态文件，不看 U8Data',
+  /if \(profile && profile\.packRev\) \{?\s*return packDownloadedState/.test(packSource)
+);
 ok('官服 / B服 仍按 U8Data 判（不逼老机器重下 235 MB）', /return fs\.existsSync\(path\.join\(dir, 'U8Data'\)\);/.test(packSource));
 ok('切服弹窗 / 设置页徽章 / 现下都共用这一个判定', /function channelPackReady\(spec, root\)[\s\S]{0,260}channelPackFilesReady\(spec\.profile, dir\)/.test(mainSource) && /roots\.some\(\(root\) => channelPackFilesReady\(profile, path\.join\(root, packName\)\)\)/.test(mainSource) && /if \(channelPackFilesReady\(profile, dir\)\) return \{ packDir: dir/.test(mainSource));
-ok('导入渠道包时把状态文件一起带过来', /path\.join\(source, '\.state', `\$\{name\}\.json`\)/.test(mainSource));
+ok('导入渠道包时把状态文件一起带过来', /path\.join\(source, '\.state', `\$\{name\}\.json`\)/.test(electronSource));
 ok('状态里记下这份包是不是整包差异', /Delta: Boolean\(profile\.deltaOf\)/.test(packSource));
 
 /* ── 输出 ──────────────────────────────────────────────────────── */

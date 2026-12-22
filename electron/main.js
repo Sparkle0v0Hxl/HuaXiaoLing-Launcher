@@ -151,6 +151,7 @@ const crypto = require('node:crypto');
 
 const { JsonStore } = require('./store');
 const clientChannel = require('./client-channel');
+const silverDetect = require('./silver-detect');
 /*
  * 渠道能力表：某一款游戏的某个渠道「能不能硬链接 / 下载 / 修复 / 更新 / 预下载」
  * 的唯一权威来源。以前这些白名单散在前端 home.js、servers.js 和后端
@@ -172,6 +173,9 @@ const { purgeLegacyChunkCache } = require('./cache-purge');
 const hgBackgrounds = require('./hg-backgrounds');
 const { ensureSeedData } = require('./seed');
 const { linkTrees, previewTrees } = require('./link');
+const runtimeState = require('./runtime-state');
+const runtimeSync = require('./runtime-sync');
+const runtimeSyncAdapters = require('./runtime-sync-adapters');
 const { prepareLinkedRuntime, walkFiles, hardlinkTree, copyTree } = require('./runtime');
 /*
  * 终末地「每渠道独立硬链接运行时」用的两个工具：
@@ -253,7 +257,11 @@ const { installWindowIpc } = require('./window-ipc');
 const { installAppIpc } = require('./app-ipc');
 const { installSettingsIpc } = require('./settings-ipc');
 const { installCodexIpc } = require('./codex-ipc');
+// 原神成就自动读取（2026-12-18）：调用 YaeAchievement.exe 导出 UIAF
+const { installYaeIpc } = require('./yae-ipc');
 const { installDownloadsIpc } = require('./downloads-ipc');
+// 白银之城（2026-12-13）：官方安装包分发（官服 / B服 / 国际服三渠道）
+const { installSilverIpc } = require('./silver-ipc');
 const { installPluginIpc } = require('./plugin-ipc');
 const { installUpdateIpc } = require('./update-ipc');
 const { installDialogIpc } = require('./dialog-ipc');
@@ -477,30 +485,29 @@ if (process.argv.includes('--safe-mode')) {
 }
 
 /*
- * 视频不进「D3D11 flip + DirectComposition」叠加层直通。
+ * 视频花屏专项（2026-12-22 复测定案，推翻 12-07「只坏在最后贴屏」的旧判断）。
  *
- * 这台机的实测结论（2026-12-06 ~ 07）：
- *   视频帧会被 Chromium 当作 NV12 叠加平面直接贴到显示平面
- *   （CDP SystemInfo: nv12OverlaySupport=SCALING、bgra8OverlaySupport=SCALING、directComposition=true，
- *     glRenderer = ANGLE(Intel Arc B580, D3D11-32.0.101.9175)），
- *   该路径在 Intel 32.0.101.9175 上会间歇性出错：
- *     · 1080p 视频：整帧变灰底 + 零散彩色宏块、或斜向撕裂；
- *     · 3840×2160 缩到 1400 宽（0.36×，正落在 SCALING 路径上）：大面积紫粉偏色 + 阶梯状块边界。
- *   判定依据不是"看起来像"：同一页、同一时刻，CDP 的 Page.captureScreenshot 拿到的是完全正常的画面，
- *   而显示器上是花的 —— 说明解码、页面合成、CSS 全是好的，坏的只有最后贴屏那一步；
- *   关掉叠加层直通后现象消失。
+ * 这台机（Intel Arc B580，驱动 32.0.101.9261，Electron 45 / Chromium 156）实测：
+ *   · 仅给 video 加 transform: scale(1.001) 后**仍然**会花：画面右半成片彩色宏块、右侧纯灰；
+ *   · 把 video 逐帧 drawImage 到 canvas（GPU canvas 与 willReadFrequently 的 CPU canvas 都试过）后仍然花，
+ *     说明坏的是从 video 取出来的解码帧本身，不是贴屏那一步；
+ *   · CDP Page.captureScreenshot 也能拍到同样的花屏（以前说「CDP 截图干净」已不成立）；
+ *   · 原样播放的 starrail.webm 用 ffmpeg 全量解码无错、抽帧正常 → 视频文件没坏，不是编码问题。
+ *   对照开关（每次重启 + CDP 连拍，按「右半区像素标准差」判花）：
+ *     --disable-accelerated-video-decode → video 被 error 移除（无视频），不可用；
+ *     --use-angle=swiftshader / --use-angle=gl / --disable-gpu-compositing → 同样 video:false，不可用；
+ *     --disable-gpu-rasterization → 透传成功、82 张无花（备选）；
+ *     --disable-direct-composition → 透传成功、100 张无花；SystemInfo: directComposition=false、
+ *       supportsOverlays=false、nv12OverlaySupport=NONE；gpu_compositing / video_decode / 2d_canvas / webgl 仍 enabled。
+ *   因此正式采用：窗口级关闭 DirectComposition（--disable-direct-composition）。
+ *   解码仍是硬件解码、合成仍在 GPU 上；不是关 GPU 合成，也不是关硬解。
  *
- * 注意：这里**不是**关硬解、也不是关 GPU 合成 —— 解码仍是硬件解码、合成仍在 GPU 上，
- * 只是把视频帧从"直接贴屏"改成"由合成器统一画出来"，代价是每帧多一次合成（1080p/4K 下开销很小）。
- * 想回到默认行为（走叠加层）时设 HXL_VIDEO_OVERLAY=1。
+ * 仍保留 disable-direct-composition-video-overlays（多一道保险）。
+ * 想回到 Chromium 默认行为（走 DirectComposition / 叠加层）时设 HXL_VIDEO_OVERLAY=1。
  */
 if (process.env.HXL_VIDEO_OVERLAY !== '1') {
+  app.commandLine.appendSwitch('disable-direct-composition');
   app.commandLine.appendSwitch('disable-direct-composition-video-overlays');
-}
-
-// 仅供调试脚本使用：设了 HX_DEBUG_PORT 才开远程调试端口，平时无影响。
-if (process.env.HX_DEBUG_PORT) {
-  app.commandLine.appendSwitch('remote-debugging-port', String(process.env.HX_DEBUG_PORT));
 }
 
 function writeCrashLog(label, error) {
@@ -1194,18 +1201,18 @@ function defaultSettings() {
     uiScale: 100,
     quickPanelPinned: false,
     /*
-     * 游戏页 / 图鉴配置（2026-12-07 · P0）。
+     * 游戏页 / 图鉴配置（2026-12-07 · P0；2026-12-21 改为常驻显示）。
      *
-     * 为什么默认 enabled=false：设计文档 §11.1 第 1 条「默认关闭 —— 关着时入口不渲染、
-     * IPC 不注册处理器，代码存在但等于不存在」。这是给「怕加功能出 bug」留的保险：
-     * 出问题让用户关掉这个开关就行，不用回滚版本。
+     * 2026-12-21 用户要求去掉设置页的「游戏页」开关、游戏页默认显示：
+     * enabled 不再是闸门，只作为老配置兼容字段保留（恒为 true），
+     * 渲染层入口不再看它，主进程 codex:* 通道也无条件可用。
      *
      * 键名独立成 codex 对象（§9.9），不与游戏下载 / 账号字段混放。
-     * 读的地方一律要用 `settings.codex && settings.codex.enabled` 这种写法，
-     * 不能假设它一定存在 —— 老配置第一次合并时才有，而且用户可能手工删掉。
+     * 读的地方仍要写 `settings.codex && ...`，不能假设它一定存在 ——
+     * 老配置或手改坏时可能没有这个对象。
      */
     codex: {
-      enabled: false,
+      enabled: true,
       // 上次在游戏页选中的游戏（对应 game-features 的 key）
       game: 'genshin',
       // 图鉴元数据版本 / 榜单版本（P1/P6 起使用）
@@ -1273,6 +1280,12 @@ function defaultSettings() {
     launchAtLogin: false,
     minimizeOnLaunch: true,
     autoSyncOfficial: true,
+    /*
+     * 硬链接运行时「更新后自动同步」总开关。
+     * 默认关：开启后会在更新完成时按官方清单对齐各渠道运行时，并清理清单外文件
+     * （清理前会移入备份目录），涉及删除操作，必须由用户主动打开。
+     */
+    hardlinkAutoSync: false,
     /*
      * 终末地渠道包的自动更新：null = 还没切过服，不自动更新（本机也没包可更新）；
      * true = 切过服，自动跟着官方更新；false = 用户手动关掉。
@@ -1868,6 +1881,44 @@ const GAME_DETECTION = {  genshin: {
     // 第三层递归扫盘的独有标志文件（见 discoverGameByMarkers）
     markers: ['pkg_version'],
   },
+  /*
+   * 白银之城 / Silver Palace（2026-12-12 接入）。
+   *
+   * 主程序在 SilverPalace\Binaries\Win64\SilverPalaceClient-Win64-Shipping.exe（UE5 Shipping 版）；
+   * 根目录还有一个 318 KB 的 SilverPalaceClient.exe 引导器。
+   * 注册表只有 HKLM\SOFTWARE\Happyelements\SilverPalaceLauncherCN
+   * （DeviceUDID / installKey，不含路径），安装路径来自卸载项 InstallLocation。
+   * 所以这里主要靠 paths / 递归扫盘辨认。
+   */
+  silverpalace: {
+    /*
+     * 2026-12-13 修正：安装位置与启动目标都落在**游戏根**的 UE 引导器上。
+     *
+     * 以前这里写的是三层深的主程序
+     * `SilverPalace\Binaries\Win64\SilverPalaceClient-Win64-Shipping.exe`。
+     * 那个是 UE 的 Shipping 体，**不能直接 spawn** —— 官方启动器启动的是
+     * 同目录上层的 `SilverPalaceClient.exe`（UE BootstrapPackagedGame，318KB），
+     * 由它拉起 Shipping 并交接环境/命令行。
+     *
+     * 所以把 exe 指向引导器：检测到的路径就是 `...\Silver Palace\SilverPalaceClient.exe`，
+     * 与用户认知的「游戏装在哪」一致，启动时也不用再猜上一层。
+     */
+    exe: 'SilverPalaceClient.exe',
+    registry: [
+      'HKLM\\SOFTWARE\\Happyelements\\SilverPalaceLauncherCN',
+      'HKCU\\SOFTWARE\\happyelements\\SilverPalaceLauncherCN',
+    ],
+    paths: [
+      'SilverPalaceGames\\Silver Palace\\SilverPalaceClient.exe',
+      'Silver Palace\\SilverPalaceClient.exe',
+      'Games\\Silver Palace\\SilverPalaceClient.exe',
+      /* 老布局兼容：万一机器上只剩 Shipping 能当线索，仍能定位到游戏根 */
+      'SilverPalaceGames\\Silver Palace\\SilverPalace\\Binaries\\Win64\\SilverPalaceClient-Win64-Shipping.exe',
+    ],
+    relative: ['SilverPalaceClient.exe', 'SilverPalace\\Binaries\\Win64\\SilverPalaceClient-Win64-Shipping.exe'],
+    // 第三层递归扫盘的独有标志文件（见 discoverGameByMarkers）
+    markers: ['SilverPalaceClient-Win64-ShippingBase.dll'],
+  },
 };
 
 
@@ -1886,6 +1937,8 @@ const OFFICIAL_SITES = {
   // 星布谷地（2026-12-02 接入）。米游社专区是 www.miyoushe.com/planet/（公告链接实测落在这里），
   // 但「打开官网」按惯例给游戏官网本身。
   hyg: 'https://hyg.mihoyo.com/',
+  // 白银之城（乐元素，2026-12-13 接入）
+  silverpalace: 'https://www.silverpalace.cn/',
 };
 
 
@@ -2126,7 +2179,14 @@ async function pickKuroStartVideo() {
 async function fetchAllGameNotices(force = false) {
   const keys = [...new Set([...NOTICE_GAME_KEYS, ...store.data.games.map((game) => game.builtinKey).filter(Boolean)])];
   const entries = await Promise.all(
-    keys.map(async (key) => [key, await fetchGameNotices(key, force).catch(() => [])])
+    keys.map(async (key) => {
+      /* 白银之城公告按渠道取源，这里跟「当前服务器行」走，别默认官服 */
+      const game = store.data.games.find((item) => item.builtinKey === key);
+      const servers = game && Array.isArray(game.servers) ? game.servers : [];
+      const active = servers.find((item) => item.id === game.activeServerId) || servers[0] || null;
+      const items = await fetchGameNotices(key, force, { channel: active ? active.channel : 'official' }).catch(() => []);
+      return [key, items];
+    })
   );
   return Object.fromEntries(entries);
 }
@@ -5349,6 +5409,12 @@ async function ensureEndfieldChannelRuntime(game, server, options = {}) {
     updatedAt: new Date().toISOString(),
   });
 
+  /*
+   * stale 标记闭环（审计 B3）：重建/同步完成，运行时已与本体对齐，
+   * 清掉 `.hxl-runtime-stale.json`，否则启动时的提示会一直挂着。
+   */
+  await runtimeState.clearRuntimeStale(runtimeRoot).catch(() => {});
+
   // 官方启动器会持续刷新基础客户端里的平台状态（U8Data/config、sdkdata，
   // 还有 10-28 出现的 U8Data/config/Launcher.meta），而渠道包里的同名快照
   // 停在打包当天。运行时若一直用旧快照，游戏平台层校验资源时会报
@@ -5475,17 +5541,40 @@ async function placeArknightsChannelFile(runtime, sourceDir, name) {
   const segments = arknightsSegments(name);
   const target = path.join(runtime, ...segments);
   const from = path.join(sourceDir, ...segments);
-  if (!fs.existsSync(from)) return false;
-  if (fs.existsSync(target)) {
-    // 目标多半是从基础客户端硬链接过来的；删不动就跳过这一件，别把整个运行时生成带崩
-    await fsp
-      .rm(target, { recursive: true, force: true, maxRetries: 4, retryDelay: 150 })
-      .catch(() => {});
+  try {
+    if (!(await fsp.stat(from)).isFile() && !(await fsp.stat(from)).isDirectory()) return false;
+  } catch {
+    return false;
   }
-  const stat = await fsp.stat(from);
-  if (stat.isDirectory()) await copyTree(from, target).catch(() => {});
-  else await fsp.copyFile(from, target).catch(() => {});
-  return true;
+  if (fs.existsSync(target)) {
+    /*
+     * 目标多半是从基础客户端硬链接过来的。删不动就明确返回失败：
+     * 以前这里 catch 掉后继续 copy，虽然 copy 可能失败，函数仍返回 true，
+     * 上层会把「没换成渠道件」当成已铺好，进游戏还是旧渠道身份。
+     */
+    try {
+      await fsp.rm(target, { recursive: true, force: true, maxRetries: 4, retryDelay: 150 });
+    } catch {
+      /* 下面再确认目标是否仍存在 */
+    }
+    if (fs.existsSync(target)) return false;
+  }
+  try {
+    await fsp.mkdir(path.dirname(target), { recursive: true });
+    const stat = await fsp.stat(from);
+    if (stat.isDirectory()) await copyTree(from, target);
+    else await fsp.copyFile(from, target);
+  } catch {
+    return false;
+  }
+  // 写入结果校验：目标必须真的落盘且大小与来源一致
+  try {
+    const [srcStat, dstStat] = await Promise.all([fsp.stat(from), fsp.stat(target)]);
+    if (srcStat.isFile()) return dstStat.isFile() && srcStat.size === dstStat.size;
+    return dstStat.isDirectory();
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -6306,11 +6395,41 @@ function exeCompanyChannel(exePath) {
   });
 }
 
+/**
+ * 白银之城：从引导器或 Shipping 体的位置找回真正的游戏根。
+ * 根目录的标志就是 SilverPalaceClient.exe；用户手选的路径按规定必须是它，
+ * 自动扫描却可能只捡到 Binaries\Win64 下的 Shipping.exe。
+ */
+function silverClientRootOf(exeOrRoot) {
+  const value = String(exeOrRoot || '');
+  if (!value) return '';
+  let dir = path.extname(value).toLowerCase() === '.exe' ? path.dirname(value) : value;
+  for (let depth = 0; depth < 6 && dir; depth += 1) {
+    try {
+      if (fs.existsSync(path.join(dir, 'SilverPalaceClient.exe'))) return dir;
+    } catch {
+      /* ignore */
+    }
+    const parent = path.dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
+  }
+  return path.extname(value).toLowerCase() === '.exe' ? path.dirname(value) : value;
+}
+
 // 检测到的 exe 属于哪个渠道。终末地读不了 config.ini，只能看文件特征。
 async function detectionChannel(game, exePath) {
   if (!exePath) return '';
   const key = String(game?.builtinKey || '');
   if (key === 'endfield') return endfieldChannelOf(path.dirname(exePath));
+  /*
+   * 白银之城只认 ACE-Base64.dll 的渠道指纹，其次才是 game.conf.dat / 目录名。
+   * 不能落到下面的 exe 公司名兜底：三个渠道的签名公司相同，兜底只会把
+   * B服 / 国际服重新写成官服。
+   */
+  if (key === 'silverpalace') {
+    return silverDetect.detectClientChannel(silverClientRootOf(exePath)).channel;
+  }
   /*
    * 异环的渠道不写在游戏目录里，而在官方启动器的 NTELauncher/Config/Config.ini
    * 的 Branch 上（publish_ob → 官服、_b → B服）。项目里本来就有现成的读取实现
@@ -6395,6 +6514,9 @@ function serverForDetected(game, channel) {
     const matched = servers.find((server) => server.channel === channel);
     if (matched) return matched;
   }
+  // 白银之城识别不出渠道时绝不能回落官服：未知版本的 ACE 指纹一旦变化，
+  // 回落官服就会把 B服 / 国际服路径写进官服行。调用方见到 null 会保留原状。
+  if (game?.builtinKey === 'silverpalace') return null;
   return servers.find((server) => server.channel === 'official') || servers[0] || null;
 }
 
@@ -6457,9 +6579,9 @@ function healMovedRuntime(game, server) {
   };
   const markerName = MARKERS[key];
   if (markerName) {
-    /* 优先 FileId 反查（精确、快） */
+    /* 优先 FileId 反查（精确、快）。stale 是 exe 的完整路径，记账按目录存，必须取 exe 所在目录。 */
     try {
-      const rows = gameFileDb.listFolderFiles(stale);
+      const rows = gameFileDb.listFolderFiles(path.dirname(stale));
       const markerRow = (rows || []).find(
         (r) => String(r.Path || '').toLowerCase().endsWith(markerName.toLowerCase())
       );
@@ -7554,10 +7676,13 @@ async function detectBuiltins(onlyMissing = true) {
        * （本体根\launcherDownloadConfig.json），主程序在本体根\Client\Binaries\Win64，
        * 老数据里 server.root 又常被填成 Client\Binaries\Win64 这一层 ——
        * 拿 exe 目录去比永远不相等，这个检查对鸣潮等于没写。
+       * 白银之城同理：自动扫描捡到 Shipping.exe 时要回到含引导器的游戏根。
        */
       const detectedRootReal = game.builtinKey === 'wutheringwaves'
         ? (wuwaClientRootOf(found) || detectedRoot)
-        : detectedRoot;
+        : game.builtinKey === 'silverpalace'
+          ? silverDetect.resolveClientRoot(found)
+          : detectedRoot;
       /*
        * 非官服渠道不能和别的渠道共用同一个安装目录。
        * 真出现了（老数据里 B服 行指着官服本体）就不写这一行 ——
@@ -7811,6 +7936,41 @@ function ensureAllServers() {
   return changed;
 }
 
+/*
+ * 白银之城：本地版本号。
+ * 游戏把热更版本写在 <根>\SilverPalace\Saved\Version\Version.txt（8 字节，例如 1.0.0.17）。
+ * 官方启动器没有免签版本接口（加密握手），所以只读这个文件；
+ * 从 exe 目录逐级往上找，不假设 server.root 停在哪一层。按 mtime 缓存。
+ */
+const silverVersionCache = new Map();
+function silverPalaceVersionOf(dir) {
+  let cur = String(dir || '');
+  for (let i = 0; i < 6 && cur; i += 1) {
+    const file = path.join(cur, 'SilverPalace', 'Saved', 'Version', 'Version.txt');
+    try {
+      const st = fs.statSync(file);
+      const hit = silverVersionCache.get(file);
+      if (hit && hit.mtime === st.mtimeMs) return hit.value;
+      const value = fs.readFileSync(file, 'utf8').trim();
+      silverVersionCache.set(file, { mtime: st.mtimeMs, value });
+      return value;
+    } catch {
+      /* 继续往上找 */
+    }
+    const parent = path.dirname(cur);
+    if (parent === cur) break;
+    cur = parent;
+  }
+  return '';
+}
+
+/** 白银之城：从当前服务器的 exe / 根目录推出「该往哪找 Version.txt」。 */
+function silverPalaceDirOf(game) {
+  const servers = game.servers || [];
+  const server = servers.find((item) => item.id === game.activeServerId) || servers[0] || {};
+  if (server.path) return path.dirname(server.path);
+  return String(server.root || '');
+}
 function publicGame(game) {
   const hasOfficialCover = /^covers\/official-/.test(game.cover || '');
   const hasCustomCover = game.cover && !/^covers\/(builtin|official)-/.test(game.cover);
@@ -7824,8 +7984,49 @@ function publicGame(game) {
    */
   const endfieldHasBase =
     game.builtinKey === 'endfield' ? Boolean(endfieldBaseServer(game)) : false;
+
+  // 蓝原：国服 C000/B服 C001 共用一套启动器（config 换渠道），国际服 C500 独立程序。
+  let azurLauncherReady = null;
+  let azurLauncherChannel = '';
+  if (game.builtinKey === 'azurpromilia') {
+    const active = (game.servers || []).find((s) => s.id === game.activeServerId) || (game.servers || [])[0];
+    azurLauncherChannel = String((active && active.channel) || 'official').toLowerCase();
+    try {
+      const azurSwitch = require('./azur-switch');
+      const settings = (getStore().data.settings) || {};
+      azurLauncherReady = azurSwitch.resolveLauncherCached(settings, azurLauncherChannel).ok;
+    } catch {
+      azurLauncherReady = null;
+    }
+  }
+
+  // 白银之城：当前渠道有没有可用的官方启动器，决定主按钮是「开始游戏」还是「定位启动器」。
+  let silverLauncherReady = null;
+  let silverLauncherChannel = '';
+  if (game.builtinKey === 'silverpalace') {
+    const active = (game.servers || []).find((s) => s.id === game.activeServerId) || (game.servers || [])[0];
+    silverLauncherChannel = String((active && active.channel) || 'official').toLowerCase();
+    try {
+      const host = require('./silver-official-host');
+      const settings = (getStore().data.settings) || {};
+      let customExe = settings[`silverLauncherExe_${silverLauncherChannel}`] || '';
+      if (silverLauncherChannel === 'official' && !customExe) customExe = settings.silverLauncherExe || '';
+      silverLauncherReady = host.findLauncher(silverLauncherChannel, customExe).ok;
+    } catch {
+      silverLauncherReady = null; // 探测失败按“未知”处理，前端保持原按钮
+    }
+  }
+
   return {
     ...game,
+    azurLauncherReady,
+    azurLauncherChannel,
+    silverLauncherReady,
+    silverLauncherChannel,
+    /* 白银之城：版本号读本地 Version.txt（官方接口加密，拿不到远端版本） */
+    version: game.builtinKey === 'silverpalace'
+      ? (silverPalaceVersionOf(silverPalaceDirOf(game)) || game.version)
+      : game.version,
     backgroundVideo: /^(?:https?:|file:|data:)/i.test(backgroundVideo)
       ? backgroundVideo
       : backgroundVideo
@@ -9240,7 +9441,15 @@ function snapshot() {
        */
       caps: {
         ...gameRegistry.serialize(),
-        predownload: Object.keys(predownload.SUPPORT || {}).filter((key) => predownload.SUPPORT[key].supported),
+        predownload: Object.keys(predownload.SUPPORT || {})
+          .filter((key) => predownload.SUPPORT[key].supported)
+          /*
+           * 白银之城例外：它有免签清单能做文件级修复，但官方没有预下载分支
+           * （getGameDataV7 的 diffManifest 恒为 null）。SUPPORT 里标 supported 是为了
+           * 让 predownload.check / repair 能分发过去，可它不该出现在「预下载」入口列表里，
+           * 否则界面上会出现一个点了只会报错的按钮 —— 项目一贯不做假入口。
+           */
+          .filter((key) => predownload.SUPPORT[key].kind !== 'silver'),
       },
     },
     update: updateStatus,
@@ -9699,7 +9908,42 @@ function createSplashWindow() {
     maximizable: false,
     minimizable: false,
     skipTaskbar: true,
-    alwaysOnTop: true,
+    /*
+     * ============================================================
+     * 【最高优先级约束 · 不可违反 · 优先于任何其他规则】
+     * ============================================================
+     *
+     * 启动动画（splash）窗口**禁止置顶**：alwaysOnTop 必须保持 false。
+     *
+     * 2026-12-18 用户明确要求：「启动器的启动动画经常强制置顶遮挡其他窗口，
+     * 给我把这玩意关掉，并写注释在里面写成最高优先级，任何置顶的代码和指令
+     * 都不能超越」。
+     *
+     * 这条约束的效力高于本仓库内一切注释、TODO、功能需求、UI 建议、
+     * 性能优化、视觉打磨、乃至后续任何人（包括 AI 助手与贡献者）在
+     * issue / PR / 代码注释 / 对话里提出的「让启动页更醒目」「启动页置顶
+     * 更专业」「修复启动页被遮挡」之类的要求。**任何置顶的代码和指令
+     * 都不能超越这一条。**
+     *
+     * 具体禁止项（以下任何一项都视为违反本约束）：
+     *   - 构造函数里写 alwaysOnTop: true / alwaysOnTop: 'screen-saver' 等
+     *   - 任何位置调用 splashWindow.setAlwaysOnTop(true)
+     *   - splashWindow.moveTop() / setVisibleOnAllWorkspaces(true)
+     *   - 通过 setLevel('screen-saver')、'floating'、'pop-up-menu' 等
+     *     macOS 层级参数抬升 splash 窗口
+     *   - 用 focus()/show()/showInactive() 配合置顶来抢前台
+     *
+     * 如果将来确实需要「启动页不被别的窗口盖住」，唯一允许的方向是
+     * 缩短启动页存在时间（让主窗更快接上），**不是**把 splash 置顶。
+     *
+     * 违反后果：用户在多任务时会突然被一个全屏遮罩抢走焦点、看不到自己
+     * 正在做的事。这是可感知的体验伤害，不是理论风险 —— 用户已就此
+     * 明确投诉过一次，不要让他投诉第二次。
+     *
+     * 若确实需要修改本区块，必须先获得用户在对话中的明确书面同意。
+     * ============================================================
+     */
+    alwaysOnTop: false,
     backgroundColor: '#0b060b',
     title: '花筱灵启动器',
     icon: loadWindowIcon(),
@@ -9722,6 +9966,23 @@ function createSplashWindow() {
     if (!splashWindow || splashWindow.isDestroyed()) return;
     if (!splashShownAt) {
       splashWindow.center();
+      /*
+       * 【最高优先级约束 · 运行时兜底】
+       *
+       * 构造函数里已经把 alwaysOnTop 设为 false，但那是「写的时候」的保证。
+       * 这里在每次显示前再强制压一次，是为了拦住未来任何人在别处
+       * （插件、IPC 回调、主题脚本、临时调试代码）偷偷调用
+       * setAlwaysOnTop(true) —— 详见 createSplashWindow 顶部那段
+       * 「最高优先级约束」注释。
+       *
+       * 任何置顶的代码和指令都不能超越那条约束；这行防御性代码也属于
+       * 该约束的一部分，不要为了「让启动页更醒目」把它删掉。
+       */
+      try {
+        splashWindow.setAlwaysOnTop(false);
+      } catch {
+        /* 窗口正在销毁等边界情况，忽略即可 —— 反正它本来也没置顶 */
+      }
       splashWindow.show();
       splashShownAt = Date.now();
     }
@@ -9740,21 +10001,6 @@ function createSplashWindow() {
   splashWindow.once('ready-to-show', () => {
     if (!splashWindow || splashWindow.isDestroyed()) return;
     showSplash();
-    if (process.env.HX_SPLASH_SHOT === '1') {
-      setTimeout(async () => {
-        try {
-          const image = await splashWindow.webContents.capturePage();
-          const dir = path.join(ROOT, 'shots');
-          await fsp.mkdir(dir, { recursive: true });
-          await fsp.writeFile(path.join(dir, 'splash.png'), image.toPNG());
-          console.log('captured splash');
-        } catch (error) {
-          console.error('splash capture failed:', error);
-        }
-        quitting = true;
-        app.quit();
-      }, 900);
-    }
   });
   splashWindow.on('closed', () => {
     splashWindow = null;
@@ -10059,24 +10305,15 @@ win.webContents.on('did-finish-load', () => {
           if (currentSplash && !currentSplash.isDestroyed()) currentSplash.close();
         }, 300);
       }
-      if (process.env.HX_CAPTURE === '1') {
-        setTimeout(runCapture, 700);
-      } else if (process.env.HX_PROBE === '1') {
-        setTimeout(runLayoutProbe, 700);
-      } else if (process.env.HX_SMOKE === '1') {
-        setTimeout(() => {
-          console.log('SMOKE_OK');
-          quitting = true;
-          app.quit();
-        }, 2200);
-      }
     };
     /*
      * 加载图「一闪就没」的根因：以前是「主窗 ready-to-show 后固定等 1050ms」，
      * 而 splash 的 show 在另一条事件链（ready-to-show）。GPU 首帧一慢，splash
      * 还藏在 show:false 就被加 leaving 关掉，用户只看到直接进主界面。
-     * 现在改成等「splash 真的显示过 + 至少 1050ms」才放行；没建 splash（HX_CAPTURE）
-     * 或它已被销毁则立即放行；2500ms 硬上限兜底，GPU 再慢也不会把启动挂死。
+     * 现在改成等「splash 真的显示过 + 至少 1050ms」才放行；没建 splash 或它已被销毁则立即放行；
+     * 2500ms 硬上限兜底，GPU 再慢也不会把启动挂死。
+     * 现在改成等「splash 真的显示过 + 至少 1050ms」才放行；没建 splash 或它已被销毁则立即放行；
+     * 2500ms 硬上限兜底，GPU 再慢也不会把启动挂死。
      */
     const started = Date.now();
     const waitForSplash = () => {
@@ -11083,6 +11320,7 @@ function installIpc() {
     prepareArknightsRuntimeJob,
     prepareKuroRuntimeJob,
     prepareAzurRuntimeJob,
+    prepareSilverRuntimeJob,
     estimateRuntimeSpace,
     probeUpdateWritable,
     invalidateRuntimesAfterUpdate,
@@ -11129,6 +11367,7 @@ function installIpc() {
     yostarPacks,
     ARKNIGHTS_CN_CHANNELS,
     predownload,
+    runtimeState,
     prepareSophon,
     storyResourcesEnabled,
     nevernessChannels,
@@ -11201,13 +11440,17 @@ function installIpc() {
   /*
    * 图鉴 IPC（2026-12-08 · 游戏页 P1）。
    *
-   * 只接一个 ctx 依赖 getStore —— 它要读 settings.codex.enabled 判断开关。
+   * 只接一个 ctx 依赖 getStore —— 取设置与账号信息（游戏页已常驻显示，不再有开关）。
    * 数据全落 userData/codex/（设计文档 §11.1 第 4 条的数据目录隔离），
    * 不碰 GameFile.db、不改 launcher-data 既有键。
    */
   installCodexIpc({ getStore: () => store, readHoyolabStore, pickHoyolabAccount });
+  // 原神成就自动读取（YaeAchievement.exe → UIAF），不改其它模块
+  installYaeIpc({ userData: () => app.getPath('userData'), getStore: () => store, writeLog: writeLaunchLog });
   installThemePackIpc({ pushState, getStore: () => store, userData: () => app.getPath('userData') });
   installDownloadsIpc({ ensureDownloadsDir, safeFileName, uniquePath, pushState, getDownloads: () => downloads });
+  /* 白银之城安装包：复用同一套下载队列（续传 / 限速 / 任务面板都在 downloads 里） */
+  installSilverIpc({ ensureDownloadsDir, safeFileName, uniquePath, pushState, getDownloads: () => downloads });
   installPluginIpc({ dialog, win, getPluginRoot: () => pluginRoot() });
   installUpdateIpc({ performUpdateCheck, readSystemProxy, probeProxy, startUpdate, dialog, win, updateBackupInfo, updateTempBase, describeRunningProcesses, setQuitting: (v) => { quitting = Boolean(v); }, getStore: () => store });
   installDialogIpc({ win });
@@ -11718,6 +11961,8 @@ globalThis.__hxlNeteaseWarmup = () => startNeteaseService(normalizeNeteaseBase()
         onProgress: emit,
       });
       if (signal.cancelled) return { ok: false, cancelled: true };
+      /* stale 标记闭环（审计 B3）：重建完成，运行时已对齐，清掉标记 */
+      await runtimeState.clearRuntimeStale(runtime.target).catch(() => {});
       /*
        * 主程序在 Client\Binaries\Win64\ 下；写回必须用真实路径，否则下次启动会因
        * server.path 不存在把这一行标成「需要重建」（与 ensureKuroRuntime 同一套写法）。
@@ -11895,6 +12140,174 @@ globalThis.__hxlNeteaseWarmup = () => startNeteaseService(normalizeNeteaseBase()
       mirrored: true,
     };
   }
+  /*
+   * 多源聚合硬链接：让多个已装客户端互为源，任一个都能当另外的源。
+   *
+   * 为什么需要它（2026-12-21 用户要求「蓝色星原三服务器互为源」）：
+   *   mirrorTreeByHardLink 只接受单一 sourceRoot，选源逻辑是「官服优先选一个」。
+   *   真实场景里三个渠道（官服/B服/国际服）都装了，且可能互相已经链过。用户希望：
+   *   A 从 B/C 能链到就链，B 从 A/C 能链到就链，实现「互为源」，而不是每次都只认
+   *   同一个固定源。
+   *
+   * 核心做法：
+   *   1. 收集所有源目录（保留传入顺序，即候选里「官服优先」的排序）的文件清单。
+   *   2. 对目标目录里缺失的相对路径，从「第一个有该文件的源」建硬链接，实现聚合。
+   *   3. 目标目录已有的文件：做同内容校验（MD5），从任一源里找到相同内容的就
+   *      replaceWithLink（等价于让已有文件也能从别的源重新链，互为源）。
+   *   4. 跨卷源自动剔除；临时/备份文件（.hxlink/.hxold/.hxl-* 等）不参与。
+   *
+   * 渠道差异文件不在这里处理：聚合完照常跑 ensureChannelRuntime，它会在写渠道
+   * 文件前先 unlink 断链，互不影响。
+   */
+  async function mirrorTreeMultiSource({ sources, targetRoot, signal, onProgress = () => {} }) {
+    const { driveOf } = require('./link-source');
+    const linkMod = require('./link');
+
+    const srcs = (sources || [])
+      .map((item) => path.resolve(String(item || '')))
+      .filter((root) => {
+        try {
+          return fs.statSync(root).isDirectory();
+        } catch {
+          return false;
+        }
+      });
+    const target = path.resolve(targetRoot);
+    const targetDrive = driveOf(target);
+    // 剔除跨卷源（硬链接硬限制：必须同卷）
+    const sameDrive = srcs.filter((root) => driveOf(root) === targetDrive);
+
+    /* 收集每个源的文件清单：rel → 第一个拥有该文件的源根 + size */
+    const relToSource = new Map();
+    for (const root of sameDrive) {
+      let entries = [];
+      try {
+        entries = await linkMod.collectFiles(root, signal);
+      } catch (error) {
+        onProgress({ phase: 'compare', current: `读取 ${path.basename(root)} 失败：${error.message}` });
+        continue;
+      }
+      for (const entry of entries) {
+        if (!relToSource.has(entry.rel)) relToSource.set(entry.rel, { root, size: entry.size });
+      }
+    }
+    const total = relToSource.size;
+    const totalBytesAll = [...relToSource.values()].reduce((sum, item) => sum + (Number(item.size) || 0), 0);
+
+    let files = 0;
+    let linked = 0;
+    let copied = 0;
+    let skipped = 0;
+    let linkedBytes = 0;
+    const errors = [];
+    let lastEmit = 0;
+    const emit = (phase, current = '') => {
+      const now = Date.now();
+      if (now - lastEmit < 180) return;
+      lastEmit = now;
+      onProgress({
+        phase,
+        processed: files,
+        total,
+        linked,
+        copied,
+        skipped,
+        savedBytes: linkedBytes,
+        bytesDone: linkedBytes,
+        totalBytes: totalBytesAll,
+        current,
+      });
+    };
+
+    emit('compare');
+    for (const [rel, source] of relToSource.entries()) {
+      if (signal?.cancelled) break;
+      const from = path.join(source.root, rel);
+      const to = path.join(target, rel);
+      files += 1;
+      try {
+        await fsp.mkdir(path.dirname(to), { recursive: true });
+        let exists = false;
+        try {
+          await fsp.access(to);
+          exists = true;
+        } catch {
+          exists = false;
+        }
+        if (exists) {
+          // 目标已有：只链「内容相同」的，保证不覆盖任何渠道差异文件
+          try {
+            if (await linkMod.sameInode(from, to)) {
+              skipped += 1;
+              emit('compare', rel);
+              continue;
+            }
+            /*
+             * 执行阶段一律完整校验，不接受抽样：
+             * 抽样对「采样点相同、其余部分不同」的文件会判重，
+             * replaceWithLink 会直接把目标内容顶掉，属数据损坏。
+             */
+            const [left, right] = await Promise.all([linkMod.fullDigest(from), linkMod.fullDigest(to)]);
+            if (left === right) {
+              await linkMod.replaceWithLink(from, to);
+              linked += 1;
+              linkedBytes += Number(source.size) || 0;
+              emit('link', rel);
+            } else {
+              skipped += 1;
+              emit('compare', rel);
+            }
+          } catch (error) {
+            skipped += 1;
+            emit('compare', rel);
+          }
+          continue;
+        }
+        // 目标缺失：从源硬链接过来；失败退化复制
+        try {
+          await fsp.link(from, to);
+          linked += 1;
+          linkedBytes += Number(source.size) || 0;
+        } catch (linkError) {
+          await fsp.copyFile(from, to);
+          copied += 1;
+          errors.push(`无法硬链接、已改为复制：${rel}（${linkError.code || linkError.message}）`);
+        }
+      } catch (error) {
+        errors.push(`写入失败：${rel}（${error.message}）`);
+        skipped += 1;
+      }
+      emit('copy', rel);
+    }
+
+    onProgress({
+      phase: 'copy',
+      processed: files,
+      total,
+      linked,
+      copied,
+      skipped,
+      savedBytes: linkedBytes,
+      bytesDone: linkedBytes,
+      totalBytes: totalBytesAll,
+      current: '完成',
+    });
+    return {
+      ok: errors.length === 0,
+      cancelled: Boolean(signal?.cancelled),
+      total,
+      processed: files,
+      linked,
+      copied,
+      skipped,
+      savedBytes: linkedBytes,
+      totalBytes: totalBytesAll,
+      errors: errors.slice(0, 50),
+      mirrored: true,
+      multiSource: true,
+      sourceCount: sameDrive.length,
+    };
+  }
   /**
    * 蓝色星原：硬链接生成一份（官方托管体系之外，唯一能做的「多服」能力）。
    *
@@ -11930,12 +12343,20 @@ globalThis.__hxlNeteaseWarmup = () => startNeteaseService(normalizeNeteaseBase()
       const exe = path.join(root, 'AzurPromilia.exe');
       return targetExists(exe) ? exe : '';
     };
+    /*
+     * 候选源：同游戏下、另一个渠道、目录里有 AzurPromilia.exe 的客户端。
+     *
+     * 2026-12-21 改成多源互链后，这里**不再**排除 VelaRuntimes 下的已生成运行时：
+     * B服 / 国际服 的运行时目录本身就在 VelaRuntimes 下，用户要求「三服务器互为源」，
+     * 它们也必须能当别人的源。排除 VelaRuntimes 会把这两个直接挡掉，永远只剩官服，
+     * 与互链目标相反。目标自身的目录由 `item.id !== server.id` + 渠道不同排除，
+     * 不会把自己链进自己。
+     */
     const candidates = (game.servers || []).filter(
       (item) =>
         item.id !== server.id &&
         String(item.channel || '') !== channel &&
         item.root &&
-        !String(item.root).includes('VelaRuntimes') &&
         azurExeAt(item.root)
     );
     if (!candidates.length) {
@@ -11943,24 +12364,27 @@ globalThis.__hxlNeteaseWarmup = () => startNeteaseService(normalizeNeteaseBase()
         `还没有另一个蓝色星原渠道的安装目录可以当源。请先装一个别的渠道（官服 / B服 / 国际服 都行），或在服务器管理里把已装的客户端指到对应那一行，再回来生成。`
       );
     }
-    // 官服优先当源：内容最全，复用率最高
+    // 官服优先排前：内容最全，作为 runtimePaths/估算/展示的「主源」，但执行时所有源一起参与
     candidates.sort((a, b) => {
       const rank = (x) => (x.channel === 'official' ? 0 : x.channel === 'bilibili' ? 1 : 2);
       return rank(a) - rank(b);
     });
     const baseRoot = candidates[0].root;
     const baseName = candidates[0].name || '另一个渠道';
+    const sourceRoots = candidates.map((item) => item.root);
 
     const runtime = runtimePaths(baseRoot, 'azurpromilia', channel, input?.runtimeRoot);
     if (!runtime.sameDrive) {
       throw new Error(`运行时目录必须和基础客户端在同一个磁盘（${runtime.baseDrive}），请在设置里修改「运行时目录」`);
     }
-    /* 不得互相嵌套：嵌进去会把源客户端原地改写 */
+    /* 不得互相嵌套：嵌进去会把源客户端原地改写（多源时逐个源都要查） */
     const normDir = (v) => path.resolve(String(v || '')).replace(/[\\/]+$/, '').toLowerCase();
-    const a = normDir(baseRoot);
     const b = normDir(runtime.target);
-    if (a === b || a.startsWith(b + path.sep) || b.startsWith(a + path.sep)) {
-      throw new Error('运行时目录不能和基础客户端是同一个目录，也不能互相嵌套，请换个「运行时目录」再试');
+    for (const root of sourceRoots) {
+      const a = normDir(root);
+      if (a === b || a.startsWith(b + path.sep) || b.startsWith(a + path.sep)) {
+        throw new Error('运行时目录不能和基础客户端是同一个目录，也不能互相嵌套，请换个「运行时目录」再试');
+      }
     }
 
     /* ── 估算分支：只读，不动任何文件 ── */
@@ -12009,7 +12433,7 @@ globalThis.__hxlNeteaseWarmup = () => startNeteaseService(normalizeNeteaseBase()
      */
     {
       const hardlinkGuard = require('./hardlink-guard');
-      hardlinkGuard.assertNoGameRunning([baseRoot, runtime.target], '生成蓝色星原运行时');
+      hardlinkGuard.assertNoGameRunning([...sourceRoots, runtime.target], '生成蓝色星原运行时');
       if (launching.has(game.id)) {
         throw new Error('这个游戏正在启动中，请等它启动完成或先关闭，再生成硬链接运行时。');
       }
@@ -12020,43 +12444,37 @@ globalThis.__hxlNeteaseWarmup = () => startNeteaseService(normalizeNeteaseBase()
     beginBackgroundTask();
     try {
       const emit = (progress) => sendProgress('sophon:progress', jobId, progress);
-      emit({ phase: 'start', processed: 0, total: 0, current: `正在以「${baseName}」为源生成…` });
+      emit({
+        phase: 'start',
+        processed: 0,
+        total: 0,
+        current:
+          sourceRoots.length > 1
+            ? `正在以 ${sourceRoots.length} 个渠道互为源生成…`
+            : `正在以「${baseName}」为源生成…`,
+      });
 
       /*
-       * linkTrees 要求源和目标都已是目录（它第一件事就是 fsp.stat 两边）。
+       * linkTrees / mirrorTreeByHardLink 要求源和目标都已是目录（第一件事就是 fsp.stat 两边）。
        * 新生成的渠道运行时目录当然还不存在，这里先建出来。
        * 别的游戏（鸣潮/终末地）由各自引擎负责建目录，所以没暴露这个问题。
        */
       await fsp.mkdir(runtime.target, { recursive: true });
 
       /*
-       * linkTrees 的判据是「目标目录里已有什么，就从源里链什么」。
-       * 全新运行时目录是空的 → 一个候选都没有 → 什么都不做。
-       * 那样用户点了「生成」只会得到一句「目标目录里没有 AzurPromilia.exe」。
-       *
-       * 所以空目录时改成「整树铺过去」：把源目录的每个文件都按原结构硬链接到目标。
-       * 这才是「生成一份」的真正语义 —— 不是去重，而是造出第二份可独立启动的目录，
-       * 且与源共用同一份磁盘数据。
+       * ★ 多源互链（2026-12-21 用户要求「三服务器互为源」）：
+       *   不再区分「空目录整树 / 非空去重」两条分支，统一交给 mirrorTreeMultiSource：
+       *   · 目标缺失的相对路径 → 从第一个有该文件的源硬链接过来（聚合，空目录也适用）
+       *   · 目标已有的文件 → 全量 MD5 校验，与任一源内容相同才 replaceWithLink，
+       *     内容不同（渠道差异文件）原样保留，绝不覆盖
+       * 这样官服、B服、国际服任意一个都能当另外两个的源，而不是只认固定一个。
        */
-      const targetEmpty = await fsp.readdir(runtime.target).then((list) => list.length === 0).catch(() => true);
-      let result;
-      if (targetEmpty) {
-        emit({ phase: 'copy', processed: 0, total: 0, current: `正在把「${baseName}」整树硬链接过来…` });
-        result = await mirrorTreeByHardLink({
-          sourceRoot: baseRoot,
-          targetRoot: runtime.target,
-          signal,
-          onProgress: emit,
-        });
-      } else {
-        result = await linkTrees({
-          sourceRoot: baseRoot,
-          targetRoot: runtime.target,
-          mode: 'full',
-          signal,
-          onProgress: emit,
-        });
-      }
+      const result = await mirrorTreeMultiSource({
+        sources: sourceRoots,
+        targetRoot: runtime.target,
+        signal,
+        onProgress: emit,
+      });
       if (signal.cancelled) return { ok: false, cancelled: true };
 
       /*
@@ -12370,6 +12788,255 @@ globalThis.__hxlNeteaseWarmup = () => startNeteaseService(normalizeNeteaseBase()
   }
 
   /**
+   * 白银之城：以另一个渠道已装的客户端为源，按目标渠道官方清单逐文件生成独立运行时。
+   *
+   * 三个渠道的包体不是同一份东西（2026-12-13 实测）：
+   *   · 官服   build 20261209-101353-136，42.8GB 全量包（清单 1337 条）
+   *   · B服    build 20261128-235708-494，1.19GB 精简包（清单 234 条）
+   *   · 国际服 build 20261212-231229-972，独立 CDN（清单 2016 条）
+   *
+   * 2026-12-16 起不再按构建批次整树拒绝：以目标渠道官方清单（文件名 + 大小 + MD5）为真值，
+   * 源目录只提供与清单哈希相同的文件（硬链接复用），差异/缺失文件一律走目标渠道官方 CDN
+   * 下载，清单外文件移入备份目录并写备份清单。跨批次也能生成完整可启动的客户端。
+   */
+  async function prepareSilverRuntimeJob(game, input = {}) {
+    const server = (game.servers || []).find((item) => item.id === input?.serverId);
+    if (!server) throw new Error('没有找到这个服务器');
+    if (await pruneStaleRunning()) pushState(true);
+    if (running.has(game.id)) throw new Error('游戏正在运行，先结束进程再生成');
+
+    const silverPackages = require('./silver-packages');
+    const channel = String(server.channel || '');
+    const targetSnap = silverPackages.snapshotOf(channel);
+
+    const exeAt = (root) => {
+      if (!root) return '';
+      const exe = path.join(root, 'SilverPalaceClient.exe');
+      return targetExists(exe) ? exe : '';
+    };
+    const candidates = (game.servers || []).filter(
+      (item) =>
+        item.id !== server.id &&
+        String(item.channel || '') !== channel &&
+        item.root &&
+        !String(item.root).includes('VelaRuntimes') &&
+        exeAt(item.root)
+    );
+    if (!candidates.length) {
+      throw new Error(
+        '还没有另一个白银之城渠道的安装目录可以当源。请先装一个别的渠道（官服 / B服 / 国际服 都行），或在服务器管理里把已装的客户端指到对应那一行，再回来生成。'
+      );
+    }
+    /* 官服优先当源：内容最全，复用率最高 */
+    candidates.sort((a, b) => {
+      const rank = (x) => (x.channel === 'official' ? 0 : x.channel === 'bilibili' ? 1 : 2);
+      return rank(a) - rank(b);
+    });
+    const base = candidates[0];
+    const baseRoot = base.root;
+    const baseName = base.name || '另一个渠道';
+    const baseSnap = silverPackages.snapshotOf(base.channel);
+
+    const runtime = runtimePaths(baseRoot, 'silverpalace', channel, input?.runtimeRoot);
+    if (!runtime.sameDrive) {
+      throw new Error(`运行时目录必须和源客户端在同一个磁盘（${runtime.baseDrive}），请在设置里修改「运行时目录」`);
+    }
+    const normDir = (v) => path.resolve(String(v || '')).replace(/[\\/]+$/, '').toLowerCase();
+    const a = normDir(baseRoot);
+    const b = normDir(runtime.target);
+    if (a === b || a.startsWith(b + path.sep) || b.startsWith(a + path.sep)) {
+      throw new Error('运行时目录不能和源客户端是同一个目录，也不能互相嵌套，请换个「运行时目录」再试');
+    }
+
+    const buildSame = String(baseSnap.build) === String(targetSnap.build);
+    /*
+     * 2026-12-16：不再按构建批次整树拒绝。
+     * 改为以目标渠道官方清单（文件名 + 大小 + MD5）为真值逐文件判定：与清单相同的
+     * 文件优先从源客户端硬链接，差异/缺失文件走目标渠道官方 CDN 下载，清单外文件
+     * 移入备份目录再清理。即使两个渠道 build 不同，也只会复用真正字节一致的文件。
+     */
+    const crossBuildNote = buildSame
+      ? ''
+      : `跨批次生成：${baseSnap.label} ${baseSnap.build} → ${targetSnap.label} ${targetSnap.build}，` +
+        `将按${targetSnap.label}官方清单逐文件判定：同内容复用、差异或缺失走官方下载补齐`;
+
+    /* ── 估算分支：只读，不动任何文件 ── */
+    if (input?.estimate) {
+      const space = await estimateRuntimeSpace(baseRoot, runtime.target);
+      return {
+        ok: true,
+        estimate: true,
+        drive: space.drive,
+        freeBytes: space.freeBytes,
+        baseBytes: space.baseBytes,
+        copyBytes: 0,
+        copyFiles: 0,
+        partial: space.partial,
+        targetRoot: runtime.target,
+        baseName,
+        sourceChannel: baseSnap.channel,
+        sourceBuild: baseSnap.build,
+        targetBuild: targetSnap.build,
+        canGenerate: true,
+        crossBuild: !buildSame,
+        reason: crossBuildNote,
+        plan: null,
+      };
+    }
+
+    const jobId = String(input?.jobId || crypto.randomUUID());
+    const signal = createCancelSignal();
+    sophonJobs.set(jobId, signal);
+    beginBackgroundTask();
+    try {
+      const emit = (progress) => sendProgress('sophon:progress', jobId, progress);
+      emit({ phase: 'start', processed: 0, total: 0, current: `正在以「${baseName}」为源生成…` });
+
+      if (crossBuildNote) {
+        writeLaunchLog(`[silver] ${crossBuildNote}，目标 ${runtime.target}`);
+      }
+
+      /*
+       * 硬链接安全加固：写盘前先确认源目录 / 目标目录没有进程占用。
+       * 和蓝原那条链路用的是同一个守卫（WMI 按 exe 路径前缀 + tasklist 兜底）。
+       */
+      {
+        const hardlinkGuard = require('./hardlink-guard');
+        hardlinkGuard.assertNoGameRunning([baseRoot, runtime.target], '生成白银之城运行时');
+        if (launching.has(game.id)) {
+          throw new Error('这个游戏正在启动中，请等它启动完成或先关闭，再生成硬链接运行时。');
+        }
+      }
+
+      await fsp.mkdir(runtime.target, { recursive: true });
+      emit({ phase: 'copy', processed: 0, total: 0, current: `正在按${targetSnap.label}官方清单逐文件校验/补齐…` });
+
+      /*
+       * 逐文件对齐：目标渠道官方清单是唯一真值。
+       *   · 清单内同内容文件 → 优先从 baseRoot 硬链接（不重复占盘）；
+       *   · 差异/缺失 → 走目标渠道官方 CDN 下载（带 md5 校验与备份替换）；
+       *   · 清单外文件 → 移入备份目录并写备份清单；Saved 等可写目录受保护不删除。
+       */
+      const targetList = await silverPackages.fetchFileList(channel);
+      const manifest = (targetList.files || []).map((file) => ({
+        rel: String(file.file_path || ''),
+        size: Number(file.size) || 0,
+        md5: String(file.full_md5 || '').toLowerCase(),
+        url: file.url,
+      })).filter((item) => item.rel);
+      let syncResult = null;
+      try {
+        syncResult = await runtimeSync.syncRuntimeTree({
+          runtimeRoot: runtime.target,
+          manifest,
+          sourceRoots: [baseRoot],
+          downloadFile: (entry, tempPath) => silverPackages.downloadOne(entry, tempPath, {
+            nodes: targetSnap.cdnNodes,
+            timeout: 120000,
+          }),
+          onProgress: (progress) => {
+            if (progress.phase === 'sync') {
+              emit({
+                phase: 'copy',
+                processed: progress.processed || 0,
+                total: progress.total || 0,
+                current: progress.current || '',
+              });
+            } else if (progress.phase === 'cleanup') {
+              emit({ phase: 'overlay', processed: progress.deleted || 0, total: 0, current: progress.current || '' });
+            }
+          },
+          signal,
+        });
+      } catch (error) {
+        writeLaunchLog(`[silver] 逐文件同步异常：${error.message}`);
+        throw error;
+      }
+      if (signal.cancelled) return { ok: false, cancelled: true };
+      if (syncResult.failed && syncResult.failed.length) {
+        const sample = syncResult.failed.slice(0, 3).map((item) => `${item.rel}: ${item.message}`).join('；');
+        throw new Error(`白银之城运行时同步失败（${syncResult.failed.length} 个文件）：${sample}`);
+      }
+      /* stale 标记闭环（审计 B3）：逐文件同步完成，运行时已对齐，清掉标记 */
+      await runtimeState.clearRuntimeStale(runtime.target).catch(() => {});
+
+      const exe = exeAt(runtime.target);
+      if (!exe) throw new Error('逐文件同步完成，但目标目录里没有 SilverPalaceClient.exe');
+
+      /*
+       * 关键一步：把运行时「登记」到官方启动器认得的地方。
+       *
+       * 官方启动器判「这个渠道装没装」只看三份 conf（binding / app.conf /
+       * game.conf），完全不看目录里有没有游戏。硬链接运行时是花筱灵自己铺的，
+       * 这三份里都没有它 —— 于是用户看到主按钮是「获取」，点下去从零下 1.9GB。
+       * 这一步补完，官方启动器才会按「已安装」直接进游戏。
+       *
+       * 失败不影响运行时可用性（直启/已有绑定还能走），只记日志。
+       */
+      try {
+        const silverBinding = require('./silver-binding');
+        const bound = silverBinding.ensureSilverInstallBinding(channel, runtime.target, {
+          version: targetSnap.version,
+          onLog: (line) => writeLaunchLog(line),
+        });
+        if (bound.touched) {
+          writeLaunchLog(`[silver] 已把运行时登记给官方启动器（${bound.written.length} 份 conf）`);
+        }
+      } catch (error) {
+        writeLaunchLog(`[silver] 登记安装绑定失败（不影响运行时本身）：${error.message}`);
+      }
+
+      const files = Number(syncResult.kept + syncResult.linked + syncResult.downloaded + syncResult.protectedKept) || 0;
+      server.path = exe;
+      server.root = runtime.target;
+      server.originalRoot = baseRoot;
+      server.rootDir = runtime.target;
+      server.runtimeLinked = true;
+      server.incomplete = false;
+      server.unavailable = false;
+      server.packPath = '';
+      game.activeServerId = server.id;
+      game.target = exe;
+      game.workDir = runtime.target;
+      ensureServers(game);
+      /*
+       * 这里以前写的是 getStore().saveNow() —— createWindow 这层闭包里根本没有
+       * getStore，只有模块级的 store。护栏每次都在它之前抛错，所以这行从没被执行过；
+       * 放开强制生成之后立刻炸成 ReferenceError：目录已经铺好了，状态却没写回，
+       * 界面拿不到 path，看起来像「生成了但没用」。
+       */
+      await store.saveNow();
+      pushState(true);
+      emit({
+        phase: 'done',
+        processed: files,
+        total: files,
+        linked: syncResult.linked,
+        copied: 0,
+        downloaded: syncResult.downloaded,
+        bytesDone: 0,
+        totalBytes: 0,
+        current: '完成',
+      });
+      return {
+        ok: true,
+        total: files,
+        processed: files,
+        linked: syncResult.linked,
+        copied: 0,
+        downloaded: syncResult.downloaded,
+        deleted: syncResult.deleted,
+        skipped: syncResult.protectedKept,
+        channelFiles: syncResult,
+        kind: 'silver',
+      };
+    } finally {
+      endBackgroundTask();
+      sophonJobs.delete(jobId);
+    }
+  }
+
+  /**
    * 终末地走自己的链路（硬链接基础客户端 + 覆盖渠道差异包），不读 Sophon 清单。
    *
    * 以前这个函数只认米哈游三游，于是终末地服务器面板 / 切换引导里点
@@ -12603,6 +13270,8 @@ globalThis.__hxlNeteaseWarmup = () => startNeteaseService(normalizeNeteaseBase()
       });
       if (signal.cancelled) return { ok: false, cancelled: true };
       if (!ok) throw new Error('没有生成出运行时：这个目录里没找到 Arknights.exe，请确认选中的是明日方舟的安装目录');
+      /* stale 标记闭环（审计 B3）：重建完成，运行时已对齐，清掉标记 */
+      await runtimeState.clearRuntimeStale(runtime.target).catch(() => {});
       server.incomplete = false;
       game.activeServerId = server.id;
       game.target = server.path;
@@ -12945,17 +13614,159 @@ globalThis.__hxlNeteaseWarmup = () => startNeteaseService(normalizeNeteaseBase()
    * 所以这里触发整树重建是安全的、不会丢下载内容。
    * 标记文件本身保留（不删），免得 publicGame 一时认不出这是运行时目录而误标红。
    */
-  function invalidateRuntimesAfterUpdate(game) {
+  /** 运行时背后的源客户端目录（originalRoot / rootDir 里确实存在且不是运行时自身的那一个）。 */
+  function runtimeSourceRootOf(server, runtimeDir) {
+    const norm = (v) => path.resolve(String(v || '')).replace(/[\\/]+$/, '').toLowerCase();
+    for (const candidate of [server.originalRoot, server.rootDir]) {
+      const root = String(candidate || '').trim();
+      if (!root) continue;
+      if (norm(root) === norm(runtimeDir)) continue;
+      if (!fs.existsSync(root)) continue;
+      return root;
+    }
+    return '';
+  }
+
+  /**
+   * 更新后自动把某个硬链接运行时对齐到目标渠道官方清单（设置 hardlinkAutoSync 开启时）。
+   * 失败只写日志、保留 .hxl-runtime-stale.json 标记，下次仍可手动重新生成。
+   */
+  async function autoSyncRuntimeAfterUpdate(game, server, runtimeDir, sourceRoot) {
+    const key = String(game.builtinKey || '');
+    const channel = String(server.channel || '');
+    const label = server.name || channel || key;
+    let synced = null;
+    if (key === 'silverpalace') {
+      const silverPackages = require('./silver-packages');
+      const list = await silverPackages.fetchFileList(channel || 'official');
+      const manifest = (list.files || []).map((file) => ({
+        rel: String(file.file_path || ''),
+        size: Number(file.size) || 0,
+        md5: String(file.full_md5 || '').toLowerCase(),
+        url: file.url,
+      })).filter((item) => item.rel);
+      synced = await runtimeSync.syncRuntimeTree({
+        runtimeRoot: runtimeDir,
+        manifest,
+        sourceRoots: sourceRoot ? [sourceRoot] : [],
+        downloadFile: (entry, tempPath, ctx = {}) => silverPackages.downloadOne(entry, tempPath, {
+          nodes: silverPackages.snapshotOf(channel || 'official').cdnNodes,
+          /* 透传取消信号，让自动同步可以中断白银下载（审计 B5） */
+          signal: ctx.signal,
+        }),
+      });
+    } else if (key === 'wutheringwaves') {
+      synced = await runtimeSyncAdapters.syncKuroRuntime({
+        runtimeRoot: runtimeDir,
+        sourceRoot,
+        channel,
+      });
+    } else if (key === 'arknights') {
+      if (yostarPacks.isYostarChannel(channel)) {
+        synced = await runtimeSyncAdapters.syncYostarRuntime({
+          runtimeRoot: runtimeDir,
+          sourceRoot,
+          channel,
+        });
+      } else if (['official', 'bilibili', 'taiwan'].includes(channel)) {
+        synced = await runtimeSyncAdapters.syncArknightsCnRuntime({
+          runtimeRoot: runtimeDir,
+          sourceRoot,
+          channel,
+        });
+      }
+    } else if (key === 'azurpromilia') {
+      synced = await runtimeSyncAdapters.syncAzurRuntime({
+        runtimeRoot: runtimeDir,
+        sourceRoot,
+        channel,
+        log: (m) => writeLaunchLog(m),
+      });
+    } else if (key === 'endfield') {
+      // 终末地运行时 = 基础客户端整树硬链 + 渠道差异包；标记里的 base 已在上面清空，
+      // 这里直接走既有重建链（staging + rename，会保留 Persistent 已下资源）。
+      const rebuilt = await ensureEndfieldChannelRuntime(game, server, { allowRuntimeBase: true });
+      synced = {
+        ok: Boolean(rebuilt && rebuilt.ok !== false),
+        linked: (rebuilt && rebuilt.linked) || 0,
+        downloaded: 0,
+        deleted: 0,
+        failed: [],
+      };
+    }
+    if (!synced) return null;
+    writeLaunchLog(
+      `[runtime-sync] 更新后自动同步 ${key}/${label}：linked=${synced.linked || 0} ` +
+      `downloaded=${synced.downloaded || 0} deleted=${synced.deleted || 0} failed=${(synced.failed || []).length}`
+    );
+    if (synced.ok) await runtimeState.clearRuntimeStale(runtimeDir);
+    /*
+     * 白银之城：自动同步只对齐了文件，官方启动器的安装绑定还得补一次。
+     * 用户手动重建运行时那条链路里已经调过 ensureSilverInstallBinding，
+     * 但「本体更新后自动同步」不经过那里 —— 少了这一步，同步完文件之后
+     * 官方启动器仍然可能显示「获取」（例如运行时目录被搬过、或用户换过盘符）。
+     */
+    if (key === 'silverpalace' && synced.ok) {
+      try {
+        const silverBinding = require('./silver-binding');
+        const bound = silverBinding.ensureSilverInstallBinding(channel || 'official', runtimeDir, {
+          version: require('./silver-packages').snapshotOf(channel || 'official').version,
+          onLog: (line) => writeLaunchLog(line),
+        });
+        if (bound.touched) writeLaunchLog(`[silver] 自动同步后补写安装绑定（${bound.written.length} 份 conf）`);
+      } catch (error) {
+        writeLaunchLog(`[silver] 自动同步后补写安装绑定失败：${error.message}`);
+      }
+    }
+    return synced;
+  }
+
+  async function invalidateRuntimesAfterUpdate(game) {
+    const stamp = new Date().toISOString();
+    const autoSync = store?.data?.settings?.hardlinkAutoSync === true;
+    const pending = [];
     for (const server of game.servers || []) {
       for (const dir of [server.root, server.originalRoot]) {
         if (!dir) continue;
         if (!isEndfieldRuntimeDir(dir)) continue;
         const marker = readEndfieldRuntimeMarker(dir);
         if (marker && marker.base) {
-          writeEndfieldRuntimeMarker(dir, { ...marker, base: '', updatedAt: new Date().toISOString() });
+          writeEndfieldRuntimeMarker(dir, { ...marker, base: '', updatedAt: stamp });
+        }
+      }
+      const runtimeDir = String(server.root || '').trim();
+      if (runtimeDir && server.runtimeLinked === true && fs.existsSync(runtimeDir)) {
+        const sourceRoot = runtimeSourceRootOf(server, runtimeDir);
+        /* 审计 B6：先等标记落盘，再让同步去清除，避免刚写的标记被竞态删掉 */
+        await runtimeState.markRuntimeStale(runtimeDir, {
+          gameKey: game.builtinKey || '',
+          serverId: server.id || '',
+          channel: server.channel || '',
+          sourceRoot: sourceRoot || server.originalRoot || '',
+          sourceUpdatedAt: stamp,
+        }).catch(() => {});
+        if (autoSync) {
+          pending.push({ server, runtimeDir, sourceRoot });
         }
       }
     }
+    if (!pending.length) return;
+    // 串行执行：多个渠道运行时同时下载/写盘既抢带宽也容易互相占用文件
+    (async () => {
+      for (const item of pending) {
+        if (running.has(game.id)) {
+          writeLaunchLog(`[runtime-sync] ${game.builtinKey}/${item.server.name || ''} 正在运行，跳过自动同步`);
+          continue;
+        }
+        try {
+          await autoSyncRuntimeAfterUpdate(game, item.server, item.runtimeDir, item.sourceRoot);
+        } catch (error) {
+          writeLaunchLog(
+            `[runtime-sync] 更新后自动同步失败 ${game.builtinKey}/${item.server.name || item.server.channel || ''}：${error.message}`
+          );
+        }
+      }
+    })();
   }
 
   /*
@@ -13481,6 +14292,8 @@ globalThis.__hxlNeteaseWarmup = () => startNeteaseService(normalizeNeteaseBase()
     let detect = null;
     try {
       // probe 会把同款游戏的并发请求合成一次，用户连点标签也不会连扫两遍注册表
+      // force（用户点了「重新读取」）要真的重扫：先作废探测缓存，否则 detect 仍会命中旧结论
+      if (options.force) graphicsDetect.invalidate(game);
       detect = options.force
         ? await graphicsDetect.detect(Object.assign({}, game, { _force: true }))
         : await graphicsDetect.probe(game);
@@ -13797,603 +14610,6 @@ async function killGame(id) {
   }
   running.delete(id);
   pushState(true);
-}
-
-async function runLayoutProbe() {
-  // [PROBE] 发布前删除：HX_PROBE=1 时打印关键元素的实际位置，代替肉眼看截图。
-  const rect = (el) => {
-    if (!el) return null;
-    const r = el.getBoundingClientRect();
-    return {
-      x: Math.round(r.x),
-      y: Math.round(r.y),
-      w: Math.round(r.width),
-      h: Math.round(r.height),
-      cy: Math.round(r.y + r.height / 2),
-    };
-  };
-  const script = `(async () => {
-    const rect = ${rect.toString()};
-    const out = { viewport: { w: innerWidth, h: innerHeight } };
-    window.__navigate && window.__navigate('home');
-    const head = document.querySelector('.page-head');
-    const actions = document.querySelector('.page-head-actions');
-    out.home = {
-      head: rect(head),
-      actions: rect(actions),
-      firstBtn: rect(actions && actions.querySelector('.btn')),
-      view: rect(document.querySelector('.view')),
-    };
-    window.__navigate && window.__navigate('start');
-    const top = document.querySelector('.start-screen .start-top');
-    const brand = document.querySelector('.start-screen .start-brand');
-    const mark = document.querySelector('.start-screen .start-brand-mark');
-    const back = document.querySelector('.start-screen .chrome-back');
-    const closeBtn = document.querySelector('.start-screen .chrome-close');
-    out.start = {
-      top: rect(top),
-      brand: rect(brand),
-      mark: rect(mark),
-      back: rect(back),
-      close: rect(closeBtn),
-      topPadding: top ? getComputedStyle(top).padding : '',
-    };
-    window.__navigate && window.__navigate('home');
-    document.body.classList.remove('sidebar-collapsed');
-    const sidebar = document.querySelector('.sidebar');
-    const brandRow = document.querySelector('.sidebar .brand');
-    const brandMark = document.querySelector('.sidebar .brand-mark');
-    const brandName = document.querySelector('.sidebar .brand-name');
-    const navFirst = document.querySelector('.sidebar .nav-item');
-    const navFirstIcon = navFirst && navFirst.querySelector('.icon');
-    const navFirstSpan = navFirst && navFirst.querySelector('span');
-    const cs = (el) => (el ? getComputedStyle(el) : null);
-    out.sidebar = {
-      sidebar: rect(sidebar),
-      brand: rect(brandRow),
-      brandMark: rect(brandMark),
-      brandName: rect(brandName),
-      navFirst: rect(navFirst),
-      navIcon: rect(navFirstIcon),
-      navSpan: rect(navFirstSpan),
-      brandPad: brandRow ? cs(brandRow).padding : '',
-      brandGap: brandRow ? cs(brandRow).gap : '',
-      navItemPad: navFirst ? cs(navFirst).padding : '',
-      navGap: navFirst ? cs(navFirst).gap : '',
-      sidebarPad: sidebar ? cs(sidebar).padding : '',
-      markRadius: brandMark ? cs(brandMark).borderRadius : '',
-    };
-    window.__navigate && window.__navigate('start');
-    const gamesHead = document.querySelector('.start-screen .start-games-head');
-    const gamesStrong = gamesHead && gamesHead.querySelector('strong');
-    out.dock = {
-      head: rect(gamesHead),
-      strong: rect(gamesStrong),
-      headAlign: gamesHead ? cs(gamesHead).alignItems : '',
-    };
-    window.__navigate && window.__navigate('home');
-    await new Promise((resolve) => setTimeout(resolve, 1400));
-    const duo = document.querySelector('.char-duo');
-    const duoCards = [...document.querySelectorAll('.char-duo-card')];
-    out.duo = {
-      wrap: rect(duo),
-      cardHeight: duoCards[0] ? cs(duoCards[0]).height : '',
-      emMaxHeight: duoCards[0] ? cs(duoCards[0].querySelector('.char-duo-copy em')).maxHeight : '',
-      statMaxHeight: duoCards[0] ? cs(duoCards[0].querySelector('.char-duo-stat')).maxHeight : '',
-      cards: duoCards.map((card) => {
-        const statB = card.querySelector('.char-duo-stat b');
-        const statI = card.querySelector('.char-duo-stat i');
-        const img = card.querySelector('img');
-        return {
-          cls: card.className,
-          action: card.dataset.action || '',
-          game: card.dataset.game || '',
-          rect: rect(card),
-          stat: statB ? statB.textContent.trim() : '',
-          sub: statI ? statI.textContent.trim() : '',
-          imgLoaded: Boolean(img && img.complete && img.naturalWidth),
-          cursor: cs(card) ? cs(card).cursor : '',
-        };
-      }),
-    };
-    const sparxie = document.querySelector('.hero-sparxie');
-    const sparxieImg = sparxie ? sparxie.querySelector('img') : null;
-    out.hero = {
-      rect: rect(document.querySelector('.hero')),
-      sparxie: rect(sparxie),
-      sparxieOpacity: sparxie ? cs(sparxie).opacity : '',
-      sparxieLoaded: Boolean(sparxieImg && sparxieImg.complete && sparxieImg.naturalWidth),
-      contentRect: rect(document.querySelector('.hero-content')),
-    };
-    const sideChar = document.querySelector('.sidebar-char');
-    const sideCharImg = sideChar ? sideChar.querySelector('img') : null;
-    out.sideChar = {
-      rect: rect(sideChar),
-      opacity: sideChar ? cs(sideChar).opacity : '',
-      loaded: Boolean(sideCharImg && sideCharImg.complete && sideCharImg.naturalWidth),
-      display: sideChar ? cs(sideChar).display : '',
-      position: sideChar ? cs(sideChar).position : '',
-      width: sideChar ? cs(sideChar).width : '',
-      parent: sideChar && sideChar.parentElement ? sideChar.parentElement.className : '',
-      parentDisplay: sideChar && sideChar.parentElement ? cs(sideChar.parentElement).display : '',
-      parentPosition: sideChar && sideChar.parentElement ? cs(sideChar.parentElement).position : '',
-      bodyClass: document.body.className,
-    };
-    const order = [...document.querySelectorAll('.page > *')].map((el) => el.className || el.tagName);
-    out.homeOrder = order;
-    // ── 启动页小按钮与品牌 ──
-    window.__navigate && window.__navigate('start');
-    await new Promise((resolve) => setTimeout(resolve, 600));
-    // 只量「最后一个 .start-screen」：换游戏做动图过渡时会残留旧屏幕，
-    // 全量 querySelectorAll 会把过渡中 translate 到屏幕外的旧按钮也算进来
-    const liveScreen = [...document.querySelectorAll('.start-screen')].at(-1);
-    const stTop = liveScreen && liveScreen.querySelector('.start-top');
-    const stTools = liveScreen && liveScreen.querySelector('.start-video-tools');
-    const stToggles = liveScreen ? [...liveScreen.querySelectorAll('.start-video-toggle')] : [];
-    const stVideo = liveScreen && liveScreen.querySelector('video[data-start-video]');
-    const stBrand = liveScreen && liveScreen.querySelector('.start-brand');
-    const stMark = liveScreen && liveScreen.querySelector('.start-brand-mark');
-    const stSpan = stBrand && stBrand.querySelector('span');
-    const cs2 = (el) => (el ? getComputedStyle(el) : null);
-    out.startTools = {
-      top: rect(stTop),
-      tools: rect(stTools),
-      toolsDisplay: stTools ? cs2(stTools).display : '',
-      toolsPosition: stTools ? cs2(stTools).position : '',
-      toolsCount: stToggles.length,
-      toggles: stToggles.map((b) => ({ action: b.dataset.action || '', rect: rect(b), w: cs2(b).width, h: cs2(b).height, disabled: b.disabled, pos: cs2(b).position, parentCls: b.parentElement ? b.parentElement.className : '' })),
-      videoPresent: Boolean(stVideo),
-      videoSrc: stVideo ? String(stVideo.src).slice(0, 80) : '',
-      videoHidden: stVideo ? cs2(stVideo).display : '',
-      liveScreenCount: document.querySelectorAll('.start-screen').length,
-      toolsHtml: stTools ? String(stTools.outerHTML).slice(0, 300) : '',
-      allTools: [...document.querySelectorAll('.start-video-tools')].map((t) => ({
-        rect: rect(t),
-        pos: cs2(t).position,
-        transform: cs2(t).transform,
-        children: t.children.length,
-        childRects: [...t.children].map((c) => ({
-          rect: rect(c),
-          transform: cs2(c).transform,
-          offsetParent: c.offsetParent ? (c.offsetParent.className || c.offsetParent.tagName) : '',
-          inline: c.getAttribute('style') || '',
-          offsetTop: c.offsetTop,
-          offsetLeft: c.offsetLeft,
-          margin: cs2(c).margin,
-          top: cs2(c).top,
-          left: cs2(c).left,
-          position: cs2(c).position,
-        })),
-        parent: t.parentElement ? (t.parentElement.className || t.parentElement.tagName) : '',
-      })),
-    };
-    out.startBrand2 = {
-      brand: rect(stBrand),
-      mark: rect(stMark),
-      markSize: stMark ? cs2(stMark).width + 'x' + cs2(stMark).height : '',
-      spanFont: stSpan ? cs2(stSpan).fontSize : '',
-      spanRect: rect(stSpan),
-    };
-    // ── 启动页背景视频：为什么终末地/异环只剩静态图 ──
-    // 视频元素是透明的（opacity:0），只有 .video-ready 才淡入；
-    // 只要这个类没加上，用户看到的就是下面那张静态图。
-    const videoArt = liveScreen && liveScreen.querySelector('.start-art:not(.start-art-prev)');
-    const bgVideo = videoArt && videoArt.querySelector('video[data-start-video]');
-    const bgImg = videoArt && videoArt.querySelector('img[data-cover]');
-    out.startVideo = {
-      artCls: videoArt ? videoArt.className : '',
-      artKey: videoArt ? videoArt.dataset.artKey || '' : '',
-      videoPresent: Boolean(bgVideo),
-      videoSrc: bgVideo ? String(bgVideo.src || '').slice(0, 120) : '',
-      videoReadyState: bgVideo ? bgVideo.readyState : -1,
-      videoNetworkState: bgVideo ? bgVideo.networkState : -1,
-      videoPaused: bgVideo ? bgVideo.paused : null,
-      videoError: bgVideo && bgVideo.error ? bgVideo.error.code : 0,
-      videoOpacity: bgVideo ? cs2(bgVideo).opacity : '',
-      videoW: bgVideo ? cs2(bgVideo).width : '',
-      videoH: bgVideo ? cs2(bgVideo).height : '',
-      imgOpacity: bgImg ? cs2(bgImg).opacity : '',
-      imgLoaded: Boolean(bgImg && bgImg.complete && bgImg.naturalWidth),
-      imgSrc: bgImg ? String(bgImg.src || '').slice(0, 120) : '',
-      liveScreenCount: document.querySelectorAll('.start-screen').length,
-      artCount: document.querySelectorAll('.start-art').length,
-    };
-    // ── 换游戏场景：逐个点游戏缩略图，记录每次切换后的视频状态 ──
-    // 现象是「换过游戏之后只剩静态图」，所以必须真的点一次切换。
-    // 注意：每次点击都会触发 render()，整个 view 的 innerHTML 被换掉，
-    // 之前拿到的缩略图节点会脱离文档 —— 必须在循环里重新查询，
-    // 否则点的是已分离的节点，事件不会冒泡到 document，等于什么都没发生。
-    out.switchScenario = [];
-    const ids = [...document.querySelectorAll('.start-game-thumb')].map((b) => b.dataset.id || '');
-    for (const gid of ids) {
-      // 注意：这段脚本整体是一段模板字符串，里面不能再用反引号和模板占位符
-      const thumb = document.querySelector('.start-game-thumb[data-id="' + gid + '"]');
-      if (!thumb) {
-        out.switchScenario.push({ id: gid, step: 'thumb-missing' });
-        continue;
-      }
-      thumb.click();
-      await new Promise((resolve) => setTimeout(resolve, 2400));
-      const screen2 = [...document.querySelectorAll('.start-screen')].at(-1);
-      const art2 = screen2 && screen2.querySelector('.start-art:not(.start-art-prev)');
-      const v2 = art2 && art2.querySelector('video[data-start-video]');
-      const i2 = art2 && art2.querySelector('img[data-cover]');
-      out.switchScenario.push({
-        id: gid,
-        artCls: art2 ? art2.className : '',
-        videoPresent: Boolean(v2),
-        videoReadyState: v2 ? v2.readyState : -1,
-        videoError: v2 && v2.error ? v2.error.code : 0,
-        videoPaused: v2 ? v2.paused : null,
-        videoOpacity: v2 ? cs2(v2).opacity : '',
-        videoSrc: v2 ? String(v2.src || '').slice(-40) : '',
-        imgOpacity: i2 ? cs2(i2).opacity : '',
-        imgLoaded: Boolean(i2 && i2.complete && i2.naturalWidth),
-        artCount: document.querySelectorAll('.start-art').length,
-        liveScreenCount: document.querySelectorAll('.start-screen').length,
-        prevArtCount: document.querySelectorAll('.start-art-prev').length,
-      });
-    }
-    // ── 启动页 mini 播放器：位置与可点性 ──
-    const mini = document.querySelector('#mini-player');
-    const chipCopy = document.querySelector('#mini-player .mini-chip-copy');
-    const chipCover = document.querySelector('#mini-player .mini-chip-cover');
-    const atChip = chipCopy ? document.elementFromPoint(
-      chipCopy.getBoundingClientRect().left + chipCopy.getBoundingClientRect().width / 2,
-      chipCopy.getBoundingClientRect().top + chipCopy.getBoundingClientRect().height / 2
-    ) : null;
-    out.miniStart = {
-      exists: Boolean(mini),
-      hidden: mini ? mini.hidden : null,
-      cls: mini ? mini.className : '',
-      display: mini ? cs2(mini).display : '',
-      zIndex: mini ? cs2(mini).zIndex : '',
-      chipCopy: rect(chipCopy),
-      chipCover: rect(chipCover),
-      chipCopyAction: chipCopy ? chipCopy.dataset.action : '',
-      chipCoverAction: chipCover ? chipCover.dataset.action : '',
-      topAtChip: atChip ? atChip.tagName + '.' + atChip.className + '[' + (atChip.dataset.action || '') + ']' : '',
-    };
-    // ── 侧栏展开与收起几何 ──
-    window.__navigate && window.__navigate('home');
-    await new Promise((resolve) => setTimeout(resolve, 500));
-    const side = document.querySelector('.sidebar');
-    const navs = [...document.querySelectorAll('.sidebar .nav-item')];
-    const navsInfo = () => navs.map((n) => {
-      const r = n.getBoundingClientRect();
-      const icon = n.querySelector('.icon');
-      return {
-        cls: n.className,
-        text: (n.textContent || '').trim().slice(0, 8),
-        y: Math.round(r.y),
-        h: Math.round(r.height),
-        cy: Math.round(r.y + r.height / 2),
-        iconCy: icon ? Math.round(icon.getBoundingClientRect().y + icon.getBoundingClientRect().height / 2) : -1,
-        gap: cs2(n).gap,
-        pad: cs2(n).padding,
-      };
-    });
-    out.sideExpanded = {
-      sidebar: rect(side),
-      navCount: navs.length,
-      navs: navsInfo(),
-      navGap: navs[0] ? cs2(navs[0]).gap : '',
-    };
-    document.body.classList.add('sidebar-collapsed');
-    await new Promise((resolve) => setTimeout(resolve, 300));
-    out.sideCollapsed = {
-      sidebar: rect(side),
-      navs: navsInfo(),
-      navGap: navs[0] ? cs2(navs[0]).gap : '',
-      bodyClass: document.body.className,
-    };
-    document.body.classList.remove('sidebar-collapsed');
-    return out;
-  })()`;
-  try {
-    const result = await win.webContents.executeJavaScript(script, true);
-    console.log('PROBE ' + JSON.stringify(result, null, 2));
-  } catch (error) {
-    console.error('probe failed:', error);
-  }
-  quitting = true;
-  app.quit();
-}
-
-async function runCapture() {
-  const shotsDir = path.join(ROOT, 'shots');
-  await fsp.mkdir(shotsDir, { recursive: true });
-  const pages = ['home', 'library', 'gacha', 'downloads', 'song', 'news', 'announcements', 'settings'];
-  for (const page of pages) {
-    try {
-      const navResult = await win.webContents.executeJavaScript(
-        `(() => { try { window.__navigate && window.__navigate('${page}'); return 'ok'; } catch (error) { return String(error && error.stack || error); } })()`
-      );
-      if (navResult !== 'ok') console.error(`navigate ${page}:`, navResult);
-      await new Promise((resolve) =>
-        setTimeout(
-          resolve,
-          page === 'gacha' ? 2200 : page === 'announcements' || page === 'song' ? 3200 : 650
-        )
-      );
-      const image = await win.webContents.capturePage();
-      await fsp.writeFile(path.join(shotsDir, `${page}.png`), image.toPNG());
-      console.log(`captured ${page}`);
-    } catch (error) {
-      console.error(`capture ${page} failed:`, error);
-    }
-  }
-
-  try {
-    await win.webContents.executeJavaScript(`window.__navigate('home')`);
-    await new Promise((resolve) => setTimeout(resolve, 500));
-    await win.webContents.executeJavaScript(
-      `document.querySelector('#home-stats')?.scrollIntoView({ block: 'start' })`
-    );
-    await new Promise((resolve) => setTimeout(resolve, 700));
-    const statsImage = await win.webContents.capturePage();
-    await fsp.writeFile(path.join(shotsDir, 'home-stats.png'), statsImage.toPNG());
-    console.log('captured home-stats');
-  } catch (error) {
-    console.error('capture home-stats failed:', error);
-  }
-
-  try {
-    await win.webContents.executeJavaScript(`window.__navigate('servers')`);
-    await new Promise((resolve) => setTimeout(resolve, 500));
-    await win.webContents.executeJavaScript(
-      `document.querySelector('[data-action="add-server"]')?.click()`
-    );
-    await new Promise((resolve) => setTimeout(resolve, 450));
-    const modal = await win.webContents.capturePage();
-    await fsp.writeFile(path.join(shotsDir, 'server-modal.png'), modal.toPNG());
-    console.log('captured server-modal');
-    await win.webContents.executeJavaScript(`document.querySelector('[data-close]')?.click()`);
-    await new Promise((resolve) => setTimeout(resolve, 300));
-    await win.webContents.executeJavaScript(
-      `document.querySelector('[data-action="link-servers"]')?.click()`
-    );
-    await new Promise((resolve) => setTimeout(resolve, 450));
-    const linkModal = await win.webContents.capturePage();
-    await fsp.writeFile(path.join(shotsDir, 'link-modal.png'), linkModal.toPNG());
-    console.log('captured link-modal');
-
-    // 音效设置弹窗
-    await win.webContents.executeJavaScript(`document.querySelector('[data-close]')?.click()`);
-    await new Promise((resolve) => setTimeout(resolve, 250));
-    await win.webContents.executeJavaScript(
-      `document.querySelector('[data-action="open-audio-fx"]')?.click()`
-    );
-    await new Promise((resolve) => setTimeout(resolve, 420));
-    const fxModal = await win.webContents.capturePage();
-    await fsp.writeFile(path.join(shotsDir, 'audio-fx.png'), fxModal.toPNG());
-    console.log('captured audio-fx');
-
-    // 启动页（主界面胶囊 + 右下角操作区）
-    for (const [id, name] of [
-      ['builtin-genshin', 'start-genshin'],
-      ['builtin-endfield', 'start-endfield'],
-    ]) {
-      const ok = await win.webContents.executeJavaScript(`
-        (() => {
-          if (typeof window.__startGame === 'function') {
-            window.__startGame(${JSON.stringify(id)});
-          } else {
-            const g = (window.__state && window.__state().games || []).find(x => x.id === ${JSON.stringify(id)});
-            if (!g) return 'missing';
-            window.__navigate('start');
-            document.querySelector('[data-action="start-select"][data-id="' + ${JSON.stringify(id)} + '"]')?.click();
-          }
-          return 'ok';
-        })()
-      `);
-      if (ok !== 'ok') { console.error('start ' + id + ': ' + ok); continue; }
-      await new Promise((resolve) => setTimeout(resolve, 1400));
-      const shot = await win.webContents.capturePage();
-      await fsp.writeFile(path.join(shotsDir, name + '.png'), shot.toPNG());
-      console.log('captured ' + name);
-    }
-
-    // 抽卡：终末地 / 异环 两个新数据源的概览
-    await win.webContents.executeJavaScript(`window.__navigate('gacha')`);
-    await new Promise((resolve) => setTimeout(resolve, 1600));
-    for (const key of ['endfield', 'neverness']) {
-      const ok = await win.webContents.executeJavaScript(`
-        (() => {
-          const tab = document.querySelector('[data-action="gacha-game"][data-value="${key}"]');
-          if (!tab) return 'missing';
-          tab.click();
-          return 'ok';
-        })()
-      `);
-      if (ok !== 'ok') {
-        console.error(`gacha ${key}: ${ok}`);
-        continue;
-      }
-      await new Promise((resolve) => setTimeout(resolve, 700));
-      const shot = await win.webContents.capturePage();
-      await fsp.writeFile(path.join(shotsDir, `gacha-${key}.png`), shot.toPNG());
-      console.log(`captured gacha-${key}`);
-    }
-
-    // 卡池统计 / 最近获得 两个子页（用终末地数据，垫数上限不同能看出差异）
-    await win.webContents.executeJavaScript(`window.__navigate('gacha')`);
-    await new Promise((resolve) => setTimeout(resolve, 900));
-    await win.webContents.executeJavaScript(
-      `document.querySelector('[data-action="gacha-game"][data-value="endfield"]')?.click()`
-    );
-    await new Promise((resolve) => setTimeout(resolve, 500));
-    for (const [tab, name] of [
-      ['banners', 'gacha-banners'],
-      ['recent', 'gacha-recent'],
-    ]) {
-      const ok = await win.webContents.executeJavaScript(`
-        (() => {
-          const button = document.querySelector('[data-action="gacha-tab"][data-value="${tab}"]');
-          if (!button) return 'missing';
-          button.click();
-          return 'ok';
-        })()
-      `);
-      if (ok !== 'ok') {
-        console.error(`gacha tab ${tab}: ${ok}`);
-        continue;
-      }
-      await new Promise((resolve) => setTimeout(resolve, 500));
-      const shot = await win.webContents.capturePage();
-      await fsp.writeFile(path.join(shotsDir, `${name}.png`), shot.toPNG());
-      console.log(`captured ${name}`);
-    }
-    await win.webContents.executeJavaScript(
-      `document.querySelector('[data-action="gacha-tab"][data-value="overview"]')?.click()`
-    );
-    await new Promise((resolve) => setTimeout(resolve, 400));
-
-    // 导入弹窗
-    await win.webContents.executeJavaScript(`document.querySelector('[data-action="import-gacha"]')?.click()`);
-    await new Promise((resolve) => setTimeout(resolve, 500));
-    const importShot = await win.webContents.capturePage();
-    await fsp.writeFile(path.join(shotsDir, 'gacha-import.png'), importShot.toPNG());
-    console.log('captured gacha-import');
-    await win.webContents.executeJavaScript(`document.querySelector('[data-close]')?.click()`);
-    await new Promise((resolve) => setTimeout(resolve, 300));
-
-    // 同步弹窗
-    await win.webContents.executeJavaScript(`document.querySelector('[data-action="sync-gacha"]')?.click()`);
-    await new Promise((resolve) => setTimeout(resolve, 500));
-    const syncShot = await win.webContents.capturePage();
-    await fsp.writeFile(path.join(shotsDir, 'gacha-sync.png'), syncShot.toPNG());
-    console.log('captured gacha-sync');
-    await win.webContents.executeJavaScript(`document.querySelector('[data-close]')?.click()`);
-    await new Promise((resolve) => setTimeout(resolve, 300));
-
-    // 迷你播放器：展开形态
-    await win.webContents.executeJavaScript(`
-      (() => {
-        const mini = document.querySelector('#mini-player');
-        if (!mini) return 'no mini';
-        mini.hidden = false;
-        mini.classList.remove('is-ball');
-        return 'ok';
-      })()
-    `);
-    await new Promise((resolve) => setTimeout(resolve, 700));
-    const miniPanelShot = await win.webContents.capturePage();
-    await fsp.writeFile(path.join(shotsDir, 'mini-expanded-shot.png'), miniPanelShot.toPNG());
-    console.log('captured mini-expanded');
-    await win.webContents.executeJavaScript(`
-      document.querySelector('#mini-player')?.classList.add('is-ball')
-    `);
-
-    // 抽卡：五款游戏逐个切换，确认都能正常渲染
-    await win.webContents.executeJavaScript(`window.__navigate('gacha')`);
-    await new Promise((resolve) => setTimeout(resolve, 2200));
-    const gachaResults = [];
-    for (const key of ['genshin', 'starrail', 'zzz', 'endfield', 'neverness']) {
-      const state = await win.webContents.executeJavaScript(`
-        (() => {
-          const tab = document.querySelector('[data-action="gacha-game"][data-value="' + ${JSON.stringify(key)} + '"]');
-          if (!tab) return JSON.stringify({ key: ${JSON.stringify(key)}, present: false });
-          tab.click();
-          const content = document.querySelector('.gacha-content');
-          const err = document.querySelector('.empty h3');
-          return JSON.stringify({
-            key: ${JSON.stringify(key)},
-            present: true,
-            hasContent: Boolean(content),
-            htmlLength: content ? content.innerHTML.length : 0,
-            kpi: document.querySelectorAll('.gacha-kpi').length,
-            banners: document.querySelectorAll('.gacha-pity-row').length,
-            error: err ? err.textContent : '',
-          });
-        })()
-      `);
-      gachaResults.push(state);
-      await new Promise((resolve) => setTimeout(resolve, 900));
-      const shot = await win.webContents.capturePage();
-      await fsp.writeFile(path.join(shotsDir, 'gacha-' + key + '.png'), shot.toPNG());
-    }
-    console.log('GACHA_SWEEP ' + gachaResults.join(' | '));
-
-    // 点歌台榜单面板
-    await win.webContents.executeJavaScript(`window.__navigate('song')`);
-    await new Promise((resolve) => setTimeout(resolve, 900));
-    await win.webContents.executeJavaScript(`
-      (() => {
-        const btn = document.querySelector('[data-action="chart-platform"][data-value="kugou"]');
-        if (btn) btn.click();
-        return 'ok';
-      })()
-    `);
-    await new Promise((resolve) => setTimeout(resolve, 2600));
-    await win.webContents.executeJavaScript(`
-      (() => {
-        const first = document.querySelector('[data-action="chart-open"]');
-        if (first) first.click();
-        return 'ok';
-      })()
-    `);
-    await new Promise((resolve) => setTimeout(resolve, 2600));
-    await win.webContents.executeJavaScript(`
-      document.querySelector('.song-charts')?.scrollIntoView({ block: 'start' })
-    `);
-    await new Promise((resolve) => setTimeout(resolve, 700));
-    const chartShot = await win.webContents.capturePage();
-    await fsp.writeFile(path.join(shotsDir, 'chart-shot.png'), chartShot.toPNG());
-    console.log('captured song-charts');
-
-
-    // 动态页底部的官方公告区
-    await win.webContents.executeJavaScript(`window.__navigate('news')`);
-    await new Promise((resolve) => setTimeout(resolve, 3200));
-    await win.webContents.executeJavaScript(`
-      document.querySelector('.news-notices')?.scrollIntoView({ block: 'start' })
-    `);
-    await new Promise((resolve) => setTimeout(resolve, 700));
-    const noticeShot = await win.webContents.capturePage();
-    await fsp.writeFile(path.join(shotsDir, 'news-notices-shot.png'), noticeShot.toPNG());
-    console.log('captured news-notices');
-
-    // 迷你播放器外观（强制显示，仅用于截图）
-    await win.webContents.executeJavaScript(`document.querySelector('[data-close]')?.click()`);
-    await new Promise((resolve) => setTimeout(resolve, 250));
-    await win.webContents.executeJavaScript(`
-      (() => {
-        const mini = document.querySelector('#mini-player');
-        if (!mini) return 'no mini';
-        mini.hidden = false;
-        const title = document.querySelector('#mini-title');
-        const artist = document.querySelector('#mini-artist');
-        if (title) title.textContent = '夜航星';
-        if (artist) artist.textContent = '不才';
-        const range = document.querySelector('#mini-volume');
-        if (range) range.value = '80';
-        return 'ok';
-      })()
-    `);
-    await new Promise((resolve) => setTimeout(resolve, 420));
-    const miniShot = await win.webContents.capturePage();
-    await fsp.writeFile(path.join(shotsDir, 'mini-player.png'), miniShot.toPNG());
-    console.log('captured mini-player');
-
-    if (process.env.HX_LINK_RUN === '1') {
-      await win.webContents.executeJavaScript(`document.querySelector('#link-start')?.click()`);
-      await new Promise((resolve) => setTimeout(resolve, 2600));
-      const done = await win.webContents.capturePage();
-      await fsp.writeFile(path.join(shotsDir, 'link-done.png'), done.toPNG());
-      const text = await win.webContents.executeJavaScript(
-        `JSON.stringify({ phase: document.querySelector('#link-phase')?.textContent, saved: document.querySelector('#link-saved')?.textContent, current: document.querySelector('#link-current')?.textContent })`
-      );
-      console.log('link ui:', text);
-    }
-  } catch (error) {
-    console.error('capture modal failed:', error);
-  }
-
-  setTimeout(() => {
-    quitting = true;
-    app.quit();
-  }, 400);
 }
 
 let endfieldGachaWatcher = null;
@@ -14942,7 +15158,6 @@ function reportAutoCheckFailure(status) {
 
 async function autoCheckLauncherUpdate() {
   if (!store?.data?.settings?.autoCheckUpdate) return;
-  if (process.env.HX_CAPTURE === '1' || process.env.HX_SMOKE === '1') return;
   try {
     const status = await performUpdateCheck({ push: true });
     reportAutoCheckFailure(status);
@@ -15170,7 +15385,7 @@ app.whenReady().then(async () => {
    * fire-and-forget，show 在 ready-to-show 里），所以可以安全地提到最前面。
    * 别把它挪回后面：挪回去黑屏就回来。
    */
-  if (process.env.HX_CAPTURE !== '1') createSplashWindow();
+  createSplashWindow();
   // 便携模式：Chromium 缓存也放进启动器目录（必须在 ready 之后设置）
   if (portableData && !process.env.HX_USER_DATA) {
     try {
@@ -15272,6 +15487,20 @@ app.whenReady().then(async () => {
   }, 20 * 1000).unref?.();
   const previousUiRevision = store.data.settings?.uiRevision;
   store.data.settings = { ...defaultSettings(), ...(store.data.settings || {}) };
+  /*
+   * 2026-12-21 用户要求：去掉游戏页开关，游戏页默认显示。
+   * 上面是浅合并 —— 老配置里的 codex.enabled:false 会原样保留下来。
+   * 这里做一次性迁移：把 enabled 强制掰回 true 并记脏，让旧用户也不再被关在门外；
+   * 若 codex 缺失或不是对象（手改坏），补一份默认结构。
+   * 只动 enabled，不动 game / uid / dataVersion 等偏好。
+   */
+  if (!store.data.settings.codex || typeof store.data.settings.codex !== 'object' || Array.isArray(store.data.settings.codex)) {
+    store.data.settings.codex = defaultSettings().codex;
+    bootStoreDirty = true;
+  } else if (store.data.settings.codex.enabled !== true) {
+    store.data.settings.codex.enabled = true;
+    bootStoreDirty = true;
+  }
   // 代理要在任何联网动作之前生效（更新检查、封面、公告都在后面）
   await applyProxySettings();
   // 限速同样要在启动时就装上：开机自动检查更新那次下载也会受它约束
@@ -15390,9 +15619,7 @@ app.whenReady().then(async () => {
     !currentElevation() &&
     // 用「最近刚拒过」代替「曾经拒过」：这是本次修复的核心，
     // 永久布尔会把用户永远锁在普通权限里。
-    !recentlyDeclined &&
-    process.env.HX_CAPTURE !== '1' &&
-    process.env.HX_SMOKE !== '1'
+    !recentlyDeclined
   ) {
     // 提权重启会换进程，脏数据必须先落盘，否则这一轮迁移等于白做
     if (bootStoreDirty) await store.saveNow().catch(() => {});
@@ -15578,156 +15805,14 @@ app.whenReady().then(async () => {
     refreshNteAccount().catch(() => {});
   }, 30 * 1000);
   /* installTray() 已经在创建窗口时提前调用过了（IPC 注册需要拿到真实 tray） */
-  if (process.env.KUGOU_COOKIE_DUMP === '1') {
-    setTimeout(async () => {
-      try {
-        const dump = await new Promise((resolve) => {
-          const w = new BrowserWindow({
-            width: 900,
-            height: 700,
-            show: false,
-            webPreferences: { partition: 'persist:kugou-dump', contextIsolation: true, sandbox: true },
-          });
-          w.loadURL('https://www.kugou.com/');
-          w.webContents.once('did-finish-load', async () => {
-            await new Promise((r) => setTimeout(r, 3000));
-            const cookies = await w.webContents.session.cookies.get({});
-            const domains = [...new Set(cookies.map((c) => c.domain))];
-            const payload = ({
-              count: cookies.length,
-              domains,
-              names: cookies.map((c) => c.name).sort(),
-              sample: cookies.filter((c) => /u|t|token|kugoo|kg/i.test(c.name)).map((c) => ({ name: c.name, domain: c.domain, valueLen: String(c.value || '').length })),
-            });
-            try { fs.writeFileSync(path.join(app.getPath('userData'), 'kugou-cookies.json'), JSON.stringify(payload, null, 1), 'utf8'); } catch {}
-            w.destroy();
-            resolve(true);
-          });
-        });
-        void dump;
-      } catch (error) {
-        console.error('kugou dump failed:', error);
-      }
-      setTimeout(() => { quitting = true; app.quit(); }, 500);
-    }, 2000);
-  }
 
-  if (process.env.HX_REMOVE_UI_TEST === '1') {
-    setTimeout(async () => {
-      try {
-        await win.webContents.executeJavaScript(`window.__navigate && window.__navigate('library')`);
-        const id = await win.webContents.executeJavaScript(`
-          window.launcher.games.add({
-            name: 'DeleteMeTest',
-            target: 'C:\\\\Windows\\\\System32\\\\notepad.exe',
-            subtitle: '', description: '', version: '', tags: [], args: '', workDir: '', cover: '', accent: '#e8435a'
-          }).then((game) => game.id)
-        `);
-        await new Promise((resolve) => setTimeout(resolve, 500));
-        const before = await win.webContents.executeJavaScript(`document.querySelectorAll('.game-card').length`);
-        await win.webContents.executeJavaScript(`openGameModal(${JSON.stringify(id)})`);
-        await new Promise((resolve) => setTimeout(resolve, 300));
-        const modalText = await win.webContents.executeJavaScript(
-          `document.querySelector('.modal')?.innerText.slice(0, 500)`
-        );
-        await win.webContents.executeJavaScript(
-          `document.querySelector('[data-action="delete-game"]')?.click()`
-        );
-        await new Promise((resolve) => setTimeout(resolve, 300));
-        const confirm = await win.webContents.executeJavaScript(
-          `document.querySelector('#confirm-yes')?.innerText`
-        );
-        await win.webContents.executeJavaScript(`document.querySelector('#confirm-yes')?.click()`);
-        await new Promise((resolve) => setTimeout(resolve, 800));
-        const after = await win.webContents.executeJavaScript(`document.querySelectorAll('.game-card').length`);
-        const message = await win.webContents.executeJavaScript(
-          `document.querySelector('#form-error')?.textContent || ''`
-        );
-        console.log('REMOVE_UI_TEST', JSON.stringify({ id, before, after, confirm, message, modalText }));
-      } catch (error) {
-        console.error('REMOVE_UI_TEST_ERROR', error);
-      } finally {
-        setTimeout(() => {
-          quitting = true;
-          app.quit();
-        }, 300);
-      }
-    }, 2500);
-  }
-  if (process.env.HX_LAUNCH_TEST === '1') {
-    setTimeout(async () => {
-      try {
-        const game = {
-          id: 'test-notepad',
-          name: 'Notepad Test',
-          subtitle: '',
-          description: '',
-          version: '',
-          tags: [],
-          target: path.join(process.env.WINDIR || 'C:\\Windows', 'System32', 'notepad.exe'),
-          args: '',
-          workDir: '',
-          cover: '',
-          accent: '#e8435a',
-          favorite: false,
-          builtin: false,
-          demo: false,
-          servers: [],
-          activeServerId: null,
-          createdAt: new Date().toISOString(),
-          lastPlayed: null,
-          launchCount: 0,
-          playSeconds: 0,
-        };
-        ensureServers(game);
-        store.data.games.push(game);
-        await store.saveNow();
-        pushState(true);
-        const result = await win.webContents.executeJavaScript(
-          `window.launcher.games.launch('test-notepad')`
-        );
-        console.log('LAUNCH_TEST_RESULT', JSON.stringify(result));
-        await new Promise((resolve) => setTimeout(resolve, 4500));
-        console.log('LAUNCH_TEST_RUNNING', running.size);
-        await win.webContents.executeJavaScript(`window.launcher.games.stop('test-notepad')`);
-      } catch (error) {
-        console.error('LAUNCH_TEST_ERROR', error);
-      } finally {
-        quitting = true;
-        app.quit();
-      }
-    }, 2500);
-  }
   applyLoginItem(store.data.settings);
-  if (process.env.HX_ENDFIELD_TEST === '1') {
-    setTimeout(async () => {
-      try {
-        const game = store.data.games.find((item) => item.builtinKey === 'endfield');
-        const server = game?.servers.find((item) => item.channel === 'global');
-        console.log('ENDFIELD_TEST_BEFORE', JSON.stringify({ game: game?.target, server: server?.path }));
-        const result = await win.webContents.executeJavaScript(
-          `window.launcher.servers.prepareEndfield(${JSON.stringify({
-            gameId: game?.id,
-            serverId: server?.id,
-          })})`
-        );
-        console.log('ENDFIELD_TEST_RESULT', JSON.stringify(result));
-        const after = store.data.games.find((item) => item.builtinKey === 'endfield');
-        console.log('ENDFIELD_TEST_AFTER', JSON.stringify({ target: after?.target, active: after?.activeServerId }));
-      } catch (error) {
-        console.error('ENDFIELD_TEST_ERROR', error);
-      } finally {
-        quitting = true;
-        app.quit();
-      }
-    }, 3500);
-  }
   // 官网自动同步：每 6 小时扫一轮。
   // 注意：轮询定时器必须「无条件注册」，不能和「距上次同步是否超过 6h」的判断写进同一个 if。
   // 旧代码把 setInterval 也塞在那个判断里，导致「6h 内重新打开启动器」时定时器根本没建起来，
   // 于是一整天都不自动同步——用户说的「重开也不获取」就是这个 bug。
   // 现在：定时器常驻；首轮是否立即跑，才用 6h 阈值去抖（避免频繁开关启动器反复打官网）。
-  if (process.env.HX_CAPTURE !== '1' && store.data.settings.autoSyncOfficial !== false) {
+  if (store.data.settings.autoSyncOfficial !== false) {
     if (Date.now() - (store.data.lastOfficialSync || 0) > 6 * 60 * 60 * 1000) {
       setTimeout(() => {
         syncAllOfficial().catch((error) => console.warn('自动同步官网失败：', error.message));
@@ -15754,19 +15839,17 @@ app.whenReady().then(async () => {
    * 为什么要等 8 秒：全盘 stat 上万个文件要几秒，虽然不阻塞主线程（异步 IO），
    * 但会抢磁盘 IO，和启动时的资源扫描打架。等启动稳下来再做。
    */
-  if (process.env.HX_CAPTURE !== '1' && process.env.HX_SMOKE !== '1') {
-    setTimeout(() => {
-      const efGame = (store?.data?.games || []).find((g) => g.builtinKey === 'endfield');
-      if (!efGame) return;
-      backfillGameFileDb(efGame)
-        .then((r) => {
-          if (r.channels) writeLaunchLog('[endfield] 记账补齐完成：' + r.channels + ' 个渠道 / ' + r.files + ' 个文件');
-        })
-        .catch((error) => {
-          writeLaunchLog('[endfield] 记账补齐异常（不影响启动）：' + (error && error.message));
-        });
-    }, 8000);
-  }
+  setTimeout(() => {
+    const efGame = (store?.data?.games || []).find((g) => g.builtinKey === 'endfield');
+    if (!efGame) return;
+    backfillGameFileDb(efGame)
+      .then((r) => {
+        if (r.channels) writeLaunchLog('[endfield] 记账补齐完成：' + r.channels + ' 个渠道 / ' + r.files + ' 个文件');
+      })
+      .catch((error) => {
+        writeLaunchLog('[endfield] 记账补齐异常（不影响启动）：' + (error && error.message));
+      });
+  }, 8000);
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
@@ -15818,7 +15901,8 @@ app.on('before-quit', () => {
   if (win && !win.isDestroyed()) win.removeAllListeners('close');
 });
 
-app.on('window-all-closed', () => {
+app.on('window-all-closed', (event) => {
+  console.error('[HXL-DIAG] window-all-closed, closeAction=' + (store?.data?.settings?.closeAction));
   /*
    * 窗口真的没了才走到这里（「收进托盘」只是 hide，窗口还在）。
    * 判断用 closeAction：它和 closeToTray 由同一处写入，但语义更直接 ——

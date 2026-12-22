@@ -54,7 +54,14 @@ const GAMES = {
   zzz: {
     key: 'zzz',
     name: '绝区零',
-    listPath: '/event/game_record_zzz/api/zzz/index',
+    /*
+     * ★ 2026-12-18 修「我的角色只有 1 个」：
+     *   /zzz/index 的 avatar_list 只返回**展柜**（is_chosen 的那 1 个角色），
+     *   而 stats.avatar_num 明明是 43。实测 /zzz/avatar/basic 返回全部 43 个，
+     *   字段结构与 index 的 avatar_list 完全相同（id/level/name_mi18n/...），
+     *   normZzz 可直接复用。切到 basic 才能读到全量角色。
+     */
+    listPath: '/event/game_record_zzz/api/zzz/avatar/basic',
     listMethod: 'GET',
     detailPath: '',
     needsDetail: false,
@@ -223,6 +230,29 @@ function cachePath(userData) {
   return path.join(userData, CACHE_FILE);
 }
 
+/** 缓存区分登录账号；同一账号重新登录仍复用，彼此凭据隔离。 */
+function cacheIdentity(options) {
+  const providerId = options.providerId || 'miyoushe';
+  if (options.accountId) {
+    return providerId + '|id:' + options.accountId;
+  }
+  return providerId + '|legacy';
+}
+function cacheKeyOf(game, uid, options = {}) {
+  const identity = cacheIdentity(options);
+  return identity === 'miyoushe|legacy' ? `${game}:${uid}` : `${game}:${uid}|${identity}`;
+}
+function removeCacheForAccount(userData, providerId, accountId) {
+  if (!accountId) return 0;
+  const cache = readCache(userData);
+  const prefix = '|' + providerId + '|id:' + accountId;
+  let count = 0;
+  for (const key of Object.keys(cache)) {
+    if (key.endsWith(prefix)) { delete cache[key]; count += 1; }
+  }
+  if (count) writeCache(userData, cache);
+  return count;
+}
 function readCache(userData) {
   try {
     const raw = fs.readFileSync(cachePath(userData), 'utf8');
@@ -300,6 +330,9 @@ function normGenshin(item) {
         type: sub.property_type,
         name: GENSHIN_PROP_CN[sub.property_type] || '',
         value: sub.value,
+        /* 2026-12-18：强化次数（胡桃 EnhancedCount = times + 1）——官方接口本来带，
+           之前归一化丢了。带上它，我的角色圣遗物卡才能画胡桃那个小圆圈数字。 */
+        times: Number(sub.times) || 0,
       })),
     })),
     properties: (item.selected_properties || []).map((prop) => ({
@@ -479,6 +512,63 @@ function normOne(game, item, propMap) {
   return null;
 }
 
+/*
+ * ★ 2026-12-19：绝区零角色详情（音擎 / 驱动盘 / 面板 / 官方评分）。
+ *
+ * /avatar/info?id_list[]=<id> 返回 avatar_list[0]，字段：
+ *   weapon           音擎：name/icon/level/rarity/main_properties/properties/talent_*
+ *   equip[]          驱动盘（6 件）：name/icon/level/rarity/equip_suit/main_properties/properties
+ *   properties[]     面板：property_name/base/add/final
+ *   equip_plan_info  官方评分：equip_rating/equip_rating_score/valid_property_cnt
+ * 词条里 valid=true 表示命中有效词条，level 是强化档位，add 是强化次数。
+ *
+ * 归一化成前端 zzzEquipBlock 直接能画的结构（不复用原神圣遗物那套，
+ * 因为驱动盘是 6 件、词条体系与评分口径都不同）。
+ */
+function normZzzDetail(item) {
+  const a = item || {};
+  const mapProp = (p) => ({
+    name: String(p.property_name || ''),
+    value: String(p.base ?? p.final ?? ''),
+    valid: p.valid === true,
+    level: Number(p.level) || 0,
+    add: Number(p.add) || 0,
+    id: Number(p.property_id) || 0,
+  });
+  const weapon = a.weapon ? {
+    name: String(a.weapon.name || ''),
+    icon: String(a.weapon.icon || ''),
+    level: Number(a.weapon.level) || 0,
+    rarity: String(a.weapon.rarity || ''),
+    main: (Array.isArray(a.weapon.main_properties) ? a.weapon.main_properties : []).map(mapProp),
+    subs: (Array.isArray(a.weapon.properties) ? a.weapon.properties : []).map(mapProp),
+    talent: {
+      title: String(a.weapon.talent_title || ''),
+      content: String(a.weapon.talent_content || '').replace(/<[^>]+>/g, ''),
+    },
+  } : null;
+  const relics = (Array.isArray(a.equip) ? a.equip : []).map((e) => ({
+    name: String(e.name || ''),
+    icon: String(e.icon || ''),
+    level: Number(e.level) || 0,
+    rarity: String(e.rarity || ''),
+    set: String((e.equip_suit && e.equip_suit.name) || ''),
+    main: (Array.isArray(e.main_properties) ? e.main_properties : []).map(mapProp),
+    subs: (Array.isArray(e.properties) ? e.properties : []).map(mapProp),
+  }));
+  const panel = (Array.isArray(a.properties) ? a.properties : []).map((p) => ({
+    label: String(p.property_name || ''),
+    value: String(p.final ?? p.base ?? ''),
+  }));
+  const plan = a.equip_plan_info || {};
+  const score = {
+    rating: String(plan.equip_rating || ''),
+    ratingScore: Number(plan.equip_rating_score) || 0,
+    validCnt: Number(plan.valid_property_cnt) || 0,
+  };
+  return { weapon, relics, panel, score };
+}
+
 /* ---------- 请求 ---------- */
 
 /*
@@ -551,13 +641,13 @@ async function fetchGenshinDetail(miyoushe, { uid, server, cookie, providerId, i
  * 返回 { ok, game, uid, server, characters[], buddies[], updatedAt, fromCache }
  */
 async function loadRoster(miyoushe, options) {
-  const { userData, game, uid, server, providerId = 'miyoushe', cookie, force = false } = options;
+  const { userData, game, uid, server, providerId = 'miyoushe', accountId = '', cookie, force = false } = options;
   if (!GAMES[game]) return { ok: false, error: '不认识的游戏：' + game };
   if (!uid) return { ok: false, error: '缺少 UID' };
   if (!cookie) return { ok: false, error: '这个游戏还没登录，先去账号中心登录米游社' };
 
   const cache = readCache(userData);
-  const key = `${game}:${uid}`;
+  const key = cacheKeyOf(game, uid, { providerId, accountId, cookie });
   const hit = cache[key];
   if (!force && hit && hit.version === CACHE_VERSION && Date.now() - Number(hit.updatedAt || 0) < TTL) {
     return { ...hit, ok: true, fromCache: true };
@@ -605,6 +695,8 @@ async function loadRoster(miyoushe, options) {
       characters,
       updatedAt: Date.now(),
       fromCache: false,
+      accountId: accountId ? String(accountId) : '',
+      providerId,
     };
     cache[key] = payload;
     writeCache(userData, cache);
@@ -618,11 +710,27 @@ async function loadRoster(miyoushe, options) {
   }
 }
 
-/* 单个角色的详情（原神用得上：列表里没圣遗物） */
+/* 单个角色的详情：原神（圣遗物）/ 绝区零（音擎+驱动盘）都走这里 */
 async function loadCharacterDetail(miyoushe, options) {
   const { game, uid, server, providerId = 'miyoushe', cookie, characterId } = options;
-  if (game !== 'genshin') return { ok: false, error: '这个游戏不需要单独取详情' };
   if (!cookie) return { ok: false, error: '这个游戏还没登录' };
+
+  /* 绝区零：一次只查一个 id（多个会报 -400005），按需加载不触发风控 */
+  if (game === 'zzz') {
+    if (!characterId) return { ok: false, error: '缺少角色 id' };
+    try {
+      const infoApi = `/event/game_record_zzz/api/zzz/avatar/info?id_list[]=${encodeURIComponent(String(characterId))}&server=${encodeURIComponent(server)}&role_id=${encodeURIComponent(uid)}`;
+      const d = await callRecord(miyoushe, cookie, providerId, game, infoApi, 'GET');
+      const a = Array.isArray(d && d.avatar_list) ? d.avatar_list.find((x) => String(x && x.id) === String(characterId)) || d.avatar_list[0] : null;
+      if (!a) return { ok: false, error: '没取到这个角色的详情' };
+      const detail = normZzzDetail(a);
+      return { ok: true, character: { ...normZzz(a), ...detail }, game: 'zzz' };
+    } catch (error) {
+      return { ok: false, error: String((error && error.message) || error) };
+    }
+  }
+
+  if (game !== 'genshin') return { ok: false, error: '这个游戏不需要单独取详情' };
   try {
     const map = await fetchGenshinDetail(miyoushe, { uid, server, cookie, providerId, ids: [characterId] });
     const item = map[characterId];
@@ -647,6 +755,9 @@ module.exports = {
   cachePath,
   loadRoster,
   loadCharacterDetail,
+  cacheKeyOf,
+  cacheIdentity,
+  removeCacheForAccount,
   normOne,
   normGenshin,
   normStarrail,

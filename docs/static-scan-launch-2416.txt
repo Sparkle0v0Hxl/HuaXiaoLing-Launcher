@@ -1,0 +1,78 @@
+﻿====================================================================================================
+H:\SilverPalaceLauncherCN\1.2.8.2416\SilverPalaceLauncherCN.exe size= 23537528
+00256480 A bool __cdecl GameControllerWidget::prepareIpcPipe(void)
+00256568 A -Ticket=%1
+00256578 A -InstallDir=%1
+0025661c A Ticket
+00256628 A InstallDir
+00256670 A IpcPipeName
+00256710 A -Key=%1
+00256718 A -ClickId=%1
+00256918 A void __cdecl GameControllerWidget::releaseSharedMemory(void)
+00256958 A releaseSharedMemory
+00256970 A bool __cdecl GameControllerWidget::createSharedMemory(int)
+002569b0 A createSharedMemory
+002569c8 A createSharedMemory success
+002569e8 A SharedMemory already exists, try attach & detach
+00261ad0 A encryptData
+00261ae0 A encryptData data
+00261b50 A parse encryptData fail
+00263280 A encryptData empty, pak manifest decrypted data empty
+00269cd8 A [AccountData] skip request, heiToken/channelToken empty
+00269ee8 W channelToken
+00269f08 W heiToken
+0026e400 A issue skip, heiToken/channelToken empty
+015e4aae A ??0AesManager@@QEAA@AEBV?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@0@Z
+015e4b0a A ?encrypt@AesManager@@QEBA?AV?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@AEBV23@@Z
+015e4b70 A ??1AesManager@@QEAA@XZ
+015e5cc2 A ?decrypt@AesManager@@QEBA?AV?$vector@EV?$allocator@E@std@@@std@@AEBV?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@3@@Z
+016002be A ??0QSharedMemory@@QEAA@PEAVQObject@@@Z
+016002e8 A ??1QSharedMemory@@UEAA@XZ
+01600304 A ?setNativeKey@QSharedMemory@@QEAAXAEBVQString@@W4Type@QNativeIpcKey@@@Z
+0160034e A ?create@QSharedMemory@@QEAA_N_JW4AccessMode@1@@Z
+01600382 A ?size@QSharedMemory@@QEBA_JXZ
+016003a2 A ?attach@QSharedMemory@@QEAA_NW4AccessMode@1@@Z
+016003d4 A ?isAttached@QSharedMemory@@QEBA_NXZ
+016003fa A ?detach@QSharedMemory@@QEAA_NXZ
+0160041c A ?data@QSharedMemory@@QEAAPEAXXZ
+0160043e A ?lock@QSharedMemory@@QEAA_NXZ
+0160045e A ?unlock@QSharedMemory@@QEAA_NXZ
+01600480 A ?error@QSharedMemory@@QEBA?AW4SharedMemoryError@1@XZ
+016004b8 A ?errorString@QSharedMemory@@QEBA?AVQString@@XZ
+total hits 39
+====================================================================================================
+H:\SilverPalaceLauncherCN\1.2.8.2416\launchbase_dynamic.dll size= 3397496
+00244310 A class QByteArray __cdecl AesManager::encrypt(const class QByteArray &,const class QByteArray &,const class QByteArray &)
+00244390 A C:\ProgramData\Jenkins\.jenkins\workspace\robot_build_global_multiplatfiorm_v3\base\dctool\aesmanager.cpp
+0027d8a8 A pbeWithSHA1And3-KeyTripleDES-CBC
+0027d8e0 A pbeWithSHA1And2-KeyTripleDES-CBC
+0027e860 A id-it-keyPairParamReq
+0027e878 A id-it-keyPairParamRep
+00281a08 A id-Gost28147-89-CryptoPro-KeyMeshing
+00281a30 A id-Gost28147-89-None-KeyMeshing
+00287fd8 A %*s%s Private-Key:
+00288020 A %*s%s Public-Key:
+002b07b0 A Private-Key: (%d bit, %d primes)
+002b07f8 A Public-Key: (%d bit)
+002c5918 A DH Private-Key
+002c5928 A DH Public-Key
+002c5958 A private-key:
+002c5968 A public-key:
+002c5f90 A Private-Key
+002c5fa0 A Public-Key
+00301fed A ??0AesManager@@QEAA@$$QEAV0@@Z
+0030200c A ??0AesManager@@QEAA@AEBV0@@Z
+00302029 A ??0AesManager@@QEAA@AEBV?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@0@Z
+003023aa A ??1AesManager@@QEAA@XZ
+003025ff A ??4AesManager@@QEAAAEAV0@$$QEAV0@@Z
+00302623 A ??4AesManager@@QEAAAEAV0@AEBV0@@Z
+0030316f A ?OPENAPI@AesManager@@2V?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@B
+00303f61 A ?decrypt@AesManager@@QEBA?AV?$vector@EV?$allocator@E@std@@@std@@AEBV23@@Z
+00303fab A ?decrypt@AesManager@@QEBA?AV?$vector@EV?$allocator@E@std@@@std@@AEBV?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@3@@Z
+003040bf A ?encrypt@AesManager@@QEAA?AVQByteArray@@AEBV2@00@Z
+003040f2 A ?encrypt@AesManager@@QEBA?AV?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@AEBV23@@Z
+00304155 A ?encrypt@AesManager@@QEBA?AV?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@AEBV?$vector@EV?$allocator@E@std@@@3@@Z
+003041d6 A ?encryptEx@AesManager@@QEBA?AV?$vector@EV?$allocator@E@std@@@std@@AEBV23@@Z
+00304222 A ?encryptEx@AesManager@@QEBA?AV?$vector@EV?$allocator@E@std@@@std@@AEBV?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@3@@Z
+0030474f A ?getCipher@AesManager@@AEBAPEBUevp_cipher_st@@XZ
+total hits 33

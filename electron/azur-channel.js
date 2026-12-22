@@ -39,9 +39,9 @@ const KNOWN_CHANNELS = {
    * AzurPromilia_setup_1.0.2.2_TC.exe 里取出的 res/app_config.dat 是 192 字节，
    * 与官服同尺寸但内容不同（解密后 channelCode=C500、appId=434、gameId=43）。
    *
-   * ⚠ 国际服**不能与国服共用一套启动器目录**：asar 里内嵌的接口域不同
-   *   （国际服 api-grp-rgn1.jimi-global.com / 国服 api-grp.manjuu.com），
-   *   连 launcher.exe 版本都不一样。所以国际服必须自己那一份启动器。
+   * 2026-12-14 用户实测修正：国际服也能用国服启动器，写入 C500 配置即可。
+   * 下方“必须独立程序”是 2026-12-02 的旧结论，不再作为选启动器的限制；
+   * findLauncherForChannel 已允许三渠道复用任意官方 launcher.exe。
    */
   C500: { channel: 'global', label: '国际服', size: 192 },
 };

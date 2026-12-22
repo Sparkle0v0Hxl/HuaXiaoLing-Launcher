@@ -72,8 +72,8 @@ function decodeBuffer(buf) {
 let lastRegFailed = false;
 let lastRegTimedOut = false;
 
-async function reg(args, timeout = 10000) {
-  for (let attempt = 0; attempt < 2; attempt += 1) {
+async function reg(args, timeout = 10000, retries = 2) {
+  for (let attempt = 0; attempt < retries; attempt += 1) {
     try {
       const { stdout } = await execReg(args, {
         encoding: 'buffer',
@@ -96,7 +96,9 @@ async function reg(args, timeout = 10000) {
 }
 
 async function subKeys(key) {
-  const out = await reg(['query', key]);
+  // 厂商目录枚举只走一次、不重试：这是 183 个厂商 × 并发跑的流水，
+  // 每个都重试会把批数 × 单次拖到分钟级，和探测「快」的目标相反。
+  const out = await reg(['query', key], 10000, 1);
   const kids = [];
   const upper = key.toUpperCase();
   for (const line of out.split(/\r?\n/)) {
@@ -111,21 +113,51 @@ async function subKeys(key) {
 /**
  * 读一项的所有值名（值名可以带空格）。
  *
- * 用较长超时：已经锁定为候选的项（比如星铁 `miHoYo\崩坏：星穹铁道` 有 1077 个值）
- * 必须读到，短超时会把它误判成"没有画质配置"——实测踩过回归。
- * 遍历厂商目录（subKeys）仍走默认 10 秒短超时，两者分开。
+ * 用 `reg export` 到临时文件、只解析值名，不走 `reg query`。
+ *
+ * 为什么不能直接 `reg query`：`reg query` 会把**值内容一并打到 stdout**，遇到含
+ * 大二进制项（原神项里的 device 数据、星铁 1077 个值）输出爆炸，实测单项要 10~15 秒
+ * 甚至超时；`reg export` 落文件后只取值名，快一个量级，且不影响真正读全量画质的
+ * export（那个在 graphics-config 里，单独用更长的超时）。
+ *
+ * 单次 15 秒、不重试：值名只用来「判断这一项是不是画质配置」，读不到就换下一个候选。
  */
 async function valueNames(key) {
-  const out = await reg(['query', key], 30000);
-  const names = [];
-  for (const line of out.split(/\r?\n/)) {
-    const m = line.match(/^\s{2,}(.+?)\s+(REG_(?:SZ|DWORD|QWORD|BINARY|EXPAND_SZ|MULTI_SZ|NONE))(?:\s|$)/);
-    if (!m) continue;
-    const name = m[1].trim();
-    if (!name || name === '(默认)') continue;
-    names.push(name);
+  const tempPath = path.join(os.tmpdir(), `hxl-detect-${Date.now()}-${Math.random().toString(36).slice(2)}.reg`);
+  try {
+    const { stdout, stderr } = await execReg(['export', key, tempPath, '/y'], {
+      windowsHide: true,
+      timeout: 15000,
+    }).catch((error) => {
+      // export 失败（项不存在 / 拒绝访问）退回空名，不抛
+      return { stdout: '', stderr: String(error.message || '') };
+    });
+    let text;
+    try {
+      text = fs.readFileSync(tempPath, 'utf16le');
+    } catch {
+      text = fs.readFileSync(tempPath, 'latin1');
+    }
+    // export 输出 UTF-16LE，hex(2) 值会折成多行，先把续行接起来再匹配
+    text = text.replace(/\r?\n\s{2,}/g, '');
+    const names = [];
+    const re = /^\s*"((?:[^"\\]|\\.)*)"=/gm;
+    let match;
+    while ((match = re.exec(text))) {
+      const name = match[1].replace(/\\(.)/g, '$1');
+      if (!name || name === '@') continue;
+      names.push(name);
+    }
+    return names;
+  } catch {
+    return [];
+  } finally {
+    try {
+      fs.rmSync(tempPath, { force: true });
+    } catch {
+      /* ignore */
+    }
   }
-  return names;
 }
 
 /* ------------------------------------------------------------------ */
@@ -365,6 +397,36 @@ async function softwareVendors(force) {
   return list;
 }
 
+/**
+ * 有界并发 map：把上百次串行的 reg query 分成若干批并发跑。
+ *
+ * 探测一度是「183 个厂商目录逐个 await reg query」，实测原神一轮探测 20 秒、
+ * 星铁 60 秒 —— 期间主进程不停起 reg.exe，CPU 被占满，渲染层点别的标签都没反应。
+ * 并发后总耗时从「次数 × 单次」压到「批数 × 单次」，同时并发上限挡住一次性
+ * 起太多进程的开销。
+ */
+async function mapLimit(items, limit, worker) {
+  const results = new Array(items.length);
+  let next = 0;
+  const n = Math.max(1, Math.min(limit, items.length));
+  const runners = [];
+  for (let i = 0; i < n; i += 1) {
+    runners.push((async () => {
+      while (true) {
+        const idx = next;
+        next += 1;
+        if (idx >= items.length) return;
+        results[idx] = await worker(items[idx], idx);
+      }
+    })());
+  }
+  await Promise.all(runners);
+  return results;
+}
+
+/** 厂商目录并发枚举的并发上限：一次最多这么多个 reg.exe 同时跑。 */
+const VENDOR_PROBE_CONCURRENCY = 12;
+
 /** 同款游戏的并发探测只跑一次（见下面的 probe）。 */
 const pendingProbes = new Map();
 
@@ -456,11 +518,20 @@ async function detectUncached(game) {
   const vendors = await softwareVendors();
   const seen = new Set();
   const candidates = [];
-  for (const vendor of vendors) {
-    // 总预算：183 个厂商逐个 reg query 也很慢，超时就停止收集
-    if (Date.now() > deadline) break;
-    if (IGNORE_KEY.test(vendor)) continue;
-    for (const kid of await cachedSubKeys(vendor)) {
+  /*
+   * 厂商子项并发枚举（根因修复）：
+   * 以前这里对 183 个厂商目录「逐个 await cachedSubKeys(vendor)」，串行 reg query
+   * 要十几秒，个别中文项再拖到 30 秒 × 2 重试 —— 实测原神 20 秒、星铁 60 秒。
+   * 期间主进程不停起 reg.exe、CPU 占满，渲染层点别的标签都没反应。
+   * 改成有界并发后，总耗时压到几轮 reg query 的量级，主进程也不再被串行进程占死。
+   */
+  const kidLists = await mapLimit(
+    vendors.filter((vendor) => !IGNORE_KEY.test(vendor)),
+    VENDOR_PROBE_CONCURRENCY,
+    async (vendor) => cachedSubKeys(vendor)
+  );
+  for (const list of kidLists) {
+    for (const kid of list || []) {
       if (IGNORE_KEY.test(kid) || seen.has(kid)) continue;
       const strong = Boolean(strongPattern && strongPattern.test(kid));
       if (strong || anyPattern.test(kid)) {
@@ -494,10 +565,14 @@ async function detectUncached(game) {
     }[game?.key];
     if (vendorHint && aliasWords.length) {
       const aliasPattern = new RegExp(aliasWords.map(escape).join('|'), 'i');
-      for (const vendor of vendors) {
-        if (Date.now() > deadline) break;
-        if (!vendorHint.test(vendor)) continue;
-        for (const kid of await cachedSubKeys(vendor)) {
+      const hintVendors = vendors.filter((vendor) => vendorHint.test(vendor));
+      const hintLists = await mapLimit(
+        hintVendors,
+        VENDOR_PROBE_CONCURRENCY,
+        async (vendor) => cachedSubKeys(vendor)
+      );
+      for (const list of hintLists) {
+        for (const kid of list || []) {
           if (IGNORE_KEY.test(kid) || seen.has(kid)) continue;
           if (aliasPattern.test(kid)) {
             candidates.push({ key: kid, strong: true, viaAlias: true });

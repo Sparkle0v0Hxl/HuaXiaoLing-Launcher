@@ -90,6 +90,64 @@ function usableSources(sources, { targetRoot, excludeRoots = [] } = {}) {
 }
 
 /**
+ * 安全地把 source 放到 target：优先硬链接，失败再复制。
+ * 绝不先删目标；旧目标先改名备份，新文件就位后才清理备份，任何失败都能还原。
+ */
+async function placeReusedFile(source, target) {
+  const stamp = `${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const tmp = `${target}.hxplaced-${stamp}`;
+  const backup = `${target}.hxold-${stamp}`;
+  try {
+    await fs.promises.mkdir(path.dirname(target), { recursive: true });
+  } catch {
+    /* 目录建不出来让后面的写失败 */
+  }
+  let linked = false;
+  try {
+    await fs.promises.link(source, tmp);
+    linked = true;
+  } catch {
+    try { await fs.promises.rm(tmp, { force: true }); } catch {}
+    try {
+      await fs.promises.copyFile(source, tmp);
+      linked = false;
+    } catch (error) {
+      try { await fs.promises.rm(tmp, { force: true }); } catch {}
+      throw error;
+    }
+  }
+  let backedUp = false;
+  try {
+    try {
+      await fs.promises.rename(target, backup);
+      backedUp = true;
+    } catch (error) {
+      if (error?.code !== 'ENOENT') throw error;
+    }
+    try {
+      await fs.promises.rename(tmp, target);
+    } catch (error) {
+      if (backedUp) {
+        try {
+          await fs.promises.rename(backup, target);
+          backedUp = false;
+        } catch {
+          /* 保留 backup，至少不丢原文件 */
+        }
+      }
+      throw error;
+    }
+    if (backedUp) {
+      try { await fs.promises.rm(backup, { force: true }); } catch {}
+    }
+    return { ok: true, linked };
+  } catch (error) {
+    try { await fs.promises.rm(tmp, { force: true }); } catch {}
+    throw error;
+  }
+}
+
+/**
  * 尝试从别的客户端目录复用同一个文件。
  *
  * match(candidatePath) 由调用方给（sophon 是 quickFileMatches，预下载是它自己那份），
@@ -117,20 +175,10 @@ async function reuseFromSources({ file, target, gameKey, sources, match }) {
       }
       if (!hit) continue;
       try {
-        await fs.promises.unlink(target).catch(() => {});
-        await fs.promises.link(candidate, target);
-        return { ok: true, source: candidate, linked: true };
+        const placed = await placeReusedFile(candidate, target);
+        return { ok: true, source: candidate, linked: placed.linked };
       } catch {
-        /*
-         * 理论上同卷不会失败；权限受限、目标被游戏占用时退回复制，
-         * 至少保证内容正确（不会因为复用失败让整个更新中止）。
-         */
-        try {
-          await fs.promises.copyFile(candidate, target);
-          return { ok: true, source: candidate, linked: false };
-        } catch {
-          /* 换下一个候选 */
-        }
+        /* 换下一个候选 */
       }
     }
   }
@@ -167,21 +215,10 @@ async function reuseNamedFile({ target, roots, subdir = '', name, match }) {
     }
     if (!hit) continue;
     try {
-      await fs.promises.mkdir(path.dirname(target), { recursive: true });
+      const placed = await placeReusedFile(candidate, target);
+      return { ok: true, source: candidate, linked: placed.linked };
     } catch {
-      /* 目录建不出来就让下面的 link 去失败 */
-    }
-    try {
-      await fs.promises.unlink(target).catch(() => {});
-      await fs.promises.link(candidate, target);
-      return { ok: true, source: candidate, linked: true };
-    } catch {
-      try {
-        await fs.promises.copyFile(candidate, target);
-        return { ok: true, source: candidate, linked: false };
-      } catch {
-        /* 换下一个源 */
-      }
+      /* 换下一个源 */
     }
   }
   return { ok: false };
@@ -190,6 +227,7 @@ async function reuseNamedFile({ target, roots, subdir = '', name, match }) {
 module.exports = {
   candidatesUnder,
   usableSources,
+  placeReusedFile,
   reuseFromSources,
   reuseNamedFile,
   driveOf,

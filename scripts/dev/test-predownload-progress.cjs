@@ -31,6 +31,16 @@ if (!fmtMatch) {
 const prelude = `
 ${fmtMatch[0]}
 
+/* servers.js 里会引用的任务坞弹窗游标与任务坞渲染（现由 modals.js / app.js 顶层声明；测试只加载 servers.js，这里补上） */
+let taskModalGuard = null;
+let hiddenTaskModalClose = null;
+let activeSophonJob = null;
+let sophonUi = null;
+let sophonJobs = [];
+function renderTaskDock() {}
+function paintProgressRows(_host, _event, prev) { return prev || {}; }
+function patchTaskDockJob() { return false; }
+
 const __results = [];
 const __els = new Map();
 const __calls = [];
@@ -64,6 +74,7 @@ function __el(id) {
 }
 
 const document = {
+  body: { classList: { add() {}, remove() {}, toggle() {} } },
   querySelector(sel) {
     const id = String(sel).replace(/^#/, '');
     // 只给弹窗内部元素造桩；其它选择器返回 null，被测代码里有 null 保护
@@ -229,20 +240,22 @@ const testScript = `
   __eq('start 阶段不改写进度条宽度', startSnap.bar, undefined);
 
   __ok('下载阶段文案 = 下载预下载内容', dl.phase === '下载预下载内容', dl.phase);
-  __eq('3/10 块 → 进度条 30%', dl.bar, '30%');
+  // 新逻辑百分比优先按字节算（300MB / 1GB = 29.296875%），没有字节时才退回块数
+  __eq('300 MB / 1 GB → 进度条 29.296875%', dl.bar, '29.296875%');
   __eq('分块计数 3 / 10', dl.count, '3 / 10');
-  __ok('体积统计 300 MB / 1 GB', dl.stats.includes('300 MB') && dl.stats.includes('1.0 GB'), dl.stats);
-  __ok('统计含「复用 4」', dl.stats.includes('复用 4'), dl.stats);
-  __ok('统计含「命中缓存 12 块」', dl.stats.includes('命中缓存 12 块'), dl.stats);
+  const dlStats = String(dl.stats || '');
+  __ok('体积统计 300 MB / 1 GB', dlStats.includes('300 MB') && dlStats.includes('1.0 GB'), dlStats);
+  __ok('统计含「复用 4」', dlStats.includes('复用 4'), dlStats);
+  __ok('统计含「命中缓存 12 块」', dlStats.includes('命中缓存 12 块'), dlStats);
   __eq('当前文件 = data_0.pak', dl.current, 'data_0.pak');
 
   __eq('别的任务 jobId 被过滤（计数不变）', foreign.countAfterForeign, '3 / 10');
-  __eq('别的任务 jobId 被过滤（进度不变）', foreign.barAfterForeign, '30%');
+  __eq('别的任务 jobId 被过滤（进度不变）', foreign.barAfterForeign, '29.296875%');
 
-  __ok('commit 阶段有中文（写入游戏目录）', commit.phase.startsWith('写入游戏目录'), commit.phase);
+  __ok('commit 阶段有中文（写入游戏目录）', String(commit.phase || '').startsWith('写入游戏目录'), commit.phase);
 
   __eq('done 阶段进度条强制 100%', done.bar, '100%');
-  __ok('done 阶段文案以「完成」开头', done.phase.startsWith('完成'), done.phase);
+  __ok('done 阶段文案以「完成」开头', String(done.phase || '').startsWith('完成'), done.phase);
 
   /* ---- 3. 按钮显隐：状态变成 done 后应出「应用更新」 ---- */
   state.games[0].servers[0].predownload = { state: 'done', targetVersion: '6.2.0', storedFiles: 128, storedBytes: 268435456 };

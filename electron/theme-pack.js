@@ -24,12 +24,12 @@ const path = require('node:path');
  * 内置图之前 —— 老用户升级上来不会突然掉回内置图。
  *
  * 安全边界：
- *   1. 只认 ART_NAMES 里的 18 个名字，其余一律不读（不能变成任意文件读取）
+ *   1. 只认 ART_NAMES 里的 13 个名字，其余一律不读（不能变成任意文件读取）
  *   2. 包 id 走白名单式校验（只允许字母数字下划线横线点），禁绝 .. 与分隔符
  *   3. theme.json 里的 colors 只接受 #rgb / #rrggbb / rgb() / rgba()，绝不透传任意字符串
  */
 
-/** 这 18 个名字是 hxl-art:// 的合法资源名，也是主题包允许覆盖的全部文件名。 */
+/** 这 13 个名字是 hxl-art:// 的合法资源名，也是主题包允许覆盖的全部文件名。 */
 const ART_NAMES = [
   'character.png',
   'character-face.png',
@@ -276,13 +276,20 @@ function resolveAsset(userData, packId, name, bundledRoot) {
   const candidates = [];
   if (chosen && !isBrandLogo) {
     // 自定义包：用户替换层优先，其次包自带原图，再到老平铺层，最后内置。
-    // 平铺层 root/file 只由「内置包状态下 pick」或品牌头像写入，不会由自定义包写，
+    // 平铺层 root/file 只由「内置包状态下 pick」写入，不会由自定义包写，
     // 因此不存在跨包串图；保留它让老用户在内置包放的自定义图切换主题包后仍生效。
     candidates.push(path.join(root, chosen, CUSTOM_DIR, file));
     candidates.push(path.join(root, chosen, file));
     candidates.push(path.join(root, file));
+  } else if (chosen) {
+    /*
+     * 品牌头像默认不跟主题包走（包里自带那张仍忽略）；但用户在自定义包下
+     * 单独换过的 _custom 头像优先于全局平铺层，做到「写进哪个包就只影响哪个包」。
+     */
+    candidates.push(path.join(root, chosen, CUSTOM_DIR, file));
+    candidates.push(path.join(root, file));
   } else {
-    // 内置包（chosen 为空）或品牌头像：走平铺层，再回落内置。
+    // 内置包（chosen 为空）：走平铺层，再回落内置。
     candidates.push(path.join(root, file));
   }
   candidates.push(path.join(String(bundledRoot || ''), file));

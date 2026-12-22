@@ -28,6 +28,7 @@ const GACHA_GAMES = [
   { key: 'wutheringwaves', name: '鸣潮' },
   { key: 'arknights', name: '明日方舟' },
   { key: 'neverness', name: '异环' },
+  { key: 'azurpromilia', name: '蓝色星原：旅谣' },
 ];
 
 /** 把「有数据的游戏」和「固定五款」合并，没数据的补一个空壳。 */
@@ -88,7 +89,17 @@ function gachaHighTierClass(game) {
 }
 
 /** 每个游戏的保底上限，用于垫数进度条；没有官方保底的按 90 兜底。 */
-function gachaPityCap(game) {
+function gachaPityCap(game, pool = '') {
+  /*
+   * 蓝色星原五类观测池各自独立计保底：弦定观测（限定角色）90、角色常驻 90、
+   * 羁点观测（限定灵子）80、灵子常驻 80、新手观测 30。
+   * pool 是后端 breakdown 的键（limited / standard / spirit / spiritStandard / novice）。
+   */
+  if (game.key === 'azurpromilia') {
+    if (pool === 'spirit' || pool === 'spiritStandard') return 80;
+    if (pool === 'novice') return 30;
+    return 90;
+  }
   /* 方舟六星保底 99 抽（官方规则），别套米哈游那套 90。 */
   if (game.key === 'arknights') return 99;
   /* 鸣潮限定角色 80 抽硬保底 */
@@ -101,12 +112,12 @@ function gachaPityCap(game) {
 
 /** 分类标签：角色池的记录不带标签，其他都标出来 */
 function gachaKindLabel(kind) {
-  return { weapon: '武器', bangboo: '邦布', standard: '常驻' }[kind] || '';
+  return { weapon: '武器', bangboo: '邦布', standard: '常驻', spirit: '灵子' }[kind] || '';
 }
 
 /** 五星记录里「不是角色」的兜底名 */
 function gachaKindFallback(kind) {
-  return { weapon: '未命名武器', bangboo: '未命名邦布' }[kind] || '未命名角色';
+  return { weapon: '未命名武器', bangboo: '未命名邦布', spirit: '未命名灵子' }[kind] || '未命名角色';
 }
 
 /** 五星头像：记录带 icon 就画圆形头像（Starward 风格），没有就回落到字牌 */
@@ -115,7 +126,7 @@ function gachaAvatarHtml(item) {
   if (item.icon) {
     return `<span class="gacha-avatar"><img data-gacha-avatar src="${esc(item.icon)}" alt="" loading="lazy" referrerpolicy="no-referrer"></span>`;
   }
-  const label = isWeapon ? '武' : item.itemType === 'bangboo' ? '邦' : '角';
+  const label = isWeapon ? '武' : item.itemType === 'bangboo' ? '邦' : item.itemType === 'spirit' ? '灵' : '角';
   return `<span class="gacha-avatar is-blank ${isWeapon ? 'is-weapon' : ''}">${label}</span>`;
 }
 
@@ -232,7 +243,7 @@ function gachaNameWidth(names) {
 
 /** 一张池子统计卡：头部（池名 + 日期范围 + 总抽数）、四行统计、5★/4★ 切换、条形列表 */
 function gachaPoolCard(pool, label, poolData, game, standardNames) {
-  const cap = gachaPityCap(game);
+  const cap = gachaPityCap(game, pool);
   const high = gachaHighLabel(game);
   const mid = gachaMidLabel(game);
   // 统计区的最高档也跟着星级色走：终末地 6★ 红，其余金
@@ -500,7 +511,7 @@ function gachaCharts(user, game, scope) {
   // fiveHistory 是「新的在前」，画图要从左到右按时间走
   const history = (src.fiveHistory || []).slice().reverse();
   const recent = history.slice(-60);
-  const cap = gachaPityCap(game);
+  const cap = gachaPityCap(game, scope === 'all' ? '' : scope);
   const high = gachaHighLabel(game);
   const mid = gachaMidLabel(game);
 
@@ -578,6 +589,14 @@ function gachaOverview(user, game, scope = 'all') {
       ['standard', '常驻寻访'],
       ['classic', '中坚寻访'],
     ]
+    : game.key === 'azurpromilia'
+      ? [
+        ['limited', '弦定观测 · 限定角色'],
+        ['standard', '角色常驻'],
+        ['spirit', '羁点观测 · 限定灵子'],
+        ['spiritStandard', '灵子常驻'],
+        ['novice', '新手观测'],
+      ]
     : [
       ['character', '角色池'],
       ['weapon', '武器池'],
@@ -593,6 +612,12 @@ function gachaOverview(user, game, scope = 'all') {
      * 抽过的那几类孤零零立着，反而让人以为另外两类没在统计。
      */
     if (game.key === 'arknights') return gachaPoolCard(key, label, bucket[key], game, standardNames);
+    /*
+     * 蓝色星原：五类观测池各自一张卡；（有抽过的按 total>0 过滤）。
+     */
+    if (game.key === 'azurpromilia') {
+      return bucket[key] ? gachaPoolCard(key, label, bucket[key], game, standardNames) : '';
+    }
     return bucket[key].total > 0 ? gachaPoolCard(key, label, bucket[key], game, standardNames) : '';
   };
   const cards = bucket
@@ -721,11 +746,13 @@ function gachaView2() {
               ? '终末地可以在游戏里打开一次抽卡记录页面，然后点「同步」自动读取。'
               : game.key === 'neverness'
                 ? '异环没有公开接口，需要先用 NTE_Gacha_Exporter 导出 JSON 再导入。'
-                : '同步过之后这里会自动出现；也可以直接导入 UIGF。'
+                : game.key === 'azurpromilia'
+                  ? '蓝色星原没有公开接口，需要先用星图或 AP-Url 导出 JSON 再导入。'
+                  : '同步过之后这里会自动出现；也可以直接导入 UIGF。'
           }</p>
           <div class="empty-actions">
             ${
-              game.key === 'neverness'
+              game.key === 'neverness' || game.key === 'azurpromilia'
                 ? `<button class="btn btn-primary" data-action="import-gacha">${icon('download')}导入 JSON</button>`
                 : `<button class="btn btn-primary" data-action="sync-gacha">${icon('refresh')}在线同步</button>
                    <button class="btn btn-ghost" data-action="import-gacha">${icon('download')}导入 UIGF</button>`
@@ -755,6 +782,15 @@ function gachaView2() {
         ['standard', '常驻寻访', (bucket.standard && bucket.standard.total) || 0],
         ['classic', '中坚寻访', (bucket.classic && bucket.classic.total) || 0],
       ]
+      : game.key === 'azurpromilia'
+        ? [
+          ['all', '全部', user.total],
+          ['limited', '弦定观测', (bucket.limited && bucket.limited.total) || 0],
+          ['standard', '角色常驻', (bucket.standard && bucket.standard.total) || 0],
+          ['spirit', '羁点观测', (bucket.spirit && bucket.spirit.total) || 0],
+          ['spiritStandard', '灵子常驻', (bucket.spiritStandard && bucket.spiritStandard.total) || 0],
+          ['novice', '新手观测', (bucket.novice && bucket.novice.total) || 0],
+        ]
       : [
         ['all', '全部', user.total],
         ['character', '角色池', (bucket.character && bucket.character.total) || 0],
@@ -891,6 +927,7 @@ const GACHA_IMPORT_GUIDES = {
     format: 'NTE_Gacha_Exporter 导出的 JSON',
     tool: '异环官方没有公开抽卡记录接口（日志加密），在线同步做不到，只能先用社区抓包工具导出 JSON 再导入。',
     repo: 'https://github.com/Anong0u0/NTE_Gacha_Exporter',
+    download: true,
     steps: [
       '启动异环，进游戏后按 F3 打开抽卡页面，游戏窗口保持前台可见（别最小化，16:9 分辨率可自动翻页）。',
       '点下方「下载导出工具」，启动器会自动查 GitHub 最新版并下载（连不上会自动换加速镜像），解压到你的下载目录。',
@@ -898,6 +935,16 @@ const GACHA_IMPORT_GUIDES = {
       '工具里语言选 zh-CN，点右上角「更新数据」——工具会自动操作游戏翻页抓包（默认增量，只抓新记录；期间别碰游戏窗口，按 Esc 中止）。',
       '抓完后在工具里点「导出」存成 JSON（默认 nte.list 格式，启动器直接认）。',
       '回到本弹窗，游戏选「异环」，选择刚导出的 JSON 导入。之后想补记录：重复第 1、4、5、6 步即可，导入永远只增不删。',
+    ],
+  },
+  azurpromilia: {
+    name: '蓝色星原：旅谣',
+    format: '星图 / yoyo-gacha / AP-Url 导出的 JSON',
+    tool: '蓝色星原没有公开的抽卡记录 HTTP 接口，需要先用社区工具导出 JSON 再导入。支持：星图（普罗米利亚星图）导出的 data.json（yoyo-data）、yoyo-gate 导出的 yoyo-gacha JSON，以及 AP-Url（蓝色星原观测档案）OCR 导出的 records.json。',
+    steps: [
+      '任选一种导出方式：① 星图桌面版（promilia.wiki）勾选抽卡同步后导出 data.json；② yoyo-gate / yoyo-plugin 导出的 yoyo-gacha JSON；③ AP-Url 通过 OCR 读取游戏内「概率说明 → 历史记录」界面后导出的 records.json。',
+      '本启动器只读取你导出的本地 JSON，不注入游戏、不读游戏内存、不联网上传。',
+      '回到本弹窗，游戏选「蓝色星原：旅谣」，选择刚导出的 JSON 导入。导入只增不删，重复导入会自动去重；之后补了记录再导一次即可。',
     ],
   },
 };
@@ -918,6 +965,7 @@ function openGachaImportModal(presetGame = '') {
     ['wutheringwaves', '鸣潮'],
     ['arknights', '明日方舟'],
     ['neverness', '异环'],
+    ['azurpromilia', '蓝色星原'],
   ]
     .map(
       ([value, label]) =>
@@ -931,7 +979,7 @@ function openGachaImportModal(presetGame = '') {
         <div class="modal-head">
           <div>
             <h2>导入抽卡记录</h2>
-            <p>支持 UIGF / SRGF，以及异环 NTE_Gacha_Exporter 的 JSON。导入后和本地记录自动去重合并。</p>
+            <p>支持 UIGF / SRGF，异环 NTE_Gacha_Exporter 的 JSON，以及蓝色星原的星图 / AP-Url 导出 JSON。导入后和本地记录自动去重合并。</p>
           </div>
           <button class="modal-close" data-close title="关闭">${icon('x')}</button>
         </div>
@@ -949,7 +997,7 @@ function openGachaImportModal(presetGame = '') {
             <span class="gacha-import-index">2</span>
             <div class="gacha-import-step-main">
               <strong>选择导出的 JSON 文件</strong>
-              <small id="gacha-import-guide">${esc(guide ? `${guide.name}：${guide.format}` : 'UIGF / SRGF / 异环导出 JSON')}</small>
+              <small id="gacha-import-guide">${esc(guide ? `${guide.name}：${guide.format}` : 'UIGF / SRGF / 异环导出 JSON / 蓝色星原导出 JSON')}</small>
             </div>
           </div>
           <div class="gacha-import-source" id="gacha-import-source">
@@ -962,8 +1010,12 @@ function openGachaImportModal(presetGame = '') {
 
           ${
             guide?.steps
-              ? `<ol class="gacha-import-steps">${guide.steps.map((step) => `<li>${esc(step)}</li>`).join('')}</ol>
-          <div class="gacha-import-toolrow">
+              ? `<ol class="gacha-import-steps">${guide.steps.map((step) => `<li>${esc(step)}</li>`).join('')}</ol>`
+              : ''
+          }
+          ${
+            guide?.download
+              ? `<div class="gacha-import-toolrow">
             <button class="btn btn-primary" id="nte-tool-download">${icon('download')}下载导出工具</button>
             <button class="btn btn-ghost" data-action="open-external" data-url="${esc(guide.repo || '')}">${icon('external')}打开发布页</button>
           </div>
@@ -1130,8 +1182,8 @@ const GACHA_SYNC_GROUPS = [
   {
     id: 'other',
     name: '其他',
-    note: '异环没有公开接口，先用 NTE_Gacha_Exporter 导出 JSON 再导入。',
-    games: ['neverness'],
+    note: '异环没有公开接口，先用 NTE_Gacha_Exporter 导出 JSON 再导入；蓝色星原用星图或 AP-Url 导出 JSON 再导入。',
+    games: ['neverness', 'azurpromilia'],
   },
 ];
 
@@ -1152,6 +1204,7 @@ const GACHA_SYNC_MODES = {
   wutheringwaves: 'log',
   arknights: 'online',
   neverness: 'import',
+  azurpromilia: 'import',
 };
 
 /*
@@ -2018,6 +2071,9 @@ function gachaSyncModeHtml(builtinKey) {
     }
     return icon('file') + '<span>这款读游戏自己写的抽卡日志：在游戏里打开一次抽卡记录，再回来点同步。</span>';
   }
+  if (builtinKey === 'azurpromilia') {
+    return icon('download') + '<span>蓝色星原没有公开接口，用星图桌面版或 AP-Url 导出 JSON，再点「导入记录」。</span>';
+  }
   return icon('download') + '<span>这款没有公开接口，得先用导出工具生成 JSON，再点「改用导入」。</span>';
 }
 
@@ -2042,6 +2098,9 @@ function gachaSyncHintText(builtinKey, ready) {
     return '这款读游戏自己写的抽卡日志：在游戏里打开一次抽卡记录，再回来点同步就行。';
   }
   if (mode === 'import') {
+    if (builtinKey === 'azurpromilia') {
+      return '蓝色星原没有公开接口，用星图或 AP-Url 导出 JSON 后，点左下角「改用导入」选文件。';
+    }
     return '这款没有公开接口，点左下角「改用导入」，选导出工具生成的 JSON 文件。';
   }
   /*
@@ -2127,7 +2186,7 @@ function openGachaSyncMenu() {
    * 异环没有任何在线取数路径，菜单四条全灰。
    * 不提一句「只能导入」的话，用户看着四个灰按钮会以为启动器坏了。
    */
-  const onlyImport = key === "neverness";
+  const onlyImport = mode === "import";
 
   /*
    * 四项主菜单：SToken / 网页缓存 / 全量 / 导入。
@@ -2231,7 +2290,9 @@ function openGachaSyncMenu() {
       onlyImport
         ? '      <div class="sync-menu-note">' +
           icon("info") +
-          '<span>异环没有公开的抽卡接口（日志是加密的），在线取数三条路都走不通。要统计只能先用社区抓包工具导出 JSON，再点上面那条「导入记录」。</span>' +
+          (key === 'azurpromilia'
+            ? '<span>蓝色星原没有公开的抽卡接口，在线取数三条路都走不通。要统计只能先用星图桌面版或 AP-Url 导出 JSON，再点上面那条「导入记录」。</span>'
+            : '<span>异环没有公开的抽卡接口（日志是加密的），在线取数三条路都走不通。要统计只能先用社区抓包工具导出 JSON，再点上面那条「导入记录」。</span>') +
           "</div>"
         : "",
       /*
@@ -2448,6 +2509,16 @@ async function runGachaSync(kind) {
   const game = (state.games || []).find((item) => item.builtinKey === key);
   if (!game) {
     toast("没找到这款游戏的配置", "error");
+    return;
+  }
+  /*
+   * 没有公开接口的游戏（异环 / 蓝色星原）只能导入文件。底部「增量刷新」
+   * 和四项菜单里的在线项都别走到 api.gacha.sync —— 后端没有对应路线，
+   * 一律转成打开导入弹窗，别让用户看到一个必然失败的报错。
+   */
+  if (GACHA_SYNC_MODES[key] === 'import' && kind !== 'import') {
+    closeModal();
+    openGachaImportModal(key);
     return;
   }
   const errorBox = document.querySelector("#gacha-sync-menu-error");

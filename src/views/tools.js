@@ -1077,7 +1077,7 @@ function refreshGraphicsInBackground(gameKey, force) {
       if (!result) return null;
       if (before === graphicsResultSignature(result)) return result;
       if (!applyGraphicsResult(key, result)) return result;
-      if (state.route === 'graphics') render({ preserveScroll: true });
+      if (state.route === 'tools' || state.route === 'graphics') render({ preserveScroll: true });
       return result;
     } finally {
       graphicsRefreshing.delete(key);
@@ -1188,7 +1188,7 @@ async function loadGraphics(gameKey, options = {}) {
       applyGraphicsResult(key, entry.result);
       state.graphicsLoading = false;
       if (graphicsPagePainted()) {
-        if (state.route === 'graphics') render({ preserveScroll: true });
+        if (state.route === 'tools' || state.route === 'graphics') render({ preserveScroll: true });
       } else {
         // 页面还没画出来（启动直接落到画质页）：先把内容备好再让首屏渲染
         return loadGraphicsSilently(key, stale);
@@ -1230,7 +1230,7 @@ async function loadGraphics(gameKey, options = {}) {
     const result = await loadGraphicsSilently(key, true);
     // 写坏了 / 读失败：缓存里那份已经没了，按真实结果显示，别硬留着旧值
     if (!result && !graphicsCacheEntry(key)) applyGraphicsResult(key, null);
-    if (state.route === 'graphics' && before !== graphicsResultSignature((graphicsCacheEntry(key) || {}).result)) {
+    if ((state.route === 'tools' || state.route === 'graphics') && before !== graphicsResultSignature((graphicsCacheEntry(key) || {}).result)) {
       render({ preserveScroll: true });
     }
     return (graphicsCacheEntry(key) || {}).result || result || state.graphics;
@@ -1273,7 +1273,7 @@ async function loadGraphics(gameKey, options = {}) {
     state.graphicsDetectKey = '';
   } finally {
     state.graphicsLoading = false;
-    if (state.route === 'graphics') render({ preserveScroll: true });
+    if (state.route === 'tools' || state.route === 'graphics') render({ preserveScroll: true });
   }
   return state.graphics;
 }
@@ -1298,7 +1298,7 @@ function starrailFpsCard() {
   if (state.graphicsGame !== 'starrail') return '';
   const current = Number(state.starrailFps) || 60;
   return `
-    <article class="gfx-card gfx-card-writable">
+    <article class="gfx-card gfx-card-writable gfx-fps-card">
       <header>
         <strong>星穹铁道帧率</strong>
         <em>这一项可以改</em>
@@ -1396,7 +1396,7 @@ function gfxControl(group, field) {
   const current = field.value;
 
   if (field.type === 'bool' || typeof current === 'boolean') {
-    const on = current === true || current === 'True' || current === 'true';
+    const on = current === true || current === 1 || current === '1' || current === 'True' || current === 'true';
     return `<div class="gfx-switch">
       <button class="${on ? 'active' : ''}" data-action="graphics-set" ${base} data-value="true">开启</button>
       <button class="${on ? '' : 'active'}" data-action="graphics-set" ${base} data-value="false">关闭</button>
@@ -1432,23 +1432,59 @@ function gfxControl(group, field) {
     data-action="graphics-set" ${base} data-manual="1" />`;
 }
 
+/* ── 画质页：语义分区 ─────────────────────────────────────────────
+ * 主进程返回的 fields 是按「注册表值」分组的（星铁 9 组，别的游戏每组只有 1 项）。
+ * 直接一组一卡，页面上就是一堆单行小卡，像在看注册表导出。这里只做展示层的归并：
+ * 把同一语义的字段收进一张大卡，每行仍带着原组的名字（data-entry 不变），写入路径原样复用。 */
+const GFX_REGIONS = [
+  { id: 'display', title: '显示与窗口', hint: '全屏模式、显示器与 Unity 窗口分辨率' },
+  { id: 'render', title: '游戏内分辨率', hint: '游戏内「分辨率与窗口」里的渲染分辨率' },
+  { id: 'quality', title: '画质', hint: '一键画质档位与各项画质细节' },
+];
+
+/**
+ * 一个字段属于哪个语义区。
+ * 先看它来自哪个注册表值组：星铁的 GraphicsSettings_PCResolution（游戏内渲染分辨率）
+ * 和 Unity 的 Screenmanager 分辨率（启动窗口）是两套独立的设置，不能混进同一张卡，
+ * 否则两个「分辨率宽」并排出现，用户分不清该改哪个。
+ * 再按字段 key 判断画质类 key（ResolutionQuality 虽然带 Resolution，却是画质项）。
+ */
+function gfxRegionOf(group, field) {
+  const groupName = String((group && group.name) || '');
+  const k = String((field && field.key) || '');
+  if (/PCResolution/i.test(groupName)) return 'render';
+  if (/Quality|RenderScale|Shadow|LightQuality|CharacterQuality|EnvDetail|Reflection|SFX|Bloom|AAMode|Dlss|MetalFX|HalfRes|SelfShadow|ParticleTrail|^FPS$|VSync|GraphicsQuality|ShaderQuality|HDR/i.test(k)) {
+    return 'quality';
+  }
+  if (/Resolution|Fullscreen|Stereo 3D|UnitySelectMonitor|Use Native/i.test(k)) return 'display';
+  return 'quality';
+}
+
+/** 把 fields 组按语义区归并：region → [{group, field}]（保持原顺序）。 */
+function gfxCollectRows(groups) {
+  const bucket = new Map(GFX_REGIONS.map((region) => [region.id, []]));
+  for (const group of groups || []) {
+    for (const field of group.fields || []) {
+      const id = gfxRegionOf(group, field);
+      if (!bucket.has(id)) bucket.set(id, []);
+      bucket.get(id).push({ group, field });
+    }
+  }
+  return bucket;
+}
+
 function graphicsView() {
   const result = state.graphics;
   // 游戏标签不再是写死的四个：trait 里带画质的 + 装好且有路径的（靠自动探测），
   // 以后 game-features 加游戏这里自动就有了。
   const games = graphicsGames();
-  const gameKeys = games.map((game) => game.gameKey);
   const currentGame = games.find((game) => game.gameKey === state.graphicsGame) || null;
   // 主进程已经把注册表项翻译成 fields（中文名 + 显示值 + 类型 + 可选项），
   // 这里只管排版与控件，不再自己猜哪些键有用。
   const groups = result && Array.isArray(result.fields) ? result.fields : [];
   const pending = state.graphicsPending || null;
   /*
-   * 页面上不再显示注册表路径 / 原始值名。
-   *
-   * 以前这里会挂一行「自动检测到画质设置位置：HKEY_CURRENT_USER\...」，
-   * 卡片头部那行小字也直接是 `WINDOWS_HDR_ON_h3132281285` 这种带哈希的原始值名。
-   * 对普通用户全是噪音，按要求整段去掉；结果里仍然保留 source / detectKey 字段，
+   * 页面上不显示注册表路径 / 原始值名。结果里仍然保留 source / detectKey 字段，
    * 排查问题时从调试脚本里读得到。 */
 
   let body = '';
@@ -1461,27 +1497,31 @@ function graphicsView() {
       : '游戏启动过一次之后才会有画质配置。';
     body = `<div class="tools-empty">${icon('info')}<strong>${esc(state.graphicsError)}</strong><p>${esc(hint)}</p></div>`;
   } else if (result) {
-    const cards = groups
-      .map((group) => {
-        const rows = (group.fields || [])
-          .map((field) => {
+    const bucket = gfxCollectRows(groups);
+    const cards = GFX_REGIONS
+      .map((region) => {
+        const rows = bucket.get(region.id) || [];
+        if (!rows.length) return '';
+        const wide = rows.length > 8 ? ' is-wide' : '';
+        const items = rows
+          .map(({ group, field }) => {
             const busy = pending && pending.name === field.name ? ' is-pending' : '';
+            const tip = field.help ? ` title="${esc(field.help)}"` : '';
             return `
-              <li class="gfx-row gfx-row-edit${busy}">
+              <li class="gfx-row gfx-row-edit${busy}"${tip}>
                 <span class="gfx-label">${esc(field.label)}</span>
                 <span class="gfx-control">${gfxControl(group, field)}</span>
               </li>`;
           })
           .join('');
-        // 字段多的卡片（星铁「画质细节」有 17 项）单独占满整行
-        const wide = (group.fields || []).length > 4 ? ' is-wide' : '';
         return `
-          <article class="gfx-card gfx-card-writable${wide}">
+          <article class="gfx-card gfx-card-writable gfx-region-${region.id}${wide}">
             <header>
-              <strong>${esc(group.title)}</strong>
-              <em>${(group.fields || []).length} 项</em>
+              <strong>${esc(region.title)}</strong>
+              <em>${rows.length} 项</em>
             </header>
-            <ul>${rows || '<li class="gfx-row"><span class="gfx-label">（没有可读字段）</span></li>'}</ul>
+            <p class="gfx-region-hint">${esc(region.hint)}</p>
+            <ul>${items}</ul>
           </article>`;
       })
       .join('');
@@ -1518,7 +1558,6 @@ function graphicsView() {
       ${body}
     </div>`;
 }
-
 function toolsCategoryLabel(key) {
   return {
     record: '战绩查询',

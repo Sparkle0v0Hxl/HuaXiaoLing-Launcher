@@ -11559,7 +11559,13 @@ body.start-mode .start-games {
 /* 启动页：原神等没有官方视频的游戏，用缓动镜头制造动态感                */
 /* ------------------------------------------------------------------ */
 
-.start-art.start-art-pan img,
+.start-art-motion {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+
+.start-art.start-art-pan .start-art-motion,
 .start-art.start-art-pan video {
   transform-origin: 60% 46%;
   /* 官方启动器的版本图是「缓慢推进 + 轻微横移」，不是硬切循环。
@@ -11610,7 +11616,7 @@ body.start-mode .start-games {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .start-art.start-art-pan img {
+  .start-art.start-art-pan .start-art-motion {
     animation: none;
   }
 }
@@ -16044,112 +16050,6 @@ body.sidebar-collapsed .nav-item-parent .nav-caret {
   line-height: 1.7;
 }
 
-/* ── 画质配置：分组卡片 + 中文名 + 可悬停解释 ─────────────────── */
-.gfx-card {
-  margin-bottom: 14px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: color-mix(in srgb, #ffffff 2.5%, transparent);
-  overflow: hidden;
-}
-
-.gfx-card > header {
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-  padding: 11px 16px;
-  border-bottom: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
-  background: color-mix(in srgb, #ffffff 2%, transparent);
-}
-
-.gfx-card > header strong {
-  font-size: 13.5px;
-  font-weight: 600;
-  color: var(--text);
-}
-
-.gfx-card > header em {
-  font-style: normal;
-  letter-spacing: 0.04em;
-  color: var(--muted);
-  opacity: 0.65;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.gfx-card > ul {
-  list-style: none;
-  margin: 0;
-  padding: 4px 0;
-}
-
-.gfx-row {
-  display: grid;
-  grid-template-columns: minmax(96px, 1fr) minmax(0, 1.1fr) auto;
-  align-items: center;
-  gap: 12px;
-  padding: 7px 16px;
-  font-size: 12.5px;
-  cursor: help;
-  transition: background 0.14s;
-}
-
-.gfx-row:hover {
-  background: color-mix(in srgb, #ffffff 4%, transparent);
-}
-
-.gfx-label {
-  color: var(--muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.gfx-value {
-  color: var(--text);
-  font-variant-numeric: tabular-nums;
-  text-align: right;
-}
-
-.gfx-range {
-  color: var(--muted);
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-  opacity: 0.6;
-  min-width: 52px;
-  text-align: right;
-}
-
-/* 画质页：改成网格，单项小卡片两列排，避免一屏只看到五六行 */
-.gfx-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
-  gap: 12px;
-  margin-bottom: 14px;
-}
-
-.gfx-grid .gfx-card {
-  margin-bottom: 0;
-}
-
-/* 带 JSON 的大卡片（画质细节 17 个字段）单独占满整行 */
-.gfx-grid .gfx-card.is-wide {
-  grid-column: 1 / -1;
-}
-
-.gfx-grid .gfx-card.is-wide > ul {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
-  gap: 0 18px;
-  padding: 6px 16px;
-}
-
-.gfx-grid .gfx-card.is-wide .gfx-row {
-  padding: 6px 0;
-}
-
-
 /* ── 窗口材质与自定义背景 ──────────────────────────────────────────
  * 分层（从下到上）：
  *   1. 窗口层：DWM 合成的亚克力 / 云母。要看见它，body 必须没有不透明底色。
@@ -16213,11 +16113,18 @@ body.sidebar-collapsed .nav-item-parent .nav-caret {
   will-change: transform;
 }
 
+/* 视频背景层必须带非 identity 变换（2026-12-07 花屏定案 第九条第 2 条铁律）：
+   Chromium 会把 is_transformed == false 的 video 选为 NV12 硬件叠加平面（D3D11 flip +
+   DirectComposition），Intel Arc B580 + 驱动下间歇花屏。scale(1.001) 肉眼不可见，
+   但它让该层 is_transformed=true，从而不会被选为叠加层。运镜动画（is-live 时）与
+   prefers-reduced-motion（animation: none）都会覆盖/移除动画，但基础变换恒在，
+   避免任何条件下视频层退化为 identity。 */
 #app-backdrop .backdrop-media:is(video) {
   width: 114%;
   height: 114%;
   object-fit: cover;
   border: 0;
+  transform: scale(1.001);
 }
 
 /* 只让最上面那层动：旧层正在淡出时还在动会显得画面在抖 */
@@ -16306,8 +16213,7 @@ body.has-backdrop .sidebar {
 /* 卡片、面板压在背景图上要更实一点，否则文字被花纹吃掉 */
 body.has-backdrop .settings-panel,
 body.has-backdrop .card,
-body.has-backdrop .tools-card,
-body.has-backdrop .gfx-card {
+body.has-backdrop .tools-card {
   background: color-mix(in srgb, var(--bg) 78%, transparent);
 }
 
@@ -17890,12 +17796,12 @@ body.has-backdrop .gfx-card {
   opacity: 1;
 }
 
-.start-screen .start-art > img[data-cover] {
+.start-screen .start-art [data-cover] {
   opacity: 1;
   transition: opacity 0.3s ease;
 }
 
-.start-screen .start-art.video-ready > img[data-cover] {
+.start-screen .start-art.video-ready [data-cover] {
   opacity: 0;
 }
 
@@ -20541,34 +20447,6 @@ body.sidebar-collapsed .brand {
   line-height: 1.5;
 }
 
-.gfx-card-writable {
-  border-color: var(--accent-line, rgba(var(--accent-rgb), 0.42));
-  box-shadow: 0 2px 14px rgba(var(--accent-rgb), 0.12);
-}
-
-.gfx-card-writable > header em {
-  color: var(--accent-text);
-}
-
-.gfx-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px 14px;
-  margin-top: 10px;
-  padding-top: 10px;
-  border-top: 1px dashed var(--line);
-}
-
-.gfx-hint {
-  flex: 1 1 220px;
-  min-width: 0;
-  margin: 0;
-  color: var(--muted);
-  font-size: 12.5px;
-  line-height: 1.55;
-}
-
 .tools-shell {
   display: grid;
   grid-template-columns: 178px minmax(0, 1fr);
@@ -20704,80 +20582,6 @@ body.sidebar-collapsed .brand {
 
 .tools-panel-body .tools-game-grid {
   margin-top: 12px;
-}
-
-.gfx-row-edit {
-  align-items: center;
-  padding: 8px 0;
-}
-
-.gfx-row-edit.is-pending {
-  opacity: 0.55;
-  pointer-events: none;
-}
-
-.gfx-help {
-  font-size: 11.5px;
-  font-style: normal;
-  color: var(--muted);
-  opacity: 0.85;
-}
-
-.gfx-control {
-  display: flex;
-}
-
-.gfx-input {
-  min-width: 128px;
-  max-width: 220px;
-  padding: 5px 9px;
-  border-radius: 9px;
-  border: 1px solid var(--line);
-  background: var(--panel, var(--bg-deep));
-  color: var(--text);
-  font: inherit;
-  cursor: pointer;
-  transition: border-color 0.16s ease, box-shadow 0.16s ease;
-}
-
-.gfx-input:hover {
-  border-color: var(--accent-line, rgba(var(--accent-rgb), 0.42));
-}
-
-.gfx-input:focus {
-  outline: none;
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-tint, rgba(var(--accent-rgb), 0.14));
-}
-
-.gfx-switch {
-  display: inline-flex;
-  gap: 4px;
-  padding: 3px;
-  border-radius: 10px;
-  border: 1px solid var(--line);
-  background: var(--panel, var(--bg-deep));
-}
-
-.gfx-switch button {
-  padding: 4px 12px;
-  border: 0;
-  background: transparent;
-  color: var(--muted);
-  font: inherit;
-  font-size: 12.5px;
-  cursor: pointer;
-  transition: background 0.16s ease, color 0.16s ease;
-}
-
-.gfx-switch button:hover {
-  color: var(--text);
-}
-
-.gfx-switch button.active {
-  background: var(--accent-soft, rgba(var(--accent-rgb), 0.16));
-  color: var(--accent-text);
-  font-weight: 600;
 }
 
 .tools-game-card.is-open .tools-game-head {
@@ -20931,28 +20735,6 @@ body.sidebar-collapsed .brand {
 .tools-inline-games .tools-game-more {
   display: none;
 }
-
-.gfx-source {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0 0 14px;
-  padding: 8px 12px;
-  border-radius: inherit;
-  border: 1px solid color-mix(in srgb, var(--line, rgba(255, 255, 255, 0.12)) 80%, transparent);
-  color: var(--text-dim, rgba(255, 255, 255, 0.62));
-  font-size: 12px;
-  line-height: 1.5;
-  word-break: break-all;
-}
-
-.gfx-source code {
-  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
-  font-size: 12px;
-  color: var(--text, #fff);
-  opacity: 0.8;
-}
-
 
 /* ---- 2.3.0 修改过的工具/画质/插件块，放在最后以覆盖旧定义 ---- */
 
@@ -29620,184 +29402,234 @@ body.sidebar-collapsed .sidebar::after {
 }
 
 /* ═══════════════════════════════════════════════════════════════════
- * 画质配置页：从「注册表导出」收成一张能看的设置面板
+ * 画质配置页 —— 语义分区卡片 v2（2026-12-22 重排：舒展的间距 + 自适应列数 + 并排等高）
  *
- * 原来两个毛病：
- *   ① 每张卡是「标题条 + 一行行 label/value」，行高 7px 上下留白，
- *      17 项的「画质细节」一屏装不下，翻起来像在看注册表；
- *   ② 可编辑行只有 label 和 control 两个子元素，却套在
- *      `1fr 1.1fr auto` 三列网格里 —— 控件落在中间那列，
- *      右边永远空一条，视线对不齐，看着就「素」。
- * 这一版：行改成两列、控件贴右；卡头加一条强调色 + 项数；
- * 行之间补极细分割线；行高 / 内边距 / 输入框整体收一档。
+ * 数据层仍是注册表里的一个个值（每行带原组的 data-entry），这里只管排版：
+ *   · 同语义的设置归进一张大卡：显示与窗口 / 游戏内分辨率 / 画质 / 星穹铁道帧率
+ *   · 小卡用 auto-fit 把一行填满，并排时等高；项数多的宽卡内部 3 列（minmax 360px），
+ *     不再把 17 项硬挤成 4 列；每项给足 160px 控件位
+ *   · 行内左侧中文名、右侧控件；hover 亮一行；卡头是标题 + 项数小胶囊
+ *   · 星铁帧率是一张独立的强调卡，画质卡里重复的 FPS 项已由前端去掉
+ *   · 颜色全走主题变量，深浅主题 / 换强调色都成立
  * ═══════════════════════════════════════════════════════════════════ */
 
 .gfx-grid {
-  grid-template-columns: repeat(auto-fill, minmax(288px, 1fr));
-  gap: 10px;
-  margin-bottom: 12px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr));
+  gap: 14px;
+  align-items: stretch;
+  margin-bottom: 14px;
 }
+
+.gfx-grid .gfx-card { margin-bottom: 0; }
 
 .gfx-card {
-  border-radius: 12px;
+  --gfx-control-w: 160px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
   background:
-    linear-gradient(180deg, color-mix(in srgb, #ffffff 3.5%, transparent), transparent 40%),
-    color-mix(in srgb, #ffffff 1.6%, transparent);
+    linear-gradient(180deg, color-mix(in srgb, var(--text) 4%, transparent), transparent 40%),
+    color-mix(in srgb, var(--surface) 86%, transparent);
+  box-shadow: 0 1px 0 color-mix(in srgb, var(--text) 5%, transparent) inset;
+  overflow: hidden;
+  transition: border-color 0.18s ease;
 }
 
-/* 卡头：左侧一条 2px 强调条 + 顶部渐隐，标题和项数分居两端 */
+.gfx-card-writable:hover { border-color: var(--line-strong); }
+
+.gfx-grid .gfx-card.is-wide { grid-column: 1 / -1; }
+
 .gfx-card > header {
-  position: relative;
-  gap: 8px;
-  padding: 8px 12px 7px 13px;
-  background: transparent;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 17px 20px 6px;
 }
 
 .gfx-card > header::before {
   content: "";
-  position: absolute;
-  left: 0;
-  top: 7px;
-  bottom: 7px;
-  width: 2px;
-  border-radius: 0 2px 2px 0;
+  flex: none;
+  width: 3px;
+  height: 15px;
+  border-radius: 2px;
   background: var(--accent);
-  opacity: 0.55;
 }
 
 .gfx-card > header strong {
-  font-size: 13px;
+  font-size: 15px;
+  font-weight: 600;
   letter-spacing: 0.01em;
+  line-height: 1.3;
 }
 
 .gfx-card > header em {
   margin-left: auto;
-  font-size: 10.5px;
-  opacity: 0.55;
+  flex: none;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text) 5%, transparent);
+  color: var(--muted);
+  font-style: normal;
+  font-size: 11.5px;
+  line-height: 1.6;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.gfx-region-hint {
+  margin: 0 20px 12px 33px;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--muted);
 }
 
 .gfx-card > ul {
-  padding: 3px 0 5px;
+  list-style: none;
+  margin: 0;
+  padding: 0 10px 12px;
 }
 
-/* 两列小卡：行间一条极细分割线，把一长串行分出节奏 */
-.gfx-card:not(.is-wide) > ul > .gfx-row + .gfx-row {
+.gfx-card > ul > .gfx-row + .gfx-row {
   box-shadow: inset 0 1px 0 color-mix(in srgb, var(--line) 62%, transparent);
 }
 
 .gfx-row {
-  padding: 5px 13px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--gfx-control-w);
+  align-items: center;
+  gap: 14px;
+  min-height: 46px;
+  padding: 7px 10px;
+  border-radius: 11px;
   font-size: 13px;
-  gap: 10px;
+  line-height: 1.45;
+  transition: background 0.14s ease;
 }
+
+.gfx-row-edit:hover { background: color-mix(in srgb, var(--text) 4%, transparent); }
 
 .gfx-label {
+  min-width: 0;
   color: var(--text-2, var(--text));
-  opacity: 0.78;
-  font-size: 12.5px;
+  font-size: 13px;
+  line-height: 1.45;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-/* 可编辑行只有 label + control 两个子元素，三列网格会让控件停在中间，
-   右边空一条。这里退回两列，控件直接贴右沿。 */
-.gfx-row-edit {
-  grid-template-columns: minmax(88px, 1fr) auto;
-  padding: 5px 0;
-  cursor: default;
+.gfx-row-edit { cursor: default; }
+
+.gfx-row-edit.is-pending {
+  opacity: 0.5;
+  pointer-events: none;
 }
 
 .gfx-control {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
   gap: 6px;
+  width: var(--gfx-control-w);
+  min-width: 0;
 }
 
-.gfx-input {
-  min-width: 112px;
-  max-width: 196px;
-  padding: 4px 9px;
-  border-radius: 8px;
-  font-size: 12.5px;
-}
-
-.gfx-switch {
-  padding: 2px;
-  gap: 2px;
-  border-radius: 9px;
-}
-
-.gfx-switch button {
-  padding: 3px 10px;
-  border-radius: 7px;
-  font-size: 12px;
-}
-
-.gfx-switch button.active {
-  box-shadow: 0 1px 6px color-mix(in srgb, var(--accent) 22%, transparent);
-}
-
-/* 带 17 项的宽卡：两列排版，行距再收一点，整块不至于拉太长 */
+/* 项数多的宽卡：卡内 3 列（窄窗口自动减列）；不画分隔线，免得跨列串行 */
 .gfx-grid .gfx-card.is-wide > ul {
-  grid-template-columns: repeat(auto-fill, minmax(264px, 1fr));
-  gap: 0 20px;
-  padding: 4px 13px 6px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 360px), 1fr));
+  column-gap: 6px;
+  padding: 0 10px 12px;
 }
 
-.gfx-grid .gfx-card.is-wide .gfx-row {
-  padding: 5px 0;
+.gfx-grid .gfx-card.is-wide > ul > .gfx-row {
+  grid-template-columns: minmax(0, 1fr) var(--gfx-control-w);
 }
 
-.gfx-grid .gfx-card.is-wide .gfx-row-edit {
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--line) 46%, transparent);
-}
+.gfx-grid .gfx-card.is-wide > ul > .gfx-row + .gfx-row { box-shadow: none; }
 
-/* 页脚那段说明：原来是一整段长文，收成一条脚注 */
-.shots-note {
-  max-width: 720px;
-  margin-top: 2px;
-  font-size: 12px;
-  line-height: 1.6;
-  opacity: 0.72;
-}
-
-/* 下拉框和「没读到值」这两处原来**一条样式都没有**：
-   下拉是浏览器原生白底 select，跟旁边自绘的「开启 / 关闭」胶囊、
-   数字输入框完全不是一套，一眼就看得出没做。这里补齐。 */
+.gfx-input,
 .gfx-select {
-  min-width: 116px;
-  max-width: 200px;
-  padding: 5px 26px 5px 10px;
+  width: 100%;
+  max-width: var(--gfx-control-w);
+  height: 34px;
   border: 1px solid var(--line);
-  border-radius: 8px;
-  background-color: var(--panel, var(--bg-deep));
-  background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M3 4.6 6 7.6l3-3' fill='none' stroke='%238b8b96' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
-  background-repeat: no-repeat;
-  background-position: right 8px center;
-  background-size: 12px;
+  border-radius: 10px;
+  background-color: var(--panel, var(--surface-2));
   color: var(--text);
   font: inherit;
   font-size: 12.5px;
   line-height: 1.2;
-  cursor: pointer;
-  -webkit-appearance: none;
-  appearance: none;
   transition: border-color 0.16s ease, box-shadow 0.16s ease;
 }
 
-.gfx-select:hover {
-  border-color: var(--accent-line, rgba(var(--accent-rgb), 0.42));
+.gfx-input {
+  width: 108px;
+  padding: 0 11px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
 }
 
+.gfx-input:hover,
+.gfx-select:hover { border-color: var(--line-strong); }
+
+.gfx-input:focus,
 .gfx-select:focus {
   outline: none;
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--accent-tint, rgba(var(--accent-rgb), 0.14));
 }
 
-/* 原生下拉面板在深色主题下是白底黑字，把能控的部分一起压暗 */
-.gfx-select option {
-  background: var(--bg-deep);
-  color: var(--text);
+.gfx-select {
+  padding: 0 28px 0 12px;
+  cursor: pointer;
+  -webkit-appearance: none;
+  appearance: none;
+  background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M3 4.6 6 7.6l3-3' fill='none' stroke='%238b8b96' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  background-size: 12px;
+}
+
+.gfx-select option { background: var(--bg-deep); color: var(--text); }
+
+.gfx-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 34px;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: var(--panel, var(--surface-2));
+}
+
+.gfx-switch button {
+  height: 26px;
+  min-width: 44px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12.5px;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+.gfx-switch button:hover { color: var(--text); }
+
+.gfx-switch button.active {
+  background: var(--accent-soft, rgba(var(--accent-rgb), 0.14));
+  color: var(--accent-text);
+  font-weight: 600;
 }
 
 .gfx-missing {
+  max-width: var(--gfx-control-w);
   color: var(--muted);
   font-size: 11.5px;
   line-height: 1.4;
@@ -29805,70 +29637,64 @@ body.sidebar-collapsed .sidebar::after {
   opacity: 0.75;
 }
 
-/* 收尾对齐：
-   · 行原来没有左右内边距，标签直接贴在卡片描边上，和卡头的 13px 对不齐；
-   · 下拉 27px、数字框 29px、胶囊 31px，同一列三种高度；
-   统一成 28px，行内边距与卡头一致，控件一律贴右沿。 */
-.gfx-row-edit {
-  padding: 5px 13px;
+/* ── 星穹铁道帧率卡：独立的一张强调卡（画质卡里重复的 FPS 项已去掉） ── */
+.gfx-fps-card {
+  border-color: var(--accent-line, rgba(var(--accent-rgb), 0.42));
+  background:
+    linear-gradient(120deg, color-mix(in srgb, var(--accent) 14%, transparent), transparent 46%),
+    color-mix(in srgb, var(--surface) 88%, transparent);
 }
 
-.gfx-select,
-.gfx-input {
-  width: 120px;
-  height: 28px;
-  padding: 0 9px;
-  line-height: 26px;
+.gfx-fps-card .gfx-row {
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 14px;
+  padding: 10px 10px 6px;
 }
 
-.gfx-select {
-  width: 126px;
-  padding: 0 24px 0 9px;
-  line-height: normal;
+.gfx-fps-card .gfx-row:hover { background: transparent; }
+
+.gfx-value {
+  font-size: 21px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.01em;
+  color: var(--text);
 }
 
-.gfx-switch {
-  height: 28px;
+.gfx-range {
+  color: var(--muted);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.8;
+}
+
+.gfx-actions {
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
+  gap: 12px 18px;
+  margin: 0 20px;
+  padding: 14px 0 16px;
+  border-top: 1px dashed var(--line);
 }
 
-.gfx-switch button {
-  height: 24px;
-  padding: 0 10px;
+.gfx-fps-card .gfx-actions .segmented { padding: 3px; gap: 3px; border-radius: 11px; }
+
+.gfx-fps-card .gfx-actions .segmented button {
+  height: 32px;
+  min-width: 78px;
+  padding: 0 14px;
+  border-radius: 8px;
+  font-size: 13px;
 }
 
-.gfx-missing {
-  max-width: 138px;
-}
-
-/* 控件列固定宽度：下拉 126、数字框 120、胶囊随按钮数变，右端本来各差几像素。
-   给这一列一个统一宽度再靠右对齐，整张卡的控件就落在同一条竖线上。 */
-.gfx-row-edit {
-  grid-template-columns: minmax(88px, 1fr) 132px;
-}
-
-.gfx-control {
-  width: 132px;
+.gfx-hint {
+  flex: 1 1 260px;
   min-width: 0;
-}
-
-.gfx-grid .gfx-card.is-wide .gfx-row-edit {
-  grid-template-columns: minmax(80px, 1fr) 132px;
-}
-
-.gfx-switch button {
-  padding: 0 8px;
-}
-
-/* 「独占 / 无边框 / 窗口」这种三段胶囊比 132px 的控件列宽，之前被压成
-   两行（「独\n占」）。按钮不许换行；控件列仍靠右对齐，胶囊超出时往左溢出，
-   右端照样落在同一条竖线上。 */
-.gfx-switch button {
-  white-space: nowrap;
-}
-
-.gfx-control {
-  justify-content: flex-end;
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.6;
 }
 
 /* ═══════════════════════════════════════════════════════════════════
@@ -32679,6 +32505,10 @@ body.is-idle .modal-backdrop {
   animation: none;
 }
 
+.start-screen-endfield .start-art .start-art-motion {
+  animation: none;
+}
+
 /* 视频本身上下带黑边，仍用 cover + 轻放大把黑边裁掉，只做压暗 */
 .start-screen-endfield .start-art video {
   filter: saturate(1.0) brightness(0.8);
@@ -33406,6 +33236,64 @@ body.is-idle .modal-backdrop {
   /* 两列时最后一排（最多两行）不再拖着下边框 */
   .page-settings .settings-grid > section[data-settings-group]:not([data-settings-group='about']).is-active.settings-span > .setting-row:nth-last-child(-n + 2) {
     border-bottom: 0;
+  }
+}
+
+/* ==================== 设置页 · 游戏分组（2026-12-21） ==================== */
+/*
+ * 反馈：「设置页的游戏项，游戏页开关去掉，游戏页默认显示，然后排版排好点」。
+ *
+ * 为什么单独给 games 一组规则：上面 33412 那条宽屏两列是给「一组里有很多
+ * 独立短设置项」的设计，但 games 分组里每行都带着 3 个 UID 输入框 / 一长串
+ * 渠道包摘要 / 两个按钮，塞进半宽列里会换行错位（左列只有开关、右列从图鉴
+ * UID 开始）。所以 games 在宽屏下也保持**单列**，每行一是说明、二是控件，
+ * 左右对齐、分隔线统一；其它 settings-span 分组不受影响。
+ *
+ * 注意：后面没有再写会盖回来的 `.settings-span` 规则；这里的 `display:block`
+ * 与基础规则 `.settings-grid > [data-settings-group].is-active` 一致，
+ * 只是覆盖宽屏那条 @media 里的两列 grid。
+ */
+.page-settings .settings-grid > section[data-settings-group='games']:not([data-settings-group='about']).is-active.settings-span {
+  display: block;
+}
+
+.page-settings .settings-grid > section[data-settings-group='games'] > .setting-row {
+  align-items: center;
+  gap: 16px;
+  padding: 12px 0;
+}
+
+.page-settings .settings-grid > section[data-settings-group='games'] > .setting-row:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+
+.page-settings .settings-grid > section[data-settings-group='games'] .setting-copy {
+  flex: 1 1 260px;
+}
+
+.page-settings .settings-grid > section[data-settings-group='games'] .setting-control {
+  flex: none;
+  justify-content: flex-end;
+  max-width: 100%;
+}
+
+.page-settings .settings-grid > section[data-settings-group='games'] .cdx-uid-row {
+  gap: 10px;
+}
+
+.page-settings .settings-grid > section[data-settings-group='games'] .cdx-uid-item .text-input {
+  height: 30px;
+}
+
+/* 窄屏（≤1080）：控件列允许换行并铺满，避免 UID 输入框与保存按钮溢出 */
+@media (max-width: 1080px) {
+  .page-settings .settings-grid > section[data-settings-group='games'] > .setting-row {
+    flex-wrap: wrap;
+  }
+
+  .page-settings .settings-grid > section[data-settings-group='games'] .setting-control {
+    flex-wrap: wrap;
   }
 }
 
@@ -35419,11 +35307,20 @@ body.is-idle .modal-foot {
 }
 
 .acct-body::-webkit-scrollbar {
-  width: 6px;
+  width: 10px;
+}
+.acct-body::-webkit-scrollbar-track {
+  background: transparent;
 }
 .acct-body::-webkit-scrollbar-thumb {
-  background: var(--surface-3);
-  border-radius: 3px;
+  background: color-mix(in srgb, var(--accent) 45%, var(--surface-3));
+  border-radius: 5px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+.acct-body::-webkit-scrollbar-thumb:hover {
+  background: var(--accent);
+  background-clip: padding-box;
 }
 
 .acct-head {

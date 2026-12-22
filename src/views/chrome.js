@@ -1151,7 +1151,7 @@ function navigate(route, options = {}) {
   if (route === 'screenshots' && !state.shots && !state.shotsLoading) {
     loadScreenshots(false);
   }
-  if (route === 'graphics' && !state.graphics && !state.graphicsLoading) {
+  if ((route === 'tools' || route === 'graphics') && !state.graphicsLoading) {
     loadGraphics(state.graphicsGame);
   }
   if (route === 'plugins' && !state.plugins.list) {

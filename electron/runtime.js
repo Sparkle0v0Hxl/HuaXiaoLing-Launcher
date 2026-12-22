@@ -13,6 +13,7 @@ const crypto = require('node:crypto');
 const gameFileDb = require('./game-file-db');
 /* 硬链接安全守卫：占用探测 / EPERM 中文提示（2026-11-26） */
 const hardlinkGuard = require('./hardlink-guard');
+const { replaceWithLink, sameInode } = require('./link');
 
 function shouldSkipDir(name) {
   return ['.git', 'node_modules', '.vela-linked-runtime', 'crashsightlog', 'sdklogs'].includes(
@@ -1449,10 +1450,72 @@ async function breakSharedPersistentState(runRoot, options = {}) {
   return result;
 }
 
+/**
+ * 重新链接运行时里与源端内容完全相同、且允许共享的文件。
+ * 只处理两端都存在、大小相等、MD5 相同的文件；可写/渠道态文件由 mustCopyNotLink 跳过。
+ */
+async function repairRuntimeLinks({
+  runtimeRoot,
+  sourceRoots = [],
+  onProgress = () => {},
+  shouldLink = null,
+  signal,
+} = {}) {
+  const result = { checked: 0, alreadyLinked: 0, relinked: 0, skipped: 0, failed: 0, errors: [] };
+  if (!runtimeRoot) return result;
+  const files = await walkFiles(runtimeRoot, signal, (progress) =>
+    onProgress({ phase: 'scan', processed: progress.scanned, total: 0, current: progress.current })
+  );
+  for (const file of files) {
+    if (signal && signal.cancelled) break;
+    const allowed = typeof shouldLink === 'function'
+      ? Boolean(shouldLink(file.rel))
+      : !mustCopyNotLink(file.rel);
+    if (!allowed) {
+      result.skipped += 1;
+      continue;
+    }
+    result.checked += 1;
+    let sourceHit = '';
+    for (const root of sourceRoots || []) {
+      if (!root) continue;
+      const candidate = path.join(root, file.rel);
+      try {
+        const stat = await fsp.stat(candidate);
+        if (!stat.isFile() || stat.size !== file.size) continue;
+        if (await sameInode(candidate, file.full)) {
+          result.alreadyLinked += 1;
+          sourceHit = '';
+          break;
+        }
+        const [left, right] = await Promise.all([fileMd5(candidate), fileMd5(file.full)]);
+        if (left && right && left === right) {
+          sourceHit = candidate;
+          break;
+        }
+      } catch {
+        /* 该源没有这个文件，换下一个源 */
+      }
+    }
+    if (!sourceHit) continue;
+    try {
+      await replaceWithLink(sourceHit, file.full);
+      result.relinked += 1;
+    } catch (error) {
+      result.failed += 1;
+      result.errors.push({ file: file.rel, message: error.message });
+    }
+  }
+  const done = { ...result, phase: 'done' };
+  onProgress(done);
+  return result;
+}
+
 module.exports = {
   prepareLinkedRuntime,
   walkFiles,
   hardlinkTree,
+  repairRuntimeLinks,
   // 文件记账（借鉴 Starward）：hardlinkTree 回传清单，最终路径确定后记进 GameFile.db
   recordPlacedFiles,
   recordPlacedFilesAsync,

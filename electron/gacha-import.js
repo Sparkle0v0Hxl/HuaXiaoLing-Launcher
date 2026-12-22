@@ -4,6 +4,25 @@ const fs = require('node:fs');
 const fsp = require('node:fs/promises');
 const path = require('node:path');
 const { normalizeGachaTime } = require('./gacha-time');
+const {
+  AZUR_POOL_BY_NAME,
+  AZUR_POOL_CATEGORIES,
+  AZUR_POOL_NAMES,
+  azurItemByName,
+  azurItemInfo,
+} = require('./azur-gacha-names');
+
+/*
+ * AP-Url 的 pool_category 填的是「具体池名」（桃笺为契 / 恒常观测 / 恒序观测 …），
+ * 而 AZUR_POOL_BY_NAME 只收分类名（弦定观测 / 角色常驻 …）。按池 id 的前四位反查
+ * 出分类号，两种写法都能认。1001→1、9001→9、10001→10。
+ */
+const AZUR_POOL_NAME_TO_CATEGORY = Object.fromEntries(
+  Object.entries(AZUR_POOL_NAMES).map(([id, name]) => [
+    String(name).replace(/\s+/g, ''),
+    Math.floor(Number(id) / 1000),
+  ])
+);
 
 /*
  * 能导入的游戏。
@@ -14,7 +33,7 @@ const { normalizeGachaTime } = require('./gacha-time');
  *
  * 崩坏3 已整块移除（官方从未开放补给记录接口，公共 API 域名都不存在）。
  */
-const GAMES = new Set(['genshin', 'starrail', 'zzz', 'endfield', 'arknights', 'neverness', 'wutheringwaves']);
+const GAMES = new Set(['genshin', 'starrail', 'zzz', 'endfield', 'arknights', 'neverness', 'wutheringwaves', 'azurpromilia']);
 
 function importsPath(userData) {
   return path.join(userData, 'gacha-imports.json');
@@ -37,7 +56,28 @@ function readImportGroups(filePath) {
 }
 
 function unwrapDocument(data) {
-  if (Array.isArray(data?.list)) return { list: data.list, info: data.info || {} };
+  /*
+   * 2026-12-21：蓝色星原的三种导出（星图 / yoyo-gacha / AP-Url）都不是 UIGF，
+   * 这里顺带把顶层 format / schema / uid 带出去，后面按格式分派给 normalizeAzurRecords。
+   * yoyo-data 的记录在 `gacha` 数组里，顶层 `account.uid` 是账号；AP-Url 的 uid 在顶层。
+   */
+  const info = { ...(data?.info && typeof data.info === 'object' ? data.info : {}) };
+  if (data && typeof data === 'object') {
+    if (data.uid) info.uid = data.uid;
+    if (data.account && typeof data.account === 'object' && data.account.uid) info.uid = data.account.uid;
+    /* yoyo-gate 直出的 yoyo-gacha 用的是 account.player_id，不是 uid */
+    if (data.account && typeof data.account === 'object' && data.account.player_id) {
+      info.player_id = data.account.player_id;
+    }
+  }
+  const wrap = (list, extra = {}) => ({
+    list,
+    info,
+    format: data?.format || '',
+    schema: data?.schema || '',
+    game: extra.game,
+  });
+  if (Array.isArray(data?.list)) return wrap(data.list);
   for (const [key, game] of [
     ['hk4e', 'genshin'],
     ['hkrpg', 'starrail'],
@@ -46,18 +86,51 @@ function unwrapDocument(data) {
     ['arknights', 'arknights'],
     ['nte', 'neverness'],
   ]) {
-    if (Array.isArray(data?.[key])) return { list: data[key], info: data.info || {}, game };
+    if (Array.isArray(data?.[key])) return wrap(data[key], { game });
     if (Array.isArray(data?.[key]?.list)) {
-      return { list: data[key].list, info: data[key].info || data.info || {}, game };
+      return wrap(data[key].list, { game });
     }
   }
-  if (Array.isArray(data?.records)) return { list: data.records, info: data.info || {} };
-  return { list: [], info: data?.info || {} };
+  if (Array.isArray(data?.records)) return wrap(data.records);
+  // yoyo-data（星图 data.json / yoyo-plugin 导出）：抽卡记录在 gacha 数组
+  if (Array.isArray(data?.gacha)) return wrap(data.gacha);
+  // AP-Url 的导入器还支持「按池名分组」的 JSON：{ 弦定观测: [ ... ], 羁点观测: [ ... ] }
+  if (data && typeof data === 'object' && !Array.isArray(data)) {
+    const grouped = [];
+    for (const [key, group] of Object.entries(data)) {
+      if (!Array.isArray(group)) continue;
+      if (!AZUR_POOL_BY_NAME[String(key).replace(/\s+/g, '')]) continue;
+      for (const row of group) {
+        if (row && typeof row === 'object') grouped.push({ pool_category: key, ...row });
+      }
+    }
+    if (grouped.length) return wrap(grouped);
+  }
+  return wrap([]);
 }
 
 function detectGame(document, fileName = '') {
   if (document.game && GAMES.has(document.game)) return document.game;
   const list = document.list || [];
+  /*
+   * 蓝色星原：三种导出都有各自标记，优先按格式认；没有标记时按行字段认
+   * （reward_index + pool_id + item_type 1/9 是 yoyo 系；pool_category 中文池名是 AP-Url）。
+   * 必须在米哈游那几条按 gacha_type 数字的判断之前，避免被误认。
+   */
+  const fmt = String(document.format || '');
+  const schema = String(document.schema || '');
+  if (fmt === 'yoyo-data' || fmt === 'yoyo-gacha' || schema === 'lsxy-gacha-ocr') return 'azurpromilia';
+  if (
+    list.some((item) => {
+      if (!item || typeof item !== 'object') return false;
+      if (typeof item.pool_category === 'string' && AZUR_POOL_BY_NAME[item.pool_category.replace(/\s+/g, '')]) return true;
+      const kind = Number(item.item_type);
+      return item.reward_index !== undefined && item.pool_id !== undefined && (kind === 1 || kind === 9);
+    })
+  ) {
+    return 'azurpromilia';
+  }
+  if (/蓝色星原|蓝原|azurpromilia|promilia/i.test(fileName)) return 'azurpromilia';
   const types = new Set(list.map((item) => Number(item.gacha_type)));
   const text = list
     .slice(0, 200)
@@ -101,6 +174,7 @@ function normalizeTime(value) {
 }
 
 function mapGachaType(game, item) {
+  if (game === 'azurpromilia') return azurGachaType(item);
   const direct = Number(item.gacha_type);
   if (Number.isFinite(direct) && direct > 0) return direct;
   const pool = String(item.pool_type || item.poolType || item.pool_id || item.poolId || '').toLowerCase();
@@ -135,6 +209,197 @@ function mapGachaType(game, item) {
   return 0;
 }
 
+/* ───────────────────────── 蓝色星原：旅谣 ───────────────────────── */
+
+/** 从导出记录里取观测池类型（1 弦定观测 / 2 羁点观测 / 8 新手观测 / 9 角色常驻 / 10 灵子常驻）。 */
+function azurGachaType(item) {
+  const cat = Number(item.category);
+  if ([1, 2, 8, 9, 10].includes(cat)) return cat;
+  const poolCategory = String(item.pool_category || item.poolCategory || '').replace(/\s+/g, '');
+  if (AZUR_POOL_BY_NAME[poolCategory]) return AZUR_POOL_BY_NAME[poolCategory];
+  if (AZUR_POOL_NAME_TO_CATEGORY[poolCategory]) return AZUR_POOL_NAME_TO_CATEGORY[poolCategory];
+  const poolName = String(item.pool_name || item.poolName || '').trim();
+  for (const [id, name] of Object.entries(AZUR_POOL_NAMES)) {
+    if (name === poolName) return Math.floor(Number(id) / 1000);
+  }
+  const poolId = Number(item.pool_id || item.poolId);
+  if (Number.isFinite(poolId) && poolId > 0) return poolId >= 1000 ? Math.floor(poolId / 1000) : poolId;
+  const direct = Number(item.gacha_type);
+  if (Number.isFinite(direct) && direct > 0) return direct;
+  return 0;
+}
+
+/** 角色 / 灵子：yoyo 系用数字 item_type（1 / 9），AP-Url 用中文 type（角色 / 灵子）。 */
+function azurItemKind(item, name) {
+  const raw = item.item_type !== undefined ? item.item_type : item.type;
+  const text = String(raw === undefined || raw === null ? '' : raw).trim();
+  if (text === '9' || text === '灵子' || /spirit|soul/i.test(text)) return 'spirit';
+  if (text === '1' || text === '角色' || /character|hero/i.test(text)) return 'character';
+  if (/^\d+$/.test(text)) return Number(text) === 9 ? 'spirit' : 'character';
+  const hit = azurItemByName(name);
+  return hit && Number(hit.itemType) === 9 ? 'spirit' : 'character';
+}
+
+function azurPoolName(item, type) {
+  const poolName = String(item.pool_name || item.poolName || '').trim();
+  if (poolName) return poolName;
+  const poolId = Number(item.pool_id || item.poolId);
+  if (AZUR_POOL_NAMES[poolId]) return AZUR_POOL_NAMES[poolId];
+  return AZUR_POOL_CATEGORIES[type] || '';
+}
+
+function compareAzurRecordId(a, b) {
+  const sa = String(a || '');
+  const sb = String(b || '');
+  if (sa.length !== sb.length) return sa.length - sb.length;
+  return sa < sb ? -1 : sa > sb ? 1 : 0;
+}
+
+function pushAzurGroup(groups, record) {
+  if (!groups.has(record.Uid)) groups.set(record.Uid, []);
+  groups.get(record.Uid).push(record);
+}
+
+/**
+ * 蓝色星原的三种导出格式（都是 JSON，不是 UIGF）：
+ *   · 星图 / yoyo-data：`{format:'yoyo-data', account:{uid}, gacha:[...]}`，行里只有 record_id / pool_id /
+ *     category / item_type / item_id / reward_index / gacha_time_raw，没有名字和星级；
+ *   · yoyo-gacha：`{format:'yoyo-gacha', records:[...]}`，行里带 item_name / stars / time；
+ *   · AP-Url：`{schema:'lsxy-gacha-ocr', uid, records:[...]}`，行里带 pool_category（中文分类）/
+ *     pool_name / time（精确到分钟）/ name / type（角色|灵子）/ stars，records 是「新 → 旧」。
+ * 同一次十连的 10 条记录时间相同，靠 reward_index 排先后：
+ *   yoyo 系（星图 / yoyo-gate 直出）reward_index 是 enumerate 的下标（0 = 最后抽、最大 = 最先抽，
+ *   见星图 personal_data.py / yoyo-gate gate/gacha.py），所以降序 = 先抽在前；
+ *   yoyo-plugin 内部数据是 1 起升序（1 = 最先抽），这里按批次最小值是否为 0 区分两种口径。
+ * 落盘统一用 pos 表示「真实抽卡顺序」（升序），mergeGroups 再按 Time + pos 排序。
+ */
+function normalizeAzurRecords(document, fallbackUid) {
+  const list = document.list;
+  const isApUrl =
+    document.schema === 'lsxy-gacha-ocr' ||
+    list.some(
+      (item) =>
+        item &&
+        typeof item.pool_category === 'string' &&
+        AZUR_POOL_BY_NAME[item.pool_category.replace(/\s+/g, '')]
+    );
+  const groups = new Map();
+
+  if (isApUrl) {
+    /*
+     * AP-Url 的 records 是「新 → 旧」；从尾部（最旧）往前编号 pos，旧记录的位置不会因为
+     * 以后在头部新增记录而变化。有 draw_index（本池校准序号，1 = 最早）时优先用它。
+     * Id 在无 draw_index 时用「时间|池|物品|星数|从尾部数第几次同键」——同一分钟内抽到两个
+     * 同名同星物品时也能区分，重复导入同一份文件不会重复计数。
+     */
+    const seenTail = new Map();
+    for (let i = list.length - 1; i >= 0; i -= 1) {
+      const item = list[i];
+      if (!item || typeof item !== 'object') continue;
+      const uid = String(item.uid || fallbackUid || '').trim();
+      if (!uid) continue;
+      const time = normalizeTime(item.time || item.gacha_ts || item.gachaTs);
+      if (!time) continue;
+      const gachaType = azurGachaType(item);
+      if (!gachaType) continue;
+      const rawName = String(item.name || item.item_name || '').trim();
+      const hit = azurItemByName(rawName);
+      const info = hit ? azurItemInfo(hit.itemType, hit.itemId) : null;
+      const name = rawName || (info && info.name) || '';
+      const itemType = azurItemKind(item, name);
+      const itemId = hit ? String(hit.itemId) : String(item.item_id || item.itemId || '');
+      const stars = Number(item.stars || item.rank_type || item.rarity) || (info && info.stars) || 0;
+      const key = `${time}|${gachaType}|${itemType}|${name}|${stars}`;
+      const tailSeq = (seenTail.get(key) || 0) + 1;
+      seenTail.set(key, tailSeq);
+      const drawIndex = Number(item.draw_index);
+      const hasDrawIndex = Number.isFinite(drawIndex) && drawIndex > 0;
+      pushAzurGroup(groups, {
+        Uid: uid,
+        Id: hasDrawIndex
+          ? `az-ap-${gachaType}-${drawIndex}`
+          : `az-ap-${time}-${gachaType}-${itemType}-${name}-${stars}-${tailSeq}`,
+        Name: name,
+        Time: time,
+        ItemId: itemId,
+        ItemType: itemType,
+        RankType: stars,
+        GachaType: gachaType,
+        poolName: azurPoolName(item, gachaType),
+        pos: hasDrawIndex ? drawIndex : list.length - i,
+      });
+    }
+    return [...groups.entries()].map(([uid, records]) => ({ game: 'azurpromilia', uid, records }));
+  }
+
+  // yoyo 系：先收集原始行，再按「真实顺序」全局排序编号 pos。
+  const rows = [];
+  const batchMin = new Map();
+  for (let index = 0; index < list.length; index += 1) {
+    const item = list[index];
+    if (!item || typeof item !== 'object') continue;
+    const uid = String(item.uid || item.player_id || fallbackUid || '').trim();
+    if (!uid) continue;
+    const time = normalizeTime(
+      item.time || item.gacha_ts || item.gachaTs || item.gacha_time_raw || item.gachaTimeRaw
+    );
+    if (!time) continue;
+    const gachaType = azurGachaType(item);
+    if (!gachaType) continue;
+    const itemType = azurItemKind(item, String(item.item_name || item.name || '').trim());
+    const rawItemId = item.item_id !== undefined ? item.item_id : item.itemId;
+    const itemId = String(rawItemId === undefined || rawItemId === null ? '' : rawItemId);
+    const info = azurItemInfo(itemType === 'spirit' ? 9 : 1, itemId);
+    const name = String(item.item_name || item.name || '').trim() || (info && info.name) || '';
+    const stars = Number(item.stars || item.rank_type || item.rarity) || (info && info.stars) || 0;
+    const recordId = String(item.record_id || item.recordId || item.id || '');
+    const rewardRaw = item.reward_index !== undefined ? item.reward_index : item.rewardIndex;
+    const rewardIndex = Number(rewardRaw);
+    const hasReward = Number.isFinite(rewardIndex);
+    if (recordId && hasReward) {
+      const batchKey = `${uid}|${recordId}`;
+      const cur = batchMin.get(batchKey);
+      if (cur === undefined || rewardIndex < cur) batchMin.set(batchKey, rewardIndex);
+    }
+    rows.push({ item, index, uid, time, gachaType, itemType, itemId, name, stars, recordId, rewardIndex, hasReward });
+  }
+  // 排序：时间升序 → record_id 升序 → 批内真实顺序（0 起口径降序 / 1 起口径升序）。
+  rows.sort((a, b) => {
+    const byTime = a.time.localeCompare(b.time);
+    if (byTime !== 0) return byTime;
+    const byId = compareAzurRecordId(a.recordId, b.recordId);
+    if (byId !== 0) return byId;
+    if (a.hasReward && b.hasReward) {
+      const asc = (batchMin.get(`${a.uid}|${a.recordId}`) ?? 0) >= 1;
+      const diff = asc ? a.rewardIndex - b.rewardIndex : b.rewardIndex - a.rewardIndex;
+      if (diff !== 0) return diff;
+    }
+    return a.index - b.index;
+  });
+  const counters = new Map();
+  for (const row of rows) {
+    const pos = (counters.get(row.uid) || 0) + 1;
+    counters.set(row.uid, pos);
+    const id =
+      row.recordId && row.hasReward
+        ? `az-${row.recordId}-${row.rewardIndex}`
+        : `az-${row.time}-${row.gachaType}-${row.itemId}-${row.name}-${row.stars}-${row.index}`;
+    pushAzurGroup(groups, {
+      Uid: row.uid,
+      Id: id,
+      Name: row.name,
+      Time: row.time,
+      ItemId: row.itemId,
+      ItemType: row.itemType,
+      RankType: row.stars,
+      GachaType: row.gachaType,
+      poolName: azurPoolName(row.item, row.gachaType),
+      pos,
+    });
+  }
+  return [...groups.entries()].map(([uid, records]) => ({ game: 'azurpromilia', uid, records }));
+}
+
 function normalizeRecords(document, game, options = {}) {
   const fallbackUid = String(
     options.fallbackUid ||
@@ -143,6 +408,7 @@ function normalizeRecords(document, game, options = {}) {
       (game === 'neverness' ? 'NTE' : '') ||
       ''
   ).trim();
+  if (game === 'azurpromilia') return normalizeAzurRecords(document, fallbackUid);
   const groups = new Map();
   document.list.forEach((item, index) => {
     const uid = String(item.uid || item.player_id || fallbackUid || '').trim();

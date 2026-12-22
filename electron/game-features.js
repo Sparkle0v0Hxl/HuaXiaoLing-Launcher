@@ -205,6 +205,43 @@ const FEATURES = [
     category: 'info',
     needsLogin: false,
   },
+  /*
+   * 资料层四个面（2026-12-16 能力收口）：以前写死在渲染层 caps.js 的
+   * DOC_SURFACE_TABLE 里，现在统一收敛到这里，caps-snapshot 由脚本生成。
+   * trait.state: 'ok' | 'partial'（none 不登记，caps 自动补灰）。
+   */
+  {
+    key: 'codex',
+    name: '图鉴',
+    eyebrow: 'CODEX',
+    desc: '角色 / 武器 / 装备资料库',
+    category: 'doc',
+    needsLogin: false,
+  },
+  {
+    key: 'mine',
+    name: '我的角色',
+    eyebrow: 'MY CHARACTERS',
+    desc: '已拥有角色、面板与装备',
+    category: 'doc',
+    needsLogin: true,
+  },
+  {
+    key: 'bench',
+    name: '养成',
+    eyebrow: 'PROGRESSION',
+    desc: '养成材料、技能与推荐路线',
+    category: 'doc',
+    needsLogin: false,
+  },
+  {
+    key: 'achievements',
+    name: '成就',
+    eyebrow: 'ACHIEVEMENTS',
+    desc: '成就条目与达成情况',
+    category: 'doc',
+    needsLogin: false,
+  },
 ];
 
 const FEATURE_MAP = new Map(FEATURES.map((item) => [item.key, item]));
@@ -424,6 +461,10 @@ const TRAITS = {
     graphics: { kind: 'registry', key: 'HKCU\\Software\\miHoYo\\原神' },
     'install-manager': { kind: 'hyp' },
     notice: { kind: 'notice', api: 'genshin' },
+    codex: { kind: 'surface', state: 'ok', provider: 'gi.yatta.moe' },
+    mine: { kind: 'surface', state: 'ok', provider: 'enka + 米游社' },
+    bench: { kind: 'surface', state: 'ok' },
+    achievements: { kind: 'surface', state: 'ok' },
   },
   starrail: {
     'daily-note': {
@@ -452,6 +493,10 @@ const TRAITS = {
     graphics: { kind: 'registry', key: 'HKCU\\Software\\miHoYo\\崩坏：星穹铁道' },
     'install-manager': { kind: 'hyp' },
     notice: { kind: 'notice', api: 'starrail' },
+    codex: { kind: 'surface', state: 'ok', provider: 'StarRailRes' },
+    mine: { kind: 'surface', state: 'ok', provider: 'enka + 米游社' },
+    bench: { kind: 'surface', state: 'ok' },
+    achievements: { kind: 'surface', state: 'ok', provider: 'StarRailRes（1993 条）' },
   },
   zzz: {
     /*
@@ -483,6 +528,11 @@ const TRAITS = {
     graphics: { kind: 'registry', key: 'HKCU\\Software\\miHoYo\\绝区零' },
     'install-manager': { kind: 'hyp' },
     notice: { kind: 'notice', api: 'zzz' },
+    codex: { kind: 'surface', state: 'ok', provider: 'enka store' },
+    // 绝区零 avatar/info 恒定返回 -400005：音擎与驱动盘官方未开接口
+    mine: { kind: 'surface', state: 'partial', provider: 'enka', reason: '音擎 / 驱动盘接口官方未开放' },
+    bench: { kind: 'surface', state: 'ok' },
+    achievements: { kind: 'surface', state: 'ok' },
   },
   bh3: {
     /*
@@ -513,9 +563,14 @@ const TRAITS = {
     },
     'play-time': { kind: 'local' },
     screenshot: { kind: 'local' },
-    graphics: { kind: 'registry', key: 'HKCU\\Software\\miHoYo\\崩坏3' },
+    // 2026-12-22 实测：注册表里是 Honkai Impact 3，「崩坏3」这个键不存在。
+    // 该键下目前只有 CollapseLauncher_CustomArgs、没有画质值 → 界面如实报「没有画质配置」。
+    graphics: { kind: 'registry', key: 'HKCU\\Software\\miHoYo\\Honkai Impact 3' },
     'install-manager': { kind: 'hyp' },
     notice: { kind: 'notice', api: 'bh3' },
+    codex: { kind: 'surface', state: 'partial', provider: '圣芙蕾雅', reason: '公开元数据较少' },
+    mine: { kind: 'surface', state: 'partial', provider: 'act-api-takumi' },
+    achievements: { kind: 'surface', state: 'partial' },
   },
   hyg: {
     /*
@@ -531,10 +586,12 @@ const TRAITS = {
      * 不写的：
      *   gacha —— 没有可用的公开抽卡记录 operation host（见 GAMES 里的说明）
      *   daily-note / 各种战绩 —— 官方没有对外端点
-     *   graphics —— 还没有实测过它的注册表结构，不凭猜测挂一个 HKCU 键上去
+     * graphics（2026-12-22 补齐）：实测 HKCU\Software\miHoYo\星布谷地 下有一整套
+     *   Unity Screenmanager 画质值（与自动探测命中的是同一个键），挂成 trait，不再每次探测。
      */
     'play-time': { kind: 'local' },
     screenshot: { kind: 'local' },
+    graphics: { kind: 'registry', key: 'HKCU\\Software\\miHoYo\\星布谷地' },
     'install-manager': { kind: 'hyp' },
     notice: { kind: 'notice', api: 'hyg' },
   },
@@ -551,6 +608,17 @@ const TRAITS = {
     screenshot: { kind: 'local' },
     'install-manager': { kind: 'pack', id: 'endfield' },
     notice: { kind: 'notice', api: 'endfield' },
+    codex: { kind: 'surface', state: 'ok', provider: 'PRTS' },
+    mine: { kind: 'surface', state: 'ok', provider: '森空岛 + enka' },
+    bench: { kind: 'surface', state: 'ok' },
+    achievements: { kind: 'surface', state: 'partial' },
+    /*
+     * 画质：2026-12-22 实测。终末地画质写在 HKCU\Software\Hypergryph\Endfield
+     * （338 个值，过滤出 29 条画质项：分辨率/帧率/阴影/体积雾/体积云/超分…）。
+     * HKCU\Software\Gryphline\Endfield 是旧版本留下的键（只有 6 条 Unity Screenmanager 项），
+     * graphics-detect 的旧缓存也记着它，所以这里用 trait 钉死正确的那一个。
+     */
+    graphics: { kind: 'registry', key: 'HKCU\\Software\\Hypergryph\\Endfield' },
   },
   neverness: {
     gacha: { kind: 'db', table: 'GachaImport' },
@@ -558,12 +626,17 @@ const TRAITS = {
     screenshot: { kind: 'local' },
     'install-manager': { kind: 'pack', id: 'neverness' },
     notice: { kind: 'notice', api: 'neverness' },
+    codex: { kind: 'surface', state: 'partial', provider: 'BWIKI', reason: '社区站，无结构化 API' },
   },
   arknights: {
     'play-time': { kind: 'local' },
     screenshot: { kind: 'local' },
     'install-manager': { kind: 'pack', id: 'arknights' },
     notice: { kind: 'notice', api: 'arknights' },
+    codex: { kind: 'surface', state: 'ok', provider: 'PRTS' },
+    mine: { kind: 'surface', state: 'ok', provider: '森空岛' },
+    bench: { kind: 'surface', state: 'ok' },
+    achievements: { kind: 'surface', state: 'partial' },
   },
   wutheringwaves: {
     /*
@@ -579,6 +652,8 @@ const TRAITS = {
     screenshot: { kind: 'local' },
     'install-manager': { kind: 'pack', id: 'wutheringwaves' },
     notice: { kind: 'notice', api: 'wutheringwaves' },
+    codex: { kind: 'surface', state: 'ok', provider: '库街区 + yatta' },
+    achievements: { kind: 'surface', state: 'partial' },
   },
   azurpromilia: {
     /*
@@ -595,6 +670,7 @@ const TRAITS = {
     'play-time': { kind: 'local' },
     screenshot: { kind: 'local' },
     notice: { kind: 'notice', api: 'azurpromilia' },
+    codex: { kind: 'surface', state: 'partial', provider: 'promilia.wiki', reason: '社区站，无结构化 API' },
   },
 };
 

@@ -888,7 +888,7 @@ async function probeCdn(url, signal) {
   const arms = [AbortSignal.timeout(15000)];
   if (signal) arms.push(signal);
   try {
-    const res = await fetch(url, {
+    const res = await directFetch(url, {
       method: 'HEAD',
       headers: { 'user-agent': 'Mozilla/5.0' },
       signal: AbortSignal.any(arms),
@@ -1332,6 +1332,8 @@ async function ensureGlobalRuntime({ dir, code, onLog, onProgress, signal }) {
 
 module.exports = {
   CHANNEL_FILES,
+  channelCodeOf,
+  loadC500Plan,
   ensureChannelRuntime,
   MD5_HELPER: md5File,
   /*

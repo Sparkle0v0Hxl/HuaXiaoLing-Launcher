@@ -4,12 +4,8 @@
  * 图鉴 IPC：codex:* 通道 + 版本化落盘。
  *
  * ══ 设计约束（沿用设计文档）════════════════════════════════════════
- * §11.1 第 1 条：`codex.enabled === false` 时**不注册处理器** ——
- *   这不是「注册了但返回空」，而是压根没有这些通道。
- *   所以 install 时要检查开关；开关后续变化由主进程重启/重新 install 生效。
- *   摆放上写成「动态判断」而不是「启动时判断一次」，是因为用户可能在设置里
- *   打开开关却不重启启动器 —— 那种情况下打开图鉴会 404。
- *   折中：注册时检查一次 + 每次调用再检查一次（成本可忽略）。
+ * 2026-12-21 用户要求去掉设置页的游戏页开关、游戏页默认显示：
+ *   这些通道无条件注册、无条件可用，不再看任何 codex.enabled 开关。
  *
  * §11.1 第 4 条：数据目录隔离到 `userData/codex/`，不碰 GameFile.db、
  *   不改 launcher-data 既有键。
@@ -34,6 +30,8 @@ const path = require('node:path');
 const { ipcMain, app } = require('electron');
 
 const sources = require('./codex-sources');
+/* 绝区零中文名映射：Enka 源无中文字段，固化一份 id→中文名（2026-12-18） */
+const { applyZzzNames } = require('./codex-zzz-names');
 
 /*
  * 官方角色数据（米游社 / HoYoLAB 登录态）。
@@ -180,6 +178,17 @@ function applyOfficialOverrides(chars, owned) {
 }
 
 /**
+ * 图鉴索引返回前的最终加工，三条路径（缓存 / 新拉 / stale）共用同一口径。
+ *
+ * 顺序：先官方覆盖（已拥有角色用米游社按账号给的准确译名），再绝区零中文名
+ * 映射（只补 nameIsInternal 的未拥有角色，不会覆盖官方名）。
+ */
+function enrichCodexChars(game, baseChars, owned) {
+  const official = applyOfficialOverrides(baseChars, owned);
+  return game === 'zzz' ? applyZzzNames(official) : official;
+}
+
+/**
  * 读出本机安装的游戏版本号。
  *
  * 为什么要它：用户明确要求「配队推荐要随版本更新获取，角色突破、材料需求也要随着更新的」。
@@ -199,13 +208,39 @@ function resolveGameVersion(game) {
     const { getStore } = module.exports.__ctx || {};
     const store = getStore && getStore();
     const games = (store && store.data && store.data.games) || [];
-    const hit = games.find((g) => g && (g.key === game || g.id === game));
-    const dir = hit && (hit.path || hit.installPath || hit.dir);
-    if (!dir) return Promise.resolve('');
-    const iniPath = path.join(dir, 'config.ini');
-    return fsp
-      .readFile(iniPath, 'utf8')
-      .then((raw) => {
+    /*
+     * 内置游戏的 id 是 `builtin-genshin`，游戏键在 builtinKey 上；
+     * 只比 g.key / g.id 永远找不到（版本号恒为空 → 版本感知失效）。
+     */
+    const hit = games.find(
+      (g) => g && (g.builtinKey === game || g.key === game || g.id === game || g.id === `builtin-${game}`)
+    );
+    if (!hit) return Promise.resolve('');
+    /*
+     * path 是 exe 完整路径，不是安装目录；优先用 workDir / 当前服务器的 root，
+     * 找不到再退回 exe 所在目录与其它历史字段。
+     */
+    const server =
+      (Array.isArray(hit.servers) ? hit.servers.find((s) => s && s.id === hit.activeServerId) : null) ||
+      (Array.isArray(hit.servers) ? hit.servers.find((s) => s && s.root) : null) ||
+      null;
+    const rawPath = String(hit.path || '');
+    const dirs = [];
+    const pushDir = (value) => {
+      const dir = String(value || '').trim();
+      if (dir && !dirs.some((d) => d.toLowerCase() === dir.toLowerCase())) dirs.push(dir);
+    };
+    pushDir(hit.workDir);
+    pushDir(server && server.root);
+    if (/\.exe$/i.test(rawPath)) pushDir(path.dirname(rawPath));
+    else pushDir(rawPath);
+    pushDir(hit.installPath);
+    pushDir(hit.dir);
+    if (!dirs.length) return Promise.resolve('');
+
+    const readOne = async (dir) => {
+      try {
+        const raw = await fsp.readFile(path.join(dir, 'config.ini'), 'utf8');
         const m = /^\s*game_version\s*=\s*(\S+)/im.exec(raw);
         const v = m ? m[1] : '';
         /*
@@ -214,27 +249,32 @@ function resolveGameVersion(game) {
          * 拿它当版本会让缓存天天失效。
          */
         return /^\d[\w.]{0,23}$/.test(v) ? v : '';
-      })
-      .catch(() => '');
+      } catch {
+        return '';
+      }
+    };
+    return (async () => {
+      for (const dir of dirs) {
+        const version = await readOne(dir);
+        if (version) return version;
+      }
+      return '';
+    })();
   } catch {
     return Promise.resolve('');
   }
 }
 
-/** 检查开关。 */
-function codexEnabled() {
-  try {
-    const { getStore } = module.exports.__ctx || {};
-    if (!getStore) return false;
-    const s = getStore().data && getStore().data.settings;
-    return Boolean(s && s.codex && s.codex.enabled === true);
-  } catch {
-    return false;
-  }
-}
-
 function installCodexIpc(ctx) {
   module.exports.__ctx = ctx || {};
+  // 星铁等资料表落盘缓存到 userData/codex/sources，重启后养成页不再每次重拉全量 JSON
+  try {
+    if (typeof sources.setCacheDir === 'function') {
+      sources.setCacheDir(path.join(codexDir(), 'sources'));
+    }
+  } catch {
+    /* 缓存目录不可用不影响图鉴 */
+  }
   /*
    * 解构出 roster 需要的三样东西（2026-12-08 加）：
    *   readHoyolabStore —— 读登录态（provider → { accounts: [{ cookie }] }）
@@ -243,29 +283,59 @@ function installCodexIpc(ctx) {
    */
   const { getStore, readHoyolabStore, pickHoyolabAccount } = ctx || {};
 
-  const enabled = () => {
+  /**
+   * 取「这个游戏现在该读哪个 UID」。
+   *
+   * 顺序与 codex:player 保持一致（2026-12-18）：
+   *   ① 绑定账号 roles 里该游戏的 uid；
+   *   ② 设置里手填的 settings.codex.uid[game]。
+   *
+   * 单独抽出来是因为 officialOwnedOf / 配队池这两处也要用同一个口径，
+   * 否则换了账号之后图鉴索引合并、配队池还是按旧 UID 读缓存，两处数据打架。
+   */
+  const uidOfGame = async (game) => {
     try {
       const s = getStore && getStore().data && getStore().data.settings;
-      return Boolean(s && s.codex && s.codex.enabled === true);
+      const b = s && s.codex && s.codex.account && s.codex.account[game];
+      if (b && b.accountId) {
+        const provider = b.provider === 'hoyolab' ? 'hoyolab' : 'miyoushe';
+        const store = await readHoyolabStore(provider);
+        const account = store && Array.isArray(store.accounts)
+          ? store.accounts.find((x) => String(x.id) === String(b.accountId))
+          : null;
+        const roles = account && Array.isArray(account.roles) ? account.roles : [];
+        const hit = roles.find((r) => String(r && r.game) === game && r.uid);
+        if (hit) return String(hit.uid);
+      }
     } catch {
-      return false;
+      /* 落到手填 UID */
+    }
+    try {
+      const s = getStore && getStore().data && getStore().data.settings;
+      return String((s && s.codex && s.codex.uid && s.codex.uid[game]) || '').trim();
+    } catch {
+      return '';
     }
   };
 
-  /*
-   * 这个模块的处理器**只在开关打开时才有意义**，但注册本身是一次性的。
-   * 折中处理：注册时无条件注册，每次调用先查开关；关着就返回 ok:false + 一句
-   * 「游戏页没开启」，而不是让渲染层拿到 IPC 不存在的怪异错误。
-   *
-   * 为什么不真按开关注册/注销：注销要跟踪状态、还要处理竞态（用户点开关那一刻
-   * 正好有个请求在飞）。而 §11.1 要的语义是「代码等于不存在」——
-   * 从**用户可见行为**上看，返回明确的未开启态与通道不存在是一样的（都不可用），
-   * 但前者能让界面显示一句人话，体验更好。
+  /**
+   * 用官方账号数据合并图鉴索引（名字 / 星级 / 图标以官方为准）。
+   * 需要用户在设置里填过 UID 且本地有官方角色缓存；拿不到就原样返回。
    */
+  const officialOwnedOf = async (game) => {
+    try {
+      const uid = await uidOfGame(game);
+      if (!uid) return [];
+      const pf = await readPlayerFile(game, uid);
+      if (pf && pf.fromOfficial === true && Array.isArray(pf.owned)) return pf.owned;
+    } catch {
+      /* 合并失败不影响图鉴本体 */
+    }
+    return [];
+  };
 
   /** codex:index —— 取某游戏图鉴索引（优先读盘，force 才重新拉）。 */
   ipcMain.handle('codex:index', async (_event, input = {}) => {
-    if (!enabled()) return { ok: false, error: '游戏页还没开启' };
     const game = String(input.game || '');
     if (!sources.supportsCodex(game)) {
       return { ok: false, error: `这款游戏还没有接入图鉴：${game || '(空)'}` };
@@ -281,11 +351,17 @@ function installCodexIpc(ctx) {
     if (!force) {
       const cached = await readIndexFile(game);
       if (isIndexFresh(cached, gameVersion)) {
+        // ★ 2026-12-18：缓存里的老数据没有 nameCard/新角色，读盘后也补一遍胡桃元数据
+        const chars = enrichCodexChars(
+          game,
+          game === 'genshin' ? sources.applySnapMeta(cached.chars) : cached.chars,
+          await officialOwnedOf(game),
+        );
         return {
           ok: true,
           game,
-          chars: cached.chars,
-          count: cached.chars.length,
+          chars,
+          count: chars.length,
           updatedAt: Number(cached.updatedAt) || 0,
           gameVersion: String(cached.gameVersion || ''),
           fromCache: true,
@@ -297,10 +373,11 @@ function installCodexIpc(ctx) {
     try {
       const result = await sources.codexIndex(game);
       const stamp = stampOf(result.chars);
+      const enriched = game === 'genshin' ? sources.applySnapMeta(result.chars) : result.chars;
       const payload = {
         game,
-        chars: result.chars,
-        count: result.count,
+        chars: enriched,
+        count: enriched.length,
         updatedAt: stamp.updatedAt,
         gameVersion: String((result && result.gameVersion) || gameVersion || ''),
         fingerprint: stamp.fingerprint,
@@ -308,7 +385,8 @@ function installCodexIpc(ctx) {
       };
       // 落盘失败不影响本次返回（只是下次还得重拉）
       await writeIndexFile(game, payload).catch(() => {});
-      return { ok: true, ...payload, fromCache: false };
+      const chars = enrichCodexChars(game, payload.chars, await officialOwnedOf(game));
+      return { ok: true, ...payload, chars, count: chars.length, fromCache: false };
     } catch (error) {
       /*
        * 拉取失败：**先看看盘上有没有旧数据**。
@@ -318,11 +396,16 @@ function installCodexIpc(ctx) {
       const stale = await readIndexFile(game);
       const msg = humanizeCodexError(error);
       if (stale && Array.isArray(stale.chars) && stale.chars.length) {
+        const chars = enrichCodexChars(
+          game,
+          game === 'genshin' ? sources.applySnapMeta(stale.chars) : stale.chars,
+          await officialOwnedOf(game),
+        );
         return {
           ok: true,
           game,
-          chars: stale.chars,
-          count: stale.chars.length,
+          chars,
+          count: chars.length,
           updatedAt: Number(stale.updatedAt) || 0,
           fromCache: true,
           stale: true,
@@ -342,7 +425,6 @@ function installCodexIpc(ctx) {
    * 图鉴详情不用它，养成页单独拉。
    */
   ipcMain.handle('codex:growth', async (_event, input = {}) => {
-    if (!enabled()) return { ok: false, error: '游戏页还没开启' };
     const game = String(input.game || '');
     const key = String(input.key || '');
     if (!key) return { ok: false, error: '没有指定角色' };
@@ -366,11 +448,7 @@ function installCodexIpc(ctx) {
       let guideNote = '';
       let guideAsOf = '';
       try {
-        const store = getStore && getStore();
-        const uid = String(
-          (store && store.data && store.data.settings && store.data.settings.codex
-            && store.data.settings.codex.uid && store.data.settings.codex.uid[game]) || '',
-        ).trim();
+        const uid = await uidOfGame(game);
         /* 直接读已落盘的玩家缓存，不重新联网（养成页不该为了配队再打一次官方接口） */
         const cachedPlayer = uid ? await readPlayerFile(game, uid).catch(() => null) : null;
         const pool = ((cachedPlayer && Array.isArray(cachedPlayer.owned) ? cachedPlayer.owned : []) || []).filter(
@@ -547,7 +625,6 @@ function installCodexIpc(ctx) {
   });
 
   ipcMain.handle('codex:detail', async (_event, input = {}) => {
-    if (!enabled()) return { ok: false, error: '游戏页还没开启' };
     const key = String(input.key || '');
     if (!key) return { ok: false, error: '没有指定角色' };
 
@@ -605,7 +682,6 @@ function installCodexIpc(ctx) {
 
   /** codex:update —— 强制重新拉某游戏图鉴（概览/Tab 的「更新」按钮）。 */
   ipcMain.handle('codex:update', async (_event, input = {}) => {
-    if (!enabled()) return { ok: false, error: '游戏页还没开启' };
     const game = String(input.game || '');
     if (!sources.supportsCodex(game)) {
       return { ok: false, error: `这款游戏还没有接入图鉴：${game || '(空)'}` };
@@ -636,16 +712,46 @@ function installCodexIpc(ctx) {
     }
   });
 
+  /** 绑定变更后只清除对应游戏的玩家缓存，保留官方角色资料索引。 */
+  ipcMain.handle('codex:clear-players', async (_event, input = {}) => {
+    const allowed = ['genshin', 'starrail', 'zzz'];
+    const games = Array.isArray(input.games) ? input.games.filter((g) => allowed.includes(g)) : [];
+    try {
+      for (const game of games) {
+        // playerMemo 的键形如 official:<game>:<uid>|<accountKey>，按 :<game>: 匹配。
+        const tail = ':' + game + ':';
+        for (const key of Array.from(playerMemo.keys())) {
+          if (String(key).includes(tail)) playerMemo.delete(key);
+        }
+        for (const name of await fsp.readdir(codexDir())) {
+          if (name.startsWith('player-' + game + '-') && name.endsWith('.json')) {
+            await fsp.rm(path.join(codexDir(), name), { force: true });
+          }
+        }
+      }
+      return { ok: true, cleared: games };
+    } catch (error) {
+      return { ok: false, error: String((error && error.message) || error) };
+    }
+  });
+
   /** codex:clear —— 清空某游戏（或全部）图鉴缓存。 */
   ipcMain.handle('codex:clear', async (_event, input = {}) => {
-    if (!enabled()) return { ok: false, error: '游戏页还没开启' };
     const game = String(input.game || '');
     try {
+      const dir = codexDir();
+      const detailDir = path.join(dir, 'detail');
       if (game) {
         await fsp.rm(indexPath(game), { force: true });
+        // 详情缓存文件名为 <game>_<id>.json，按前缀一并清理，避免清完索引还命中旧详情
+        const detailFiles = await fsp.readdir(detailDir).catch(() => []);
+        for (const f of detailFiles) {
+          if (f.startsWith(`${game}_`)) {
+            await fsp.rm(path.join(detailDir, f), { force: true }).catch(() => {});
+          }
+        }
         return { ok: true, cleared: [game] };
       }
-      const dir = codexDir();
       const files = await fsp.readdir(dir).catch(() => []);
       const cleared = [];
       for (const f of files) {
@@ -654,6 +760,7 @@ function installCodexIpc(ctx) {
           cleared.push(f.replace(/\.json$/, ''));
         }
       }
+      await fsp.rm(detailDir, { recursive: true, force: true }).catch(() => {});
       return { ok: true, cleared };
     } catch (error) {
       return { ok: false, error: String((error && error.message) || error) };
@@ -673,17 +780,34 @@ function installCodexIpc(ctx) {
    * 用户自己的账号，不存在「看到别人数据」的隐私问题。
    * ──────────────────────────────────────────────────────────────── */
   const PLAYER_TTL_MS = 5 * 60 * 1000;
-  const playerMemo = new Map(); // `${game}:${uid}` → { data, at }
+  const playerMemo = new Map(); // `official:${game}:${uid}|${accountKey}` → { data, at }
 
   function playerPath(game, uid) {
     return path.join(codexDir(), `player-${String(game).replace(/[^\w-]/g, '')}-${String(uid).replace(/\D/g, '')}.json`);
   }
 
-  async function readPlayerFile(game, uid) {
+  /** 当前某个游戏绑定的账号身份；未绑定返回 default。供所有玩家缓存读取点统一隔离。 */
+  function boundKeyOf(game) {
+    try {
+      const s = getStore && getStore().data && getStore().data.settings;
+      const b = s && s.codex && s.codex.account && s.codex.account[game];
+      return b && b.accountId
+        ? (b.provider === 'hoyolab' ? 'hoyolab' : 'miyoushe') + ':' + String(b.accountId)
+        : 'default';
+    } catch {
+      return 'default';
+    }
+  }
+
+  async function readPlayerFile(game, uid, expectedAccountKey) {
+    // 未显式传账号身份时，按该游戏的绑定推导；这样配队池/图标合并也不会读到别的账号缓存。
+    const wantKey = expectedAccountKey === undefined ? boundKeyOf(game) : expectedAccountKey;
     try {
       const raw = await fsp.readFile(playerPath(game, uid), 'utf8');
       const parsed = JSON.parse(raw);
       if (!parsed || !Array.isArray(parsed.owned)) return null;
+      // 落盘文件按 uid 命名，但不同米游社账号可能读到不同角色；按绑定身份校验，串号即视为未命中。
+      if (wantKey && parsed.accountKey && parsed.accountKey !== wantKey) return null;
       return parsed;
     } catch {
       return null;
@@ -701,6 +825,41 @@ function installCodexIpc(ctx) {
     } catch {
       /* 落盘失败不影响本次返回 */
     }
+  }
+
+  /**
+   * 按 UID 首位推断服务器分区（米游社 game_record 接口的 server 参数）。
+   * 规则来自米游社公开约定，多年稳定：
+   *   原神：1/2→cn_gf01（官服天空岛），5→cn_qd01（B服世界树），6/7/8/9→os_asia/eur/usa/tw,hk,mo
+   *   星铁：1/2→cn_gf01，5→cn_qd01，6/7/8/9→os_asia/eur/usa/tw,hk,mo
+   *   绝区零：1/2→cn_gf01，5→cn_qd01，6/7/8/9→os_asia/eur/usa/tw,hk,mo
+   * 注意：国际服按首位细分需要更精确的规则，这里给出保守可用值，
+   * 官方接口若返回 region 错误会自然失败并回落 Enka，不会串数据。
+   */
+  function inferServerFromUid(game, uid) {
+    const u = String(uid || '').trim();
+    if (!/^\d{6,12}$/.test(u)) return '';
+    const first = u[0];
+    if (game === 'genshin') {
+      if (first === '1' || first === '2') return 'cn_gf01';
+      if (first === '5') return 'cn_qd01';
+      if (first === '6') return 'os_asia';
+      if (first === '7') return 'os_eur';
+      if (first === '8') return 'os_usa';
+      if (first === '9') return 'os_tw';
+      return '';
+    }
+    // 星铁 / 绝区零：国服同样 1/2、5，海外首位语义一致
+    if (game === 'starrail' || game === 'zzz') {
+      if (first === '1' || first === '2') return 'cn_gf01';
+      if (first === '5') return 'cn_qd01';
+      if (first === '6') return 'os_asia';
+      if (first === '7') return 'os_eur';
+      if (first === '8') return 'os_usa';
+      if (first === '9') return 'os_tw';
+      return '';
+    }
+    return '';
   }
 
   /**
@@ -722,6 +881,12 @@ function installCodexIpc(ctx) {
       name: String(c.name || ''),
       icon: String(c.icon || ''),
       splash: String(c.image || ''),
+      /*
+       * ★ 2026-12-18：名片背景（胡桃元数据 NameCard.PicturePrefix）。
+       * 角色详情主卡按它拼 api.snaphutaorp.org 的名片图，对齐用户要的
+       * 「这个地方背景按角色名片显示」。没有的角色留空，前端回退渐变。
+       */
+      nameCard: game === 'genshin' ? sources.nameCardOf(c.id) : '',
       rarity: Number(c.rarity) || 0,
       level: Number(c.level) || 0,
       element: String(c.elementName || c.element || ''),
@@ -775,11 +940,46 @@ function installCodexIpc(ctx) {
   }
 
   ipcMain.handle('codex:player', async (_event, input = {}) => {
-    if (!enabled()) return { ok: false, error: '游戏页还没开启' };
     const game = String(input.game || '');
 
-    // UID：优先用入参，其次从设置里取
-    let uid = String(input.uid || '').trim();
+    /*
+     * 按游戏绑定的米游社账号（2026-12-18）：前端传 account={provider,accountId}。
+     * 这个值要参与 UID 的解析，所以先算出来。
+     */
+    const bound = input.account && typeof input.account === 'object'
+      ? { provider: input.account.provider === 'hoyolab' ? 'hoyolab' : 'miyoushe', accountId: String(input.account.accountId || '') }
+      : null;
+    if (bound && !bound.accountId) return { ok: false, error: '图鉴绑定配置无效，请在设置中重新选择米游社账号' };
+
+    /*
+     * UID 的解析顺序（2026-12-18 修）：
+     *   ① 绑定账号自己的 roles 里该游戏的 uid —— **最权威**；
+     *   ② 入参显式传的 uid；
+     *   ③ 设置里手填的 settings.codex.uid[game]。
+     *
+     * ①排第一是因为「绑定账号」就是用户在图鉴上明确选的那个号，
+     * 它的 roles 里带着真实 uid，没有第二种正确答案。原来只有②③，
+     * 于是用户在概览上把账号从 A 切到 B 之后，账号换了、UID 还停在 A 的，
+     * 变成「拿 B 的 cookie 查 A 的 UID」，接口当然查不到，
+     * 图鉴就一直停在旧号的数据上 —— 也就是用户说的「切了没生效」。
+     *
+     * 手填 UID（③）只在没绑账号时兜底：绑了号还用手填的，必然串号。
+     */
+    let uid = '';
+    if (bound) {
+      try {
+        const store = await readHoyolabStore(bound.provider);
+        const account = store && Array.isArray(store.accounts)
+          ? store.accounts.find((x) => String(x.id) === bound.accountId)
+          : null;
+        const roles = account && Array.isArray(account.roles) ? account.roles : [];
+        const hit = roles.find((r) => String(r && r.game) === game && r.uid);
+        if (hit) uid = String(hit.uid);
+      } catch {
+        /* 读不到就继续走下面的兜底，不因为这里失败把整次请求打死 */
+      }
+    }
+    if (!uid) uid = String(input.uid || '').trim();
     if (!uid) {
       try {
         const s = getStore && getStore().data && getStore().data.settings;
@@ -800,9 +1000,12 @@ function installCodexIpc(ctx) {
     }
 
     const memoKey = `official:${game}:${uid}`;
-    const hitMemo = playerMemo.get(memoKey);
-    if (!force && hitMemo && Date.now() - hitMemo.at < PLAYER_TTL_MS) {
-      return { ok: true, ...hitMemo.data, fromCache: true };
+    // 内存命中必须按实际读取账号计算，见下方的 liveMemoKey。
+    const boundKey = bound ? bound.provider + ':' + bound.accountId : 'default';
+    const liveMemoKey = memoKey + '|' + boundKey;
+    const liveHit = playerMemo.get(liveMemoKey);
+    if (!force && liveHit && Date.now() - liveHit.at < PLAYER_TTL_MS) {
+      return { ok: true, ...liveHit.data, fromCache: true };
     }
 
     /*
@@ -818,12 +1021,20 @@ function installCodexIpc(ctx) {
      */
     let rosterRes = null;
     let lastRosterErr = '';
-    for (const provider of ['miyoushe', 'hoyolab']) {
+    /* 按游戏绑定的账号（2026-12-18）：前端传 account={provider,accountId} 时只用它指定的账号，
+       原神/崩铁各用各的不串号；没传就退回两 provider 都试、用全局激活账号。 */
+    const providers = bound ? [bound.provider] : ['miyoushe', 'hoyolab'];
+    for (const provider of providers) {
       try {
         const store = await readHoyolabStore(provider);
         if (!store || !store.accounts || !store.accounts.length) continue;
-        const account = pickHoyolabAccount(store, input.accountId);
-        if (!account) continue;
+        const account = bound
+          ? store.accounts.find((x) => String(x.id) === bound.accountId)
+          : pickHoyolabAccount(store, input.accountId);
+        if (!account) {
+          if (bound) return { ok: false, error: '图鉴绑定的米游社账号未登录或已移除，请在设置里重新选择这个游戏的读取账号' };
+          continue;
+        }
 
         // 从账号的 roles 里找出这个游戏 + 这个 UID 的 server
         let server = String(input.server || '').trim();
@@ -832,6 +1043,14 @@ function installCodexIpc(ctx) {
           const hit = roles.find((r) => String(r.game) === game && String(r.uid) === uid);
           if (hit && hit.region) server = String(hit.region);
         }
+        /*
+         * server 兜底（2026-12-18：用户图鉴只显示展柜 12 个角色）：
+         *   roles 里往往只有米游社账号自己的 UID，跟游戏 UID 对不上，
+         *   导致这里 continue 跳过官方接口，直接回落 Enka（只有展柜角色）。
+         *   原神/星铁/绝区零的区服能按 UID 首位可靠推断，用它兜底，
+         *   让 /character/list 这类全量接口有机会走通（Enka 只有展柜，拿不到全角色）。
+         */
+        if (!server) server = inferServerFromUid(game, uid);
         if (!server) {
           lastRosterErr = '没找到这个 UID 对应的服务器分区，请在账号中心确认角色已同步';
           continue;
@@ -843,6 +1062,7 @@ function installCodexIpc(ctx) {
           uid,
           server,
           providerId: provider,
+          accountId: String(account.id || ''),
           cookie: account.cookie,
           force,
         });
@@ -857,24 +1077,33 @@ function installCodexIpc(ctx) {
     }
 
     if (rosterRes) {
-      const data = fromRoster(game, rosterRes);
-      playerMemo.set(memoKey, { data, at: Date.now() });
+      const data = { ...fromRoster(game, rosterRes), accountKey: boundKey };
+      playerMemo.set(liveMemoKey, { data, at: Date.now() });
       await writePlayerFile(game, uid, data);
       return { ok: true, ...data, fromCache: rosterRes.fromCache === true };
     }
 
     /* ── ② 官方拿不到 → Enka 兜底（仅原神 / 星铁）── */
+    if (bound) {
+      return { ok: false, error: '绑定账号没有读到官方角色数据' + (lastRosterErr ? '：' + lastRosterErr : '。请确认该账号已经开放角色展示，并重新进入图鉴'), uid };
+    }
     if (sources.supportsPlayer(game)) {
       try {
         const data = await sources.playerData(game, uid);
         data.source = 'enka';
         data.fromOfficial = false;
-        playerMemo.set(memoKey, { data, at: Date.now() });
+        /*
+         * Enka 只能读到玩家在游戏里公开的「角色展柜」角色，不是全账号角色。
+         * 打上标记，前端据此提示"仅展柜角色"，避免用户误以为这是全部。
+         * 要读全量角色必须在账号中心登录米游社（走官方 /character/list）。
+         */
+        data.showcaseOnly = true;
+        playerMemo.set(liveMemoKey, { data, at: Date.now() });
         await writePlayerFile(game, uid, data);
         return { ok: true, ...data, fromCache: false };
       } catch (error) {
         const msg = humanizeCodexError(error);
-        const stale = await readPlayerFile(game, uid);
+        const stale = await readPlayerFile(game, uid, boundKey);
         if (stale && Array.isArray(stale.owned) && stale.owned.length) {
           return { ok: true, ...stale, fromCache: true, stale: true, staleReason: msg };
         }
@@ -932,4 +1161,4 @@ function humanizeCodexError(error) {
   return raw || '读取图鉴失败';
 }
 
-module.exports = { installCodexIpc, humanizeCodexError, codexEnabled };
+module.exports = { installCodexIpc, humanizeCodexError };

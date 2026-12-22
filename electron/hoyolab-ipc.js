@@ -206,6 +206,17 @@ function installHoyolabIpc(ctx) {
      * 只验证当前激活的那一个账号（verifyCookie 一轮就是四个 gameBiz 请求，
      * 账号一多会明显拖慢启动），其它账号直接用上次缓存的角色列表。
      */
+    /** 仅读取已保存的账号名册，不验证任一账号，也不改变账号中心当前激活项。 */
+    ipcMain.handle('hoyolab:accounts', async (_event, input = {}) => {
+      const providerId = input.provider === 'hoyolab' ? 'hoyolab' : 'miyoushe';
+      try {
+        const saved = await readHoyolabStore(providerId);
+        return { ok: true, accounts: (saved?.accounts || []).map(publicHoyolabAccount) };
+      } catch (error) {
+        return { ok: false, error: String((error && error.message) || '账号列表读取失败'), accounts: [] };
+      }
+    });
+
     ipcMain.handle('hoyolab:status', async (_event, input = {}) => {
       const providerId = input.provider === 'hoyolab' ? 'hoyolab' : 'miyoushe';
       let store;

@@ -1183,6 +1183,42 @@ async function verifyLocalMatchesRemote({ root, remote, sampleLimit = 24 }) {
 }
 
 /**
+ * 把终末地的状态文件（.vela-game-state.json）补齐到远端版本。
+ *
+ * 供「自动同步运行时」成功后调用（2026-12-17 审计 B1）：自动同步直接走
+ * syncRuntimeTree，不会写这个文件，导致状态文件停在旧版本 →
+ * 启动时 checkEndfieldUpdateNotice 看到版本不一致，先花十几秒做一次字节复核
+ * （虽然最终会自纠并补齐，但那一次误提示是用户能感知到的抖动）。
+ *
+ * 字段口径与 updateEndfieldGame / main.js 里的补齐写盘保持一致：
+ *   version / manifestSha256 / updatedAt / fileCount
+ *
+ * @param {string} root 运行时根目录
+ * @param {object} remote loadRemoteManifest 的返回值（含 version/manifestSha256/files）
+ */
+async function writeEndfieldState({ root, remote }) {
+  if (!root || !remote) return { ok: false, reason: '缺参数' };
+  const statePath = path.join(root, '.vela-game-state.json');
+  await fsp.mkdir(path.dirname(statePath), { recursive: true });
+  await fsp.writeFile(
+    statePath,
+    JSON.stringify(
+      {
+        version: remote.version,
+        manifestSha256: remote.manifestSha256,
+        updatedAt: new Date().toISOString(),
+        fileCount: (remote.files || []).length,
+        reconciledBy: 'runtime-sync',
+      },
+      null,
+      2
+    ),
+    'utf8'
+  );
+  return { ok: true, version: remote.version, statePath };
+}
+
+/**
  * 算「这次更新实际还要写多少字节」。
  *
  * 口径与下面的主循环一致：size 已对上但 md5 不对的文件要整份重写，
@@ -1919,8 +1955,11 @@ module.exports = {
   checkEndfieldGame,
   // 不看状态文件、按字实验证「本地是否已等于远端版本」（启动提示用）
   verifyLocalMatchesRemote,
+  // 补齐终末地状态文件（自动同步运行时成功后调用，避免一次误提示；审计 B1）
+  writeEndfieldState,
   fetchLatest,
   loadRemoteManifest,
+  downloadPackFile,
   downloadAndExtractSplit,
   findSevenZip,
   decryptManifest,

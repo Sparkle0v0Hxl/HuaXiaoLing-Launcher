@@ -1,0 +1,9 @@
+已写回 H:\花筱灵启动器-源码\electron\silver-packages.js
+写回后: True | build: True | md5: True
+KNOWN 块:
+const KNOWN = {
+  version: '9.9.9.9',
+  build: '20990101-000000-999',
+  /** zip_manifest_44 的 md5，用来判断 CDN 上的清单是否被重新打包。 */
+  fileManifestMd5: 'deadbeefdeadbeefdeadbeefdeadbeef',
+};

@@ -1113,6 +1113,13 @@ function settingsView() {
             <div class="setting-control">${switchMarkup('enableLdiff', settings.enableLdiff !== false)}</div>
           </div>
           <div class="setting-row">
+            <div class="setting-copy">
+              <strong>更新后自动同步硬链接运行时</strong>
+              <span>默认关闭。开启后，游戏更新到新版本时会按目标渠道官方清单逐文件对齐其他渠道的硬链接运行时：同内容文件重建硬链接、差异或缺失文件走该渠道官方下载补齐、清单外文件先移入备份目录再清理。涉及删除文件，建议仅在确认需要时打开；可写配置、账号、登录态和日志永不跨渠道共享。</span>
+            </div>
+            <div class="setting-control">${switchMarkup('hardlinkAutoSync', settings.hardlinkAutoSync === true)}</div>
+          </div>
+          <div class="setting-row">
             <div class="setting-copy"><strong>运行时目录</strong><span>终末地各渠道的硬链接运行时目录。留空时使用「游戏盘:\\VelaRuntimes」，必须和游戏同盘。每个渠道在其中的 endfield\\&lt;渠道&gt; 各占一个独立目录，切服从官服本体整树重建后只铺该渠道差异文件，不会删掉游戏本体和已下载的语音包。</span></div>
             <div class="setting-control">
               <span class="path-text" title="${esc(settings.runtimeRoot || '')}">${esc(settings.runtimeRoot || '自动：游戏盘:\\VelaRuntimes')}</span>

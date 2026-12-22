@@ -47,6 +47,8 @@ function installSettingsIpc(ctx) {
         'launchAtLogin',
         'minimizeOnLaunch',
         'autoSyncOfficial',
+        // 硬链接运行时更新后自动同步总开关：默认关，涉及删除清单外文件
+        'hardlinkAutoSync',
         'autoUpdateEndfieldPacks',
         'autoUpdateArknightsPacks',
         'autoGacha',
@@ -77,6 +79,15 @@ function installSettingsIpc(ctx) {
         'endfieldOfficialGamesExe',
         // 蓝色星原官方启动器（launcher.exe）手填路径：自动发现找不到时的兜底
         'azurLauncherExe',
+        /*
+         * 白银之城三渠道启动器路径。键名带渠道后缀，不能只放一个
+         * silverLauncherExe —— 不在白名单里的键会在 settings:update 里
+         * 被静默跳过，界面提示“已设置”，重启后却仍然找不到启动器。
+         */
+        'silverLauncherExe',
+        'silverLauncherExe_official',
+        'silverLauncherExe_bilibili',
+        'silverLauncherExe_global',
         // 终末地启动方式：'full' = 全自动（调试口 + 点按钮）；'manual' = 只拉起启动器让用户自己点
         'endfieldLaunchMode',
         // 自动模式连续失败次数与最近一次失败原因（用于自动退回 manual）
@@ -107,11 +118,10 @@ function installSettingsIpc(ctx) {
         'themePack',
         'themePackColors',
         /*
-         * 游戏页 / 图鉴开关（2026-12-07 P0）。
+         * 游戏页 / 图鉴配置（2026-12-07 P0；2026-12-21 改为常驻显示）。
          *
-         * 设计文档 §11.1 第 1 条要求「codex.enabled 默认 false，关着时入口不渲染」——
-         * 所以这个键**必须**进白名单，否则设置页写下去会被快照回推抹掉，
-         * 表现为「打开了又自己关回去」（白名单里 charBg / skin 那几条注释记的就是这个坑）。
+         * 游戏页开关已去掉：入口常驻、codex:* 通道无条件可用。
+         * 'codex' 仍进白名单，图鉴偏好（uid、game、dataVersion 等）还要写。
          */
         'codex',
       ];
@@ -158,7 +168,7 @@ function installSettingsIpc(ctx) {
           const prev = settings.codex && typeof settings.codex === 'object' ? settings.codex : {};
           const next = { ...prev };
           if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
-            if ('enabled' in raw) next.enabled = raw.enabled === true;
+            next.enabled = true; // 游戏页常驻显示（2026-12-21），忽略任何 enabled 写入
             if ('game' in raw) next.game = String(raw.game || '').slice(0, 40);
             if ('dataVersion' in raw) next.dataVersion = String(raw.dataVersion || '').slice(0, 40);
             if ('rankingVersion' in raw) next.rankingVersion = String(raw.rankingVersion || '').slice(0, 40);
@@ -205,7 +215,8 @@ function installSettingsIpc(ctx) {
             }
           }
           // 补齐缺失的默认值（老配置第一次被写时走这条）
-          if (next.enabled === undefined) next.enabled = false;
+          // 游戏页常驻显示（2026-12-21）：补齐默认值时 enabled 恒为 true，不再回落到 false
+          next.enabled = true;
           if (!next.game) next.game = 'genshin';
           if (!next.dataVersion) next.dataVersion = '';
           if (!next.rankingVersion) next.rankingVersion = '';
@@ -270,6 +281,42 @@ function installSettingsIpc(ctx) {
             settings.azurLauncherExe = '';
           } else if (/^[a-zA-Z]:[\/]/.test(raw) && /launcher\.exe$/i.test(raw)) {
             settings.azurLauncherExe = raw;
+          }
+        } else if (/^silverLauncherExe(?:_(?:official|bilibili|global))?$/.test(key)) {
+          /*
+           * 空串 = 恢复自动搜索。非空时校验：文件名对、真实存在、**渠道也对**。
+           *
+           * 官服和 B服 的主程序都叫 SilverPalaceLauncherCN.exe，光比文件名
+           * 根本分不出来 —— 用户完全可能把 B服 的 exe 填进官服那一栏，
+           * 之后每次启动都会用错渠道的启动器接管运行时。所以这里直接读 exe
+           * 版本资源里的 ProductName（三个渠道各不相同，互不为子串）来判渠道，
+           * 填错渠道就**不保存**，让界面上那条路径保持原样。
+           */
+          const raw = String(patch[key] || '').trim();
+          if (!raw) {
+            settings[key] = '';
+          } else {
+            const channelMatch = key.match(/_(official|bilibili|global)$/);
+            const channel = channelMatch ? channelMatch[1] : 'official';
+            const expected = channel === 'global'
+              ? 'SilverPalaceLauncherGlobal.exe'
+              : 'SilverPalaceLauncherCN.exe';
+            if (
+              /^[a-zA-Z]:[\\/]/.test(raw) &&
+              path.basename(raw).toLowerCase() === expected.toLowerCase() &&
+              fs.existsSync(raw)
+            ) {
+              let actualChannel = '';
+              try {
+                actualChannel = require('./silver-official-host').channelOfExe(raw);
+              } catch {
+                actualChannel = '';
+              }
+              // 认不出渠道（旧版 / 被改过）时放行，交给宿主侧再判一次
+              if (!actualChannel || actualChannel === channel) {
+                settings[key] = raw;
+              }
+            }
           }
         } else if (key === 'nevernessUseOfficialLauncher') {
           settings.nevernessUseOfficialLauncher = patch.nevernessUseOfficialLauncher !== false;
@@ -431,6 +478,12 @@ function installSettingsIpc(ctx) {
       applyLoginItem(settings);
       applyTitlebar();
       applyUiScale(settings.uiScale);
+      if (Object.keys(patch).some((key) => /^silverLauncherExe(?:_|$)/.test(key))) {
+        try { require('./silver-official-host').clearLauncherCache(); } catch { /* ignore */ }
+      }
+      if ('azurLauncherExe' in patch || 'azurLauncherDir' in patch) {
+        try { require('./azur-switch').clearResolvedLauncherCache(); } catch { /* ignore */ }
+      }
       // 先推状态再写盘：渲染进程要的是设置本身，没必要等磁盘 IO。
       // 原来顺序反了，机械盘上点一次主题要等几十毫秒才有反应。
       pushState(true);

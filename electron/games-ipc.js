@@ -12,6 +12,7 @@ const { loadSecret, saveSecret } = require('./secret-store');
 const gameFeatures = require('./game-features');
 const gameRegistry = require('./game-registry');
 const clientChannel = require('./client-channel');
+const silverDetect = require('./silver-detect');
 const { createCancelSignal } = require('./cancel-signal');
 
 /**
@@ -76,6 +77,14 @@ const endfieldOfficial = require('./endfield-official');
 const azurLauncher = require('./azur-launcher');
 const gameHeat = require('./game-heat');
 const runtimeCheck = require('./runtime-check');
+/*
+ * 白银之城（2026-12-13）：游戏本体是 asInvoker，但它的 ACE 反作弊服务必须先跑起来，
+ * 否则游戏会在 11 秒后自行退出（详细取证见 silver-launch.js 开头）。
+ * 服务空闲 45~60 秒会自行回收，所以这里只负责「起 + 等到 Running」，退出后不干预。
+ */
+const silverLaunch = require('./silver-launch');
+// 2026-12-14：白银之城默认走官方启动器托管（官方自己完成共享内存/加密握手）。
+const silverOfficialHost = require('./silver-official-host');
 
 /**
  * 鸣潮客户端的「本体根」：主程序在 Client\Binaries\Win64 下（三层深），
@@ -208,11 +217,34 @@ async function tryOfficialLaunch(game, target, cwd, args, deps) {
   const launchMode = settings.endfieldLaunchMode === 'manual' ? 'manual' : 'full';
   /** 自动模式连续失败次数；达到阈值就自动退回手动，避免用户一直卡着 */
   const AUTO_FAIL_LIMIT = 3;
-  const autoFailCount = Number(settings.endfieldAutoFailCount || 0);
+  /** 熔断只在短时间内有效：超过 10 分钟视为上一次的偶发失败已过去，重新给自动模式机会 */
+  const AUTO_FAIL_TTL = 10 * 60 * 1000;
+  const autoFailAt = Number(settings.endfieldAutoFailAt || 0);
+  const storedFailReason = String(settings.endfieldAutoFailReason || '');
+  /*
+   * 旧版把「已帮你打开官方启动器，请手动点开始游戏」这种兜底也计成自动失败，
+   * 累积 3 次后永久降级成手动模式 —— 而手动模式又会把启动器窗口反复最小化，
+   * 用户既等不到自动点击又点不到开始游戏。这类历史脏计数直接清零，不算连续失败。
+   */
+  const legacyFallbackReason = /已帮你打开官方启动器|手动点|点「开始游戏」/.test(storedFailReason);
+  const autoFailFresh = autoFailAt > 0 && Date.now() - autoFailAt < AUTO_FAIL_TTL;
+  const autoFailCount =
+    legacyFallbackReason || !autoFailFresh ? 0 : Number(settings.endfieldAutoFailCount || 0);
+  if (Number(settings.endfieldAutoFailCount || 0) > 0 && autoFailCount === 0) {
+    try {
+      await bumpEndfieldAutoFail(getStore, {
+        endfieldAutoFailCount: 0,
+        endfieldAutoFailReason: '',
+        endfieldAutoFailAt: 0,
+      });
+    } catch {
+      /* 清理历史计数失败不影响本次启动 */
+    }
+  }
   const effectiveMode = launchMode === 'full' && autoFailCount >= AUTO_FAIL_LIMIT ? 'manual' : launchMode;
   if (effectiveMode !== launchMode) {
     writeLaunchLog(
-      `launch ${id}: 自动模式已连续失败 ${autoFailCount} 次，本次自动退回手动模式（原因：${settings.endfieldAutoFailReason || '未记录'}）`
+      `launch ${id}: 自动模式已连续失败 ${autoFailCount} 次，本次自动退回手动模式（原因：${storedFailReason || '未记录'}）`
     );
   }
   writeLaunchLog(`launch ${id}: 启动方式 mode=${effectiveMode}（设置值 ${launchMode}）`);
@@ -267,7 +299,11 @@ async function tryOfficialLaunch(game, target, cwd, args, deps) {
     !result.ok &&
     result.reason !== 'update' &&
     result.reason !== 'not-startable' &&
-    result.reason !== 'already-running'
+    result.reason !== 'already-running' &&
+    // 「已把官方启动器打开、请用户自己点开始游戏」属于兜底路径，不是自动模式坏了，
+    // 计进去只会把用户永久踢进手动模式
+    result.reason !== 'need-elevation' &&
+    result.reason !== 'manual-required'
   ) {
     const next = Number(settings.endfieldAutoFailCount || 0) + 1;
     try {
@@ -362,7 +398,14 @@ function installGamesIpc(ctx) {
     ipcMain.handle('game:notices', async (_event, gameId) => {
       const game = getStore().data.games.find((item) => item.id === gameId);
       if (!game?.builtinKey) return [];
-      return fetchGameNotices(game.builtinKey);
+      /*
+       * 公告按「当前服务器行」的渠道取：白银之城官服 / B服 共用国服公告站，
+       * 国际服走 elementagames.com 的四语接口，渠道传错就会抓到另一种语言的公告。
+       * 其它游戏忽略这个参数。
+       */
+      const servers = Array.isArray(game.servers) ? game.servers : [];
+      const active = servers.find((item) => item.id === game.activeServerId) || servers[0] || null;
+      return fetchGameNotices(game.builtinKey, false, { channel: active ? active.channel : 'official' });
     });
     ipcMain.handle('games:notices', async (_event, force = false) => fetchAllGameNotices(Boolean(force)));
     /*
@@ -383,11 +426,30 @@ function installGamesIpc(ctx) {
       if (getRunning().has(game.id)) throw new Error('游戏正在运行，先结束进程再修复');
       const key = game.builtinKey;
       /*
-       * 蓝色星原：没有官方逐文件清单，走「本地一致性修复」——
-       * 从同机另一个渠道的客户端把缺失 / 空壳 / 大小不符的文件补回来。
-       * 详见 main.js 的 repairAzurGame 注释。
+       * 蓝色星原：2026-12-12 起有官方逐文件清单了（清单密钥在 azur-packages.js），
+       * 所以修复升级成「按清单算 md5，坏的文件从 CDN 重下到原位」；
+       * 拿不到版本配置（官方启动器从没跑过 / 缓存被清）时退回原来的
+       * 「从同机另一个渠道客户端补文件」，至少不会让按钮点了没反应。
        */
       if (key === 'azurpromilia') {
+        try {
+          const result = await predownload.repair({
+            gameKey: key,
+            channel: server.channel,
+            installRoot: server.root,
+            onProgress: (progress) => send('repair:progress', progress),
+          });
+          if (result?.ok) {
+            /* 逐文件重写换了 inode，硬链接出来的运行时必须失效重建 */
+            if (result.repaired > 0) await invalidateRuntimesAfterUpdate(game);
+            writeLaunchLog(
+              `repair azur: 校验 ${result.checked} 个，坏 ${result.broken} 个，修好 ${result.repaired} 个`
+            );
+            return result;
+          }
+        } catch (error) {
+          writeLaunchLog(`repair azur 清单级修复失败，退回本地补文件：${error.message}`);
+        }
         const result = await repairAzurGame({
           root: server.root,
           channel: server.channel,
@@ -409,7 +471,7 @@ function installGamesIpc(ctx) {
           onProgress: (progress) => send('repair:progress', progress),
         });
         // 逐文件 rm+rename 换了 inode，硬链接运行时镜像必须失效重建
-        if (result?.ok && !result?.skipped) invalidateRuntimesAfterUpdate(game);
+        if (result?.ok && !result?.skipped) await invalidateRuntimesAfterUpdate(game);
         /* 修复完也要处理热更层：修的是基础包，IFix 补丁可能还是旧的 */
         if (result?.ok) await gameHeat.healAfterUpdate({ gameKey: key, root: server.root, onLog: writeLaunchLog });
         return result;
@@ -458,7 +520,7 @@ function installGamesIpc(ctx) {
           linkSources: externalLinkSources(game, server, server.root),
           onProgress: (progress) => send('repair:progress', progress),
         });
-        if (result?.ok && !result?.skipped) invalidateRuntimesAfterUpdate(game);
+        if (result?.ok && !result?.skipped) await invalidateRuntimesAfterUpdate(game);
         if (result?.ok) await gameHeat.healAfterUpdate({ gameKey: key, root: server.root, onLog: writeLaunchLog });
         if (result?.ok) await auditRuntimesAfterRepair(game, key, send, writeLaunchLog);
         return result;
@@ -488,7 +550,7 @@ function installGamesIpc(ctx) {
             game.version = tag;
             game.versionName = tag;
           }
-          invalidateRuntimesAfterUpdate(game);
+          await invalidateRuntimesAfterUpdate(game);
           await getStore().saveNow();
           pushState(true);
           await gameHeat.healAfterUpdate({ gameKey: key, root: server.root, onLog: writeLaunchLog });
@@ -538,7 +600,7 @@ function installGamesIpc(ctx) {
         await getStore().saveNow();
         pushState(true);
         // 修复换了本体文件，链接运行时若有标记也应失效（非终末地当前为 no-op）
-        invalidateRuntimesAfterUpdate(game);
+        await invalidateRuntimesAfterUpdate(game);
         /* 米哈游三款有内建版本自愈（archive:false），这里调用是安全的空操作；
            将来若要接管它们的热更层，只需改 HEAT_PROFILES 一处 */
         await gameHeat.healAfterUpdate({ gameKey: key, root: server.root, onLog: writeLaunchLog });
@@ -555,6 +617,48 @@ function installGamesIpc(ctx) {
          */
         await auditRuntimesAfterRepair(game, key, send, writeLaunchLog);
         return { ok: true, version: result.tag, updated: result.files, root: server.root };
+      }
+      /*
+       * 白银之城（2026-12-13）：自实现清单级修复。
+       *
+       * 能自己做的部分：官方 CDN 上的清单文件完全免签（接口原文 openCdnAuth:false，
+       * 实测 GET 200 / Range 206）；清单内容 AES-192-CBC，key/iv 写在官方启动器里
+       * （已移植到 electron/silver-packages.js）。解出来是 1337 条
+       * {file_path,size,full_md5,url}，逐文件比 size+md5 就能查出坏文件，
+       * 再按 url 从三节点轮换重下（Range 续传 + 下完校验）。
+       *
+       * 只校验「发布清单里有的东西」，SilverPalace/Saved/ 整段跳过 —— 那是存档、
+       * 日志、下载缓存、patch 状态，运行时一直在变，拿发布清单去校验它必然一堆假阳性，
+       * 而且覆盖它等于毁存档。
+       *
+       * 覆盖前会把旧文件复制到 <游戏根>/_hxl_backup/<时间戳>/ 下，出问题能还原；
+       * 「清理备份」走 predownload.clear 的 silver 分支。
+       */
+      if (key === 'silverpalace') {
+        if (!gameChannels.can(key, server.channel, 'repair')) {
+          const channelName = clientChannel.channelLabel(server.channel);
+          throw new Error(`${game.name || '白银之城'}的${channelName}没有可用的修复清单，请用对应官方启动器`)
+        }
+        const signal = createCancelSignal();
+        const result = await require('./predownload').repair({
+          gameKey: key,
+          channel: server.channel,
+          installRoot: server.root,
+          signal,
+          onProgress: (progress) => send('repair:progress', progress),
+        });
+        if (result?.ok) {
+          /*
+           * 版本号不要在这里改：白银之城的 version 是 Saved/Version/Version.txt 里的
+           * patch 号（1.0.0.17），修复只是把文件恢复成清单里的内容，不改变版本。
+           * 改了反而会让界面显示一个错的号。
+           */
+          await getStore().saveNow();
+          pushState(true);
+          await gameHeat.healAfterUpdate({ gameKey: key, root: server.root, onLog: writeLaunchLog });
+          await auditRuntimesAfterRepair(game, key, send, writeLaunchLog);
+        }
+        return { ...result, repaired: true };
       }
       if (key === 'neverness') {
         const root = nevernessChannels.findConfigRoot(server?.root || server?.path || game.target || '');
@@ -609,13 +713,43 @@ function installGamesIpc(ctx) {
       if (!input || input.renderApi === undefined) {
         next.renderApi = renderApi.normalizeMode(current.renderApi);
       }
+      /*
+       * 编辑游戏弹窗也会改启动程序。这条入口以前只写 game.target 和当前
+       * server.path，绕过了 servers:update 的白银渠道识别：在官服资料里
+       * 选 B服目录，B服路径就被写进官服行，启动时拿的仍是官服渠道。
+       * 这里与服务器弹窗共用 routeSelectedClient，识别后直接切到真实渠道行。
+       */
+      let silverRouted = null;
+      if (
+        current.builtinKey === 'silverpalace' &&
+        next.target &&
+        next.target !== current.target
+      ) {
+        const active =
+          (current.servers || []).find((server) => server.id === current.activeServerId) ||
+          (current.servers || [])[0] ||
+          null;
+        silverRouted = silverDetect.routeSelectedClient({
+          game: current,
+          server: active,
+          serverPath: next.target,
+          // 编辑游戏保存启动程序是明确的“使用这个客户端”，同渠道也切过去。
+          activate: true,
+        });
+        next.target = silverRouted.target.path;
+        next.workDir = silverRouted.root;
+        writeLaunchLog(
+          `silver game target route: ${silverRouted.fromServerId || '(new)'} -> ` +
+          `${silverRouted.channel}, redirected=${silverRouted.redirected}, path=${next.target}`
+        );
+      }
       const merged = {
         ...current,
         ...next,
         demo: current.demo && !next.target ? current.demo : false,
         id,
       };
-      if (next.target !== current.target) {
+      if (!silverRouted && next.target !== current.target) {
         const active =
           (merged.servers || []).find((server) => server.id === merged.activeServerId) ||
           (merged.servers || [])[0];
@@ -628,7 +762,21 @@ function installGamesIpc(ctx) {
       getStore().data.games[index] = merged;
       await getStore().saveNow();
       pushState(true);
-      return publicGame(merged);
+      const result = publicGame(merged);
+      if (silverRouted) {
+        return {
+          ...result,
+          warning: silverRouted.warning,
+          redirected: silverRouted.redirected,
+          switched: silverRouted.switched,
+          channel: silverRouted.channel,
+          confidence: silverRouted.confidence,
+          created: silverRouted.created,
+          fromServerId: silverRouted.fromServerId,
+          serverId: silverRouted.serverId,
+        };
+      }
+      return result;
     });
 
     ipcMain.handle('games:remove', async (_event, id) => {
@@ -702,7 +850,9 @@ function installGamesIpc(ctx) {
              *   ① 非官服行的目标目录如果已经被别的渠道占到，就不写这一行；
              *   ② root 用本体根（鸣潮主程序在三层深，用 exe 目录会落到 Client\Binaries\Win64）。
              */
-            const foundRoot = kuroClientRootOf(found) || path.dirname(found);
+            const foundRoot = game.builtinKey === 'silverpalace'
+              ? silverDetect.resolveClientRoot(found)
+              : (kuroClientRootOf(found) || path.dirname(found));
             const normTarget = String(foundRoot).replace(/[\\/]+$/, '').toLowerCase();
             const occupied = (game.servers || []).some((item) => {
               if (!item || item.id === detected.id || item.channel === detected.channel) return false;
@@ -720,9 +870,12 @@ function installGamesIpc(ctx) {
             }
           }
           if (detected && (!active || !activeHadPath)) {
+            const activeRoot = game.builtinKey === 'silverpalace'
+              ? silverDetect.resolveClientRoot(found)
+              : path.dirname(found);
             game.activeServerId = detected.id;
             game.target = found;
-            game.workDir = path.dirname(found);
+            game.workDir = activeRoot;
           }
           updated.push(game.name);
         }
@@ -769,7 +922,9 @@ function installGamesIpc(ctx) {
        * 本体根由根目录的 launcherDownloadConfig.json 认定。用 exe 目录比会
        * 把同一个本体根的两个渠道误判成「没占用」，也拦不住真冲突。
        */
-      const foundRoot = kuroClientRootOf(found) || path.dirname(found);
+      const foundRoot = game.builtinKey === 'silverpalace'
+        ? silverDetect.resolveClientRoot(found)
+        : (kuroClientRootOf(found) || path.dirname(found));
       const target = String(foundRoot).replace(/[\\/]+$/, '').toLowerCase();
       const shared = (game.servers || []).some((item) => {
         if (!item || item.id === server.id || item.channel === server.channel) return false;
@@ -872,6 +1027,28 @@ function installGamesIpc(ctx) {
         game.workDir = mihoyoB ? path.dirname(target) : activeServer.root || path.dirname(target);
       }
       /*
+       * stale 标记闭环（审计 B3）：更新本体后被自动同步标记的运行时，
+       * 启动时读一下 `.hxl-runtime-stale.json`，给用户一个「运行时还没跟上本体」
+       * 的提示，而不是让标记写完没人读、静默留在盘上。提示非阻断：
+       * 同步可能已经跑完（标记被清除），也可能还在跑，都照常启动。
+       */
+      if (activeServer && activeServer.runtimeLinked && activeServer.root) {
+        try {
+          if (typeof runtimeState?.isRuntimeStale === 'function' &&
+              runtimeState.isRuntimeStale(activeServer.root)) {
+            writeLaunchLog(
+              `launch ${id}: ${activeServer.name || ''} 运行时仍带 stale 标记（已落后本体，建议点「重建运行时」）`
+            );
+            send('toast', {
+              type: 'warning',
+              message: `${game.name || ''}：${activeServer.name || ''} 的运行时仍落后于本体，建议点「重建运行时」同步。`,
+            });
+          }
+        } catch {
+          /* 读取失败不影响启动 */
+        }
+      }
+      /*
        * 鸣潮 WeGame 版不能用本地 exe 直接启动：缺 Rail 登录票据（rail_api64.dll
        * 的 FROM_WEGAME_LOGIN / railSessionTicket）与 ACE+TenProtect 环境，直接
        * spawn 会进不去游戏。必须走 URI 拉起 WeGame 客户端，由它完成票据注入
@@ -915,7 +1092,11 @@ function installGamesIpc(ctx) {
             const code = azurSwitch.channelToCode(channel);
             if (!code) throw new Error('当前渠道不支持官方启动器托管');
             const found = azurSwitch.resolveLauncher(getStore().data.settings || {}, channel);
-            if (!found.ok) throw new Error(found.error);
+            if (!found.ok) {
+              const error = new Error(found.error);
+              error.code = found.code || 'LAUNCHER_NOT_FOUND';
+              throw error;
+            }
             if (found.channelCode !== code) {
               const switched = await azurSwitch.applyChannelToLauncher({
                 userData: app.getPath('userData'), channel, launcherDir: found.dir,
@@ -956,7 +1137,11 @@ function installGamesIpc(ctx) {
               onProgress: (msg) => writeLaunchLog(msg), onLog: (msg) => writeLaunchLog(msg),
             });
           } catch (error) {
-            azurResult = { ok: false, error: '蓝色星原启动失败：' + error.message };
+            azurResult = {
+              ok: false,
+              code: error.code || '',
+              error: '蓝色星原启动失败：' + error.message,
+            };
           }
 
           if (azurResult && azurResult.ok) {
@@ -984,7 +1169,7 @@ function installGamesIpc(ctx) {
           if (azurResult && (azurResult.reason === 'need-elevation' || azurResult.reason === 'manual-required')) {
             return { ok: false, manualOpened: true, reason: azurResult.reason, error: azurMsg };
           }
-          return { ok: false, error: azurMsg };
+          return { ok: false, code: azurResult.code || '', error: azurMsg };
         }
 
         /*
@@ -1406,6 +1591,116 @@ function installGamesIpc(ctx) {
         } catch {
           /* 体检只是体检，不许影响启动 */
         }
+
+        /*
+         * 白银之城：ACE 反作弊服务必须先跑起来，否则游戏 11 秒后自己退出。
+         *
+         * 为什么放在 spawn 前这一刻（而不是更早）：服务空闲 45~60 秒就自行回收，
+         * 早于这个点会把空窗留出来。实测冷启动到 Running 约 0.7 秒，用户感知不到。
+         *
+         * 失败就不启动：那样拉起来也只是让用户看着黑屏 11 秒，不如把原因说清。
+         *
+         * ── 本分支只做两件事（2026-12-13 收敛后的最终形态）──────────────
+         *   ① 把启动目标从三层深的 `-Win64-Shipping.exe` 换成游戏根下的
+         *      `SilverPalaceClient.exe`（UE BootstrapPackagedGame）。这是真修正：
+         *      官方启动器启动的就是那个引导器，再由它拉起 Shipping。
+         *   ② 把 ACE 服务拉起来（普通权限即可，服务 DACL 给了 Everyone START）。
+         *
+         * ── 试过但撤掉的（都写下来，免得以后重踩）───────────────────
+         *   · 提权启动（Start-Process -Verb RunAs）：实测仍在 22~25 秒退出，
+         *     且每次多弹一次 UAC，收益为零 → 去掉；
+         *   · 后台拉起官方启动器 + 设 HESDK_LAUNCHER_DIR：实测同样无效。
+         *     官方启动器只在「点开始游戏」那一刻才建共享内存、写 token，
+         *     光让它跑着并不能让游戏拿到登录态 → 去掉。
+         *   对应实现保留在 silver-launch.js（startElevatedProcess /
+         *   ensureLauncherRunning），仅作为以后备查，本流程不再调用。
+         */
+        if (game.builtinKey === 'silverpalace') {
+          /*
+           * 2026-12-14：改为「官方启动器托管」。
+           *
+           * 旧链路（ACE + 引导器直启）缺少官方在点击「开始游戏」时生成的
+           * AES 加密共享内存 payload，游戏会在约 20 秒主动退出。协议虽已离线
+           * 还原，但自造 payload 属于绕过官方启动链路，不适合作为默认分发方案。
+           *
+           * 托管只替用户点官方的「开始游戏」，不碰更新、不注入、不改文件。
+           * 官方启动器保持运行（用户实测关闭它游戏也可继续，但保留更稳）。
+           */
+          const chosenChannel = String((activeServer && activeServer.channel) || 'official').toLowerCase();
+          let customExe = '';
+          try {
+            const settings = (getStore().data.settings) || {};
+            // 只认当前渠道自己的路径；通用旧字段仅允许官服使用，
+            // 防止 B服/国际服被错误地拿官服启动器拉起（渠道 SDK / env 不同）。
+            customExe = settings[`silverLauncherExe_${chosenChannel}`] || '';
+            if (chosenChannel === 'official' && !customExe) {
+              customExe = settings.silverLauncherExe || '';
+            }
+          } catch {
+            /* 设置读不到就自动发现 */
+          }
+
+          getLaunching().set(id, Date.now());
+
+          /*
+           * 启动前再补一次安装绑定。
+           *
+           * 生成运行时那条链路（main.js prepareSilverRuntimeJob）已经写过一遍，
+           * 但**老用户的运行时是这次改动之前生成的** —— 他们不重建就永远没有
+           * 那三份 conf，官方启动器一直显示「获取」。这一步只补「空/失效」的，
+           * 已经有有效路径时是空操作，所以每次启动都跑一遍是安全的。
+           *
+           * 顺带把启动器 exe 传进去：官方启动器可能装在非默认盘符，
+           * 靠它反推启动器根比硬编码盘符可靠。
+           */
+          try {
+            const silverBinding = require('./silver-binding');
+            const runtimeRoot = String((activeServer && (activeServer.root || activeServer.rootDir)) || '');
+            if (runtimeRoot) {
+              const bound = silverBinding.ensureSilverInstallBinding(chosenChannel, runtimeRoot, {
+                launcherExe: customExe,
+                onLog: (line) => writeLaunchLog(`launch ${id}: ${line}`),
+              });
+              if (bound.touched) {
+                writeLaunchLog(`launch ${id}: 已补写白银安装绑定 ${bound.written.length} 份`);
+              }
+            }
+          } catch (error) {
+            writeLaunchLog(`launch ${id}: 补写白银安装绑定失败（继续启动）：${error.message}`);
+          }
+
+          const hosted = await silverOfficialHost.launch({
+            channel: chosenChannel,
+            customExe,
+            elevated: typeof currentElevation === 'function' ? Boolean(currentElevation()) : false,
+            onLog: (line) => writeLaunchLog(`launch ${id}: ${line}`),
+            onProgress: (message) => {
+              try { send('launch-progress', { id, message }); } catch { /* ignore */ }
+            },
+          });
+
+          if (!hosted.ok) {
+            getLaunching().delete(id);
+            writeLaunchLog(`launch ${id}: silver host blocked -> ${hosted.error}`);
+            return { ok: false, code: hosted.code, error: hosted.error, manual: Boolean(hosted.manual) };
+          }
+
+          await markLaunched(game);
+          // 让 trackGameProcess 自己写入 running；提前 set 会让它直接 return，导致游戏退出后不结束计时。
+          trackGameProcess(
+            id,
+            hosted.processName || silverOfficialHost.GAME_SHIPPING,
+            Date.now(),
+            150
+          ).catch(() => {});
+          return { ok: true, pid: hosted.pid, hosted: true };
+        }
+
+        /*
+         * 旧的「ACE + 引导器直启」分支已于 2026-12-14 停用（见上方托管分支）。
+         * silver-launch.js 保留 ACE 时序与引导器定位实现，供以后排查使用；
+         * 不要在这里恢复直启——缺少官方共享内存 payload 时游戏会主动退出。
+         */
 
         getLaunching().set(id, Date.now());
         writeLaunchLog(`launch ${id}: target=${target} args=${args.join(' ')} cwd=${cwd}`);

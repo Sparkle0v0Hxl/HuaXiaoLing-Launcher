@@ -101,11 +101,22 @@ function build() {
     matrix[g.key] = (described.matrix && described.matrix[g.key]) || [];
   }
 
+  /*
+   * traits: { gameKey: { featureKey: trait } } —— 能力描述明细（state / provider / reason）。
+   * 资料层面（图鉴 / 我的角色 / 养成 / 成就）的可用度与原因以前写死在渲染层
+   * caps.js 的 DOC_SURFACE_TABLE 里，现在统一收口到这里，渲染层只读快照。
+   */
+  const traits = {};
+  for (const g of described.games || []) {
+    traits[g.key] = gf.TRAITS[g.key] || {};
+  }
+
   const payload = {
     generatedAt: new Date().toISOString(),
     source: 'electron/game-features.js',
     games,
     matrix,
+    traits,
   };
 
   const body =

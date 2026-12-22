@@ -37,7 +37,7 @@ const appSource = read('src/app.js');
 /* 第 15 批起 handleAction 整段搬到 views/actions.js，'my-playlist-remove' 分支
  * 要从那边抽；appSource 保留，其它断言可能还会用到。 */
 const actionsSource = read('src/views/actions.js');
-const mainSource = read('electron/main.js');
+const mainSource = read('electron/main.js') + '\n' + read('electron/music-ipc.js');
 const preloadSource = read('electron/preload.js');
 const css = read('src/styles.css');
 
@@ -97,7 +97,7 @@ ok(
 /* ── 3. 主进程 + preload：精确剔除 ─────────────────────────────── */
 console.log('\n[3] 主进程与 preload');
 ok('注册了 music:playlist-remove', /ipcMain\.handle\('music:playlist-remove'/.test(mainSource));
-const removeIpc = (mainSource.match(/ipcMain\.handle\('music:playlist-remove'[\s\S]*?\n  \}\);/ ) || [''])[0];
+const removeIpc = (mainSource.match(/ipcMain\.handle\('music:playlist-remove'[\s\S]*?\n\s*\}\);/) || [''])[0];
 ok('能抽出 handler 体', Boolean(removeIpc));
 ok(
   '按 id 过滤（不是整组清空）',
@@ -128,9 +128,9 @@ ok(
 
 /* ── 4. 动作分发：二次确认 ─────────────────────────────────────── */
 console.log('\n[4] 动作分发');
-const removeCase = (actionsSource.match(/case 'my-playlist-remove': \{[\s\S]*?\n    \}/) || [''])[0];
+const removeCase = (actionsSource.match(/async function __act_my_playlist_remove\([\s\S]*?\n\}/) || [''])[0];
 ok('handleAction 里有 my-playlist-remove 分支', Boolean(removeCase));
-ok('先二次确认再删', /await confirmDialog\(\{/.test(removeCase) && /if \(!confirmed\) break;/.test(removeCase));
+ok('先二次确认再删', /await confirmDialog\(\{/.test(removeCase) && /if \(!confirmed\) return;/.test(removeCase));
 ok('确认框是危险样式', /danger: true/.test(removeCase));
 ok('确认后调 removeImportedPlaylist', /await removeImportedPlaylist\(removePlatform, removeId\)/.test(removeCase));
 ok('删掉后给提示', /toast\('已从我的歌单移除', 'success'\)/.test(removeCase));

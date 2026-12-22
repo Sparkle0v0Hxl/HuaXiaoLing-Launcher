@@ -28,6 +28,65 @@ const fsp = require('node:fs/promises');
 
 const { httpFetch } = require('./http-fetch');
 
+/*
+ * 胡桃 Snap.Metadata 角色补丁（DGP-Studio/Snap.Metadata, Genshin/CHS/Avatar）。
+ * 2026-12-18 用户原话「胡桃源码不是给你了吗？直接从里面拿」后接入：
+ *   · 补 yatta 没有的新角色（10000147 达妮卡 / 10000149 安娜丝塔夏等）；
+ *   · 为每个角色提供真实名片背景字段 nameCard（NameCard.PicturePrefix），
+ *     对应胡桃 AvatarPropertyPage 的 AvatarView.NameCard。
+ * 加载失败不能影响图鉴主流程，故用可选 require。
+ */
+let SNAP_PATCH = [];
+try {
+  SNAP_PATCH = require('./codex-snap-patch');
+  if (!Array.isArray(SNAP_PATCH)) SNAP_PATCH = [];
+} catch {
+  SNAP_PATCH = [];
+}
+const SNAP_BY_ID = new Map(SNAP_PATCH.map((c) => [String(c.id), c]));
+
+/**
+ * 把胡桃元数据补进任意一份原神索引：
+ *   1) 已有角色补 nameCard（缓存里的老数据没有这个字段）；
+ *   2) 补 yatta 索引里缺失的新角色（冰神/新角色等）。
+ * 幂等：重复调用不会重复添加；已有 nameCard 不被覆盖为空。
+ * 供 giIndex（新拉取）与 codex:index 的缓存路径共用。
+ */
+function applySnapMeta(chars) {
+  if (!Array.isArray(chars)) return chars;
+  const list = chars.map((c) => {
+    const snap = SNAP_BY_ID.get(String(c && c.id));
+    const nameCard = String((c && c.nameCard) || (snap && snap.nameCard) || '');
+    if (nameCard && c && c.nameCard === nameCard) return c;
+    return nameCard ? { ...c, nameCard } : c;
+  });
+  const present = new Set(list.map((c) => String(c && c.id)));
+  for (const snap of SNAP_PATCH) {
+    const id = String(snap.id);
+    if (!id || present.has(id)) continue;
+    list.push({
+      key: `genshin:${id}`,
+      id,
+      name: snap.name,
+      rarity: Number(snap.rarity) || 0,
+      element: String(snap.element || ''),
+      elementRaw: String(snap.elementRaw || ''),
+      weaponType: String(snap.weaponType || ''),
+      weaponTypeRaw: String(snap.weaponTypeRaw || ''),
+      icon: String(snap.icon || ''),
+      splash: String(snap.splash || ''),
+      honor: String(snap.honor || ''),
+      nameCard: String(snap.nameCard || ''),
+      region: String(snap.region || ''),
+      birthday: Array.isArray(snap.birthday) ? snap.birthday : null,
+      release: Number(snap.release) || 0,
+      variants: [],
+    });
+    present.add(id);
+  }
+  return list;
+}
+
 /** 统一的 UA：部分源会拒绝空 UA。 */
 const UA = 'HuaXiaoLing-Launcher/2.15.1 (+https://github.com/linliyuan/huaxiaoling-launcher)';
 
@@ -45,7 +104,12 @@ const TIMEOUT_MS = 20000;
  */
 const KNOWN_GAPS = {
   zzz: {
-    nameZh: '绝区零的角色中文名暂未接入（公开数据源都取不到），当前显示的是内部代号',
+    /*
+     * ★ 2026-12-18：已用 gachabase 按 id 反查 + 萌娘百科对照表补齐全部 65 个
+     *   角色中文名（见 codex-zzz-names.js）。此提示保留为空数组占位，正常情况下
+     *   图鉴已无英文代号；若将来 Enka 新增角色尚未收录映射，会显示内部代号。
+     */
+    nameZh: '绝区零若有新角色暂未收录中文名，会先显示内部代号',
   },
 };
 
@@ -68,6 +132,46 @@ async function fetchJson(url, { timeout = TIMEOUT_MS } = {}) {
   } catch (error) {
     throw Object.assign(new Error(`返回的不是 JSON（${text.slice(0, 60)}）`), { url });
   }
+}
+
+/* ------------------------------------------------------------------ */
+/* 资料表磁盘缓存                                                      */
+/* ------------------------------------------------------------------ */
+
+/*
+ * 星铁养成页依赖多份公开资料表（光锥 172 / 遗器 64 / 命座效果 172 / 技能 806…）。
+ * 以前只在进程内 Map 缓存，重启启动器后全部重拉一遍，GitHub 镜像不稳时养成页要等很久。
+ * 现在由 codex-ipc 在安装时把目录设到 userData/codex/sources，按 JSON 落盘缓存 7 天；
+ * 目录未设置（单测 / 脱离 Electron）时保持原样直连。
+ */
+let sourceCacheDir = '';
+function setCacheDir(dir) {
+  sourceCacheDir = String(dir || '');
+}
+
+async function cachedJson(key, url, opts = {}) {
+  const ttlMs = Number(opts.ttlMs) || 7 * 24 * 3600 * 1000;
+  if (!sourceCacheDir) return fetchJson(url, opts);
+  const file = path.join(sourceCacheDir, `${String(key).replace(/[^\w.-]/g, '_')}.json`);
+  try {
+    const stat = await fsp.stat(file);
+    if (stat.isFile() && stat.size > 2 && Date.now() - stat.mtimeMs < ttlMs) {
+      const parsed = JSON.parse(await fsp.readFile(file, 'utf8'));
+      if (parsed && typeof parsed === 'object') return parsed;
+    }
+  } catch {
+    /* 没有缓存或缓存损坏：回落网络 */
+  }
+  const data = await fetchJson(url, opts);
+  try {
+    await fsp.mkdir(sourceCacheDir, { recursive: true });
+    const tmp = `${file}.tmp`;
+    await fsp.writeFile(tmp, JSON.stringify(data), 'utf8');
+    await fsp.rename(tmp, file);
+  } catch {
+    /* 写缓存失败不影响本次返回 */
+  }
+  return data;
 }
 
 /* ------------------------------------------------------------------ */
@@ -230,6 +334,7 @@ async function giIndex() {
   const honors = await giHonorMap();
   for (const [baseId, it] of byBase) {
     const variants = it.variants || [];
+    const snap = SNAP_BY_ID.get(String(baseId));
     chars.push({
       key: `genshin:${baseId}`,
       id: baseId,
@@ -255,6 +360,11 @@ async function giIndex() {
        * 对齐官方观测枢卡片的三行结构：名字 / 称号 / 地区。
        */
       honor: honors.get(it.name) || '',
+      /*
+       * 名片背景：官方观测枢/胡桃元数据里的 NameCard.PicturePrefix。
+       * 前端拼 https://api.snaphutaorp.org/static/raw/NameCardPic/${nameCard}_P.png
+       */
+      nameCard: String((snap && snap.nameCard) || ''),
       region: it.region,
       birthday: it.birthday,
       release: it.release,
@@ -268,9 +378,10 @@ async function giIndex() {
       })),
     });
   }
-  // 星级高的排前面，同级按发布时间倒序（新的在前）—— 图鉴默认顺序
-  chars.sort((a, b) => b.rarity - a.rarity || b.release - a.release);
-  return chars;
+  // 补 yatta 索引里没有的新角色 + 补 nameCard（幂等），再按星级/发布时间排序
+  const merged = applySnapMeta(chars);
+  merged.sort((a, b) => b.rarity - a.rarity || b.release - a.release);
+  return merged;
 }
 
 async function giDetail(id) {
@@ -835,7 +946,7 @@ async function hsrDetail(id) {
 const hsrMemo = new Map();
 async function hsrCached(name) {
   if (hsrMemo.has(name)) return hsrMemo.get(name);
-  const data = await fetchJson(`${await hsrBase()}/${name}.json`);
+  const data = await cachedJson(`hsr-${name}`, `${await hsrBase()}/${name}.json`);
   hsrMemo.set(name, data);
   return data;
 }
@@ -889,7 +1000,7 @@ const ZZZ_PROFESSION = {
 async function hsrLightCones() {
   if (hsrLightMemo) return hsrLightMemo;
   const base = await hsrBase();
-  const raw = await fetchJson(`${base}/light_cones.json`);
+  const raw = await cachedJson('hsr-light-cones', `${base}/light_cones.json`);
   hsrLightMemo = raw || {};
   return hsrLightMemo;
 }
@@ -898,7 +1009,7 @@ let hsrLightMemo = null;
 async function hsrRelicSets() {
   if (hsrRelicMemo) return hsrRelicMemo;
   const base = await hsrBase();
-  const raw = await fetchJson(`${base}/relic_sets.json`);
+  const raw = await cachedJson('hsr-relic-sets', `${base}/relic_sets.json`);
   hsrRelicMemo = raw || {};
   return hsrRelicMemo;
 }
@@ -915,7 +1026,7 @@ let hsrRelicMemo = null;
 async function hsrLightConeRanks() {
   if (hsrLcRankMemo) return hsrLcRankMemo;
   const base = await hsrBase();
-  const raw = await fetchJson(`${base}/light_cone_ranks.json`);
+  const raw = await cachedJson('hsr-light-cone-ranks', `${base}/light_cone_ranks.json`);
   hsrLcRankMemo = raw || {};
   return hsrLcRankMemo;
 }
@@ -1264,6 +1375,7 @@ function buildMetaGuide(char) {
 const HSR_PATH_NAME = {
   Warrior: '毁灭', Rogue: '巡猎', Mage: '智识', Shaman: '同谐',
   Warlock: '虚无', Knight: '存护', Priest: '丰饶', Memory: '记忆',
+  Elation: '欢愉',
 };
 
 /**
@@ -2061,14 +2173,18 @@ function normalizeHsrPlayer(uid, data) {
 }
 
 module.exports = {
+  setCacheDir,
   supportsCodex,
   codexIndex,
   codexDetail,
   supportsPlayer,
   playerData,
+  applySnapMeta,
+  /** 按 avatarId 取名片名（NameCard.PicturePrefix），供 roster 的 owned 补字段。 */
+  nameCardOf: (id) => String((SNAP_BY_ID.get(String(id)) || {}).nameCard || ''),
   /* 养成（光锥/遗器/加点推荐） */
   hsrGrowth,
   KNOWN_GAPS,
   // 供测试与上层复用
-  _internal: { giIndex, giDetail, hsrIndex, hsrDetail, zzzIndex, stripRichText, giPanelRows },
+  _internal: { giIndex, giDetail, hsrIndex, hsrDetail, zzzIndex, stripRichText, giPanelRows, applySnapMeta },
 };

@@ -40,7 +40,13 @@ const document = { querySelector() { return null; }, querySelectorAll() { return
 function openModal() {}
 function toast() {}
 function humanError(error) { return (error && error.message) || String(error); }
-const state = { games: [], settings: {}, gameUpdate: null };
+const state = {
+  games: [],
+  settings: {},
+  gameUpdate: null,
+  // 预下载入口先看 app.caps.predownload（主进程按 predownload.SUPPORT 派生，单一真源）
+  app: { caps: { predownload: ['genshin', 'starrail', 'zzz', 'bh3', 'endfield', 'neverness', 'wutheringwaves'] } },
+};
 const api = { predownload: { check: async () => ({}), start: async () => ({}), apply: async () => ({}), cancel: async () => ({}), pause: async () => ({}), clear: async () => ({}), setStoryResources: async () => ({}) } };
 
 /* 造一款「已接入预下载、已安装」的游戏；info 传 null 表示还没查过 */
@@ -135,7 +141,7 @@ const test = `
   /* 6. 崩坏3 只有官服有入口 */
   __ok('崩坏3 官服有入口', startDockPredownload(makeGame('bh3', 'official', { state: 'available', targetVersion: '9.2.0' })).includes('start-dock-pd'));
   __eq('崩坏3 B服无入口', startDockPredownload(makeGame('bh3', 'bilibili', { state: 'available' })), '');
-  __eq('崩坏3 国际服无入口', startDockPredownload(makeGame('bh3', 'global', { state: 'available' })), '');
+  __ok('崩坏3 国际服有入口（国际服有官方清单，实测 2026-11-17）', startDockPredownload(makeGame('bh3', 'global', { state: 'available', targetVersion: '9.2.0' })).includes('start-dock-pd'));
 
   /* 7. 没客户端目录 / 没接入预下载 → 不渲染 */
   const noRoot = makeGame('genshin', 'official', { state: 'available', targetVersion: '7.2.0' });

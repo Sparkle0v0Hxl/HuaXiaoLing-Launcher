@@ -282,7 +282,7 @@ const GENERIC_FIELD_SCHEMA = {
     type: 'enum',
     options: [0, 1000, 2000],
     levels: ['关闭', '开启', '开启（增强）'],
-    help: '用插帧方式提升显示帧率，会牺牲一点延迟。',
+    help: '用插帧方式提升显示帧率，会牺牲一点延迟。实测终末地当前存的是 3000，这个值不在已知档位里，界面按原始数字显示、下拉保留当前值，可直接改写。',
   },
   video_quality_reflex: {
     label: 'Reflex 低延迟',
@@ -298,6 +298,18 @@ const GENERIC_FIELD_SCHEMA = {
     levels: ['关闭', '自动', 'FSR', 'DLSS'],
     help: '用低分辨率渲染再放大，换取帧率。',
   },
+  /*
+   * 下面几项是 2026-12-22 按终末地真实注册表（Hypergryph\Endfield）补的。
+   * 体积云 / 色差 / 垂直同步：字段名语义明确、值与已确认的 tier/flag 编码一致（0 / 1000 / 2000…），
+   * 垂直同步与 video_full_screen 一样是 0=关闭、非 0=开启。
+   * FSR 画质模式（实测 5000）与「画面分辨率」（实测 1）的档位对应关系没有核实，
+   * 只给保守的中文名和说明，仍按原始数字显示与编辑，不编造档位表。
+   */
+  video_quality_volumetriccloud: tierSchema('体积云', '0 关闭，1000 起逐档提高（0 / 1000 / 2000…）。'),
+  video_quality_chromatic_aberration: tierSchema('色差', '镜头色差效果：0 关闭，1000 起逐档提高。'),
+  video_quality_vsync_v2: flagSchema('垂直同步', '0 关闭，非 0 开启（游戏存 0 / 1000）。'),
+  video_quality_fsr3_mode: { label: 'FSR 画质模式', type: 'number', free: true, help: '游戏里的 FSR 画质档位原始数值。各数值对应的档位未核实，界面保留原始数字，可直接修改。' },
+  video_resolution: { label: '画面分辨率（游戏自定义项）', type: 'number', free: true, help: '终末地自己写的一项画面分辨率设置，实测值为 1。与「渲染宽度 / 渲染高度」的对应关系未核实，界面保留原始数字。' },
 };
 
 /**
@@ -338,7 +350,7 @@ const REGISTRY_MAP = {
   genshin: 'HKCU\\Software\\miHoYo\\原神',
   starrail: 'HKCU\\Software\\miHoYo\\崩坏：星穹铁道',
   zzz: 'HKCU\\Software\\miHoYo\\绝区零',
-  bh3: 'HKCU\\Software\\miHoYo\\崩坏3',
+  bh3: 'HKCU\\Software\\miHoYo\\Honkai Impact 3',
 };
 
 /** 注册表值名带 Unity 的哈希后缀（`Resolution Width_h182942802`），查词典前要剥掉。 */
@@ -403,6 +415,11 @@ const WORD_LABELS = {
   effect: '特效',
   shadowmap: '阴影',
   volumetricfog: '体积雾',
+  volumetriccloud: '体积云',
+  chromatic: '色差',
+  aberration: '色差',
+  fsr: 'FSR',
+  fsr3: 'FSR',
   ao: '环境光遮蔽',
   contactshadow: '接触阴影',
   screenspacereflection: '屏幕空间反射',
@@ -550,7 +567,9 @@ function describeScaled(schema, value) {
     return out(index);
   }
   // tier：小整数和千分位两套都认
-  const index = n >= 1000 ? Math.round(n / 1000) - 1 : n;
+  // 千分位档位与 scaleChoices（levels[i] → i * 1000）对齐：0 关闭、1000 低、2000 中…
+  // 之前这里写着 -1，实测终末地的 ao/阴影/体积雾（值 1000）全被错读成「关闭」。
+  const index = n >= 1000 ? Math.round(n / 1000) : n;
   if (index < 0 || index >= levels.length) return { text: String(n), kind: 'other' };
   return out(index);
 }
@@ -806,7 +825,7 @@ function describeEntry(entry) {
         type,
         options,
         levels: shownLevels,
-        choices: type === 'number' ? valueChoices(field, schema, value) : null,
+        choices: type === 'number' && !schema.free ? valueChoices(field, schema, value) : null,
         min: schema.min,
         max: schema.max,
         unit: schema.unit || '',
@@ -859,7 +878,7 @@ function describeEntry(entry) {
         type,
         options: shown.options,
         levels: shown.levels || levels,
-        choices: type === 'number' ? valueChoices(name, schema, value) : null,
+        choices: type === 'number' && !schema.free ? valueChoices(name, schema, value) : null,
         min: schema.min,
         max: schema.max,
         unit: schema.unit || '',

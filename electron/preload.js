@@ -43,6 +43,7 @@ contextBridge.exposeInMainWorld('launcher', {
   hoyolab: {
     login: (input) => ipcRenderer.invoke('hoyolab:login', input),
     status: (input) => ipcRenderer.invoke('hoyolab:status', input),
+    accounts: (input) => ipcRenderer.invoke('hoyolab:accounts', input),
     switchAccount: (input) => ipcRenderer.invoke('hoyolab:switch', input),
     logout: (input) => ipcRenderer.invoke('hoyolab:logout', input),
     record: (input) => ipcRenderer.invoke('hoyolab:record', input),
@@ -282,6 +283,8 @@ contextBridge.exposeInMainWorld('launcher', {
     channelPackPlan: (input) => ipcRenderer.invoke('servers:channel-pack-plan', input),
     prepareSophon: (input) => ipcRenderer.invoke('servers:prepare-sophon', input),
     updateSophon: (input) => ipcRenderer.invoke('servers:update-sophon', input),
+    // 蓝色星原：检查更新 / 预下载 / 更新 —— 由官方启动器自己执行，这里只是触发器
+    azurTask: (input) => ipcRenderer.invoke('servers:azur-task', input),
     // 一键下载：未安装游戏的全新安装（进度仍走 sophon:progress 通道）
     downloadEstimate: (input) => ipcRenderer.invoke('servers:download-estimate', input),
     downloadGame: (input) => ipcRenderer.invoke('servers:download-game', input),
@@ -305,8 +308,7 @@ contextBridge.exposeInMainWorld('launcher', {
    * 统一返回 { ok, ... }，异常已在主进程消化成 ok:false + 可展示文案，
    * 所以这里**不需要 try/catch**，调用方只看 ok。
    *
-   * 开关（settings.codex.enabled）为 false 时，主进程返回
-   * { ok:false, error:'游戏页还没开启' } —— 界面按普通错误态显示即可。
+   * 2026-12-21 起游戏页常驻显示，不再有开关闸门，通道无条件可用。
    */
   codex: {
     index: (input) => ipcRenderer.invoke('codex:index', input),
@@ -315,8 +317,15 @@ contextBridge.exposeInMainWorld('launcher', {
     growth: (input) => ipcRenderer.invoke('codex:growth', input),
     update: (input) => ipcRenderer.invoke('codex:update', input),
     clear: (input) => ipcRenderer.invoke('codex:clear', input),
+    clearPlayers: (input) => ipcRenderer.invoke('codex:clear-players', input),
     // 玩家账号数据（角色面板 + 我拥有哪些角色），2026-12-08 加
     player: (input) => ipcRenderer.invoke('codex:player', input),
+  },
+
+  /* 原神成就自动读取（YaeAchievement.exe → UIAF v1.1），2026-12-18 */
+  yae: {
+    probe: () => ipcRenderer.invoke('yae:probe'),
+    exportAchievements: (input) => ipcRenderer.invoke('yae:export-achievements', input),
   },
 
   pick: {
@@ -512,5 +521,17 @@ contextBridge.exposeInMainWorld('launcher', {
     remove: (id) => ipcRenderer.invoke('downloads:remove', id),
     open: (id) => ipcRenderer.invoke('downloads:open', id),
     openFolder: (id) => ipcRenderer.invoke('downloads:open-folder', id),
+  },
+
+  /*
+   * 白银之城官方安装包（官服 / B服 / 国际服）。
+   * 游戏本体由官方启动器私有接口分发（Lys 加密），启动器做不了整包直装，
+   * 能做实的是「把官网那个安装包下下来」，所以这三个口子只围着安装包转。
+   */
+  silver: {
+    installerInfo: (channel, force) => ipcRenderer.invoke('silver:installer-info', channel, force),
+    installerProbe: (channel) => ipcRenderer.invoke('silver:installer-probe', channel),
+    downloadInstaller: (channel) => ipcRenderer.invoke('silver:download-installer', channel),
+    runInstaller: (downloadId) => ipcRenderer.invoke('silver:run-installer', downloadId),
   },
 });

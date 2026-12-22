@@ -1,4 +1,4 @@
-﻿'use strict';
+'use strict';
 
 const { ipcMain, app, dialog } = require('electron');
 const path = require('node:path');
@@ -197,7 +197,7 @@ function installEndfieldIpc(ctx) {
             await getStore().saveNow();
             pushState(true);
             // 预下载内容落进真实安装目录后，链接运行时要失效（与 predownload:apply 同一语义）
-            invalidateRuntimesAfterUpdate(game);
+            await invalidateRuntimesAfterUpdate(game);
             /*
              * ★ 预下载路径原来在这里直接 return，**跳过了热更层处理**（2026-11-25 修）。
              *
@@ -264,7 +264,7 @@ function installEndfieldIpc(ctx) {
         pushState(true);
       }
       // 与其余逐文件更新落点统一：skipped（本地已是最新）时不触发无谓的运行时重建
-      if (result?.ok && !result?.skipped) invalidateRuntimesAfterUpdate(game);
+      if (result?.ok && !result?.skipped) await invalidateRuntimesAfterUpdate(game);
       /*
        * ★ 关键善后（2026-11-25）：更新完必须处理 Persistent 热更层。
        *

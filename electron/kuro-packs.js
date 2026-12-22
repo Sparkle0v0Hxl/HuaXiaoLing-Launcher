@@ -1632,6 +1632,7 @@ module.exports = {
   installGame,
   updateGame,
   planForGame,
+  mustCopyForCrossRuntime,
   buildCrossRuntime,
   planCrossRuntime,
   detectChannelOf,

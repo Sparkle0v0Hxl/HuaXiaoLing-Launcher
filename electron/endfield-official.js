@@ -516,6 +516,12 @@ function findOfficialGames(customExe) {
   for (const base of dirs) {
     // 官方启动器的布局是 <安装目录>\<版本号>\Games.exe，但版本号会变，
     // 所以按层搜（最多两层），别写死 1.6.0。
+    // 官方更新后旧版本目录可能还残留 —— 同层多个版本目录必须优先选版本号最新的那个，
+    // 否则可能起的是旧版 Games.exe，它又会自己拉起 Updater 再重启，调试口必丢。
+    const versionRank = (name) => {
+      const m = /^(\d+(?:\.\d+)*)$/.exec(String(name || '').trim());
+      return m ? m[1].split('.').map(Number) : null;
+    };
     const queue = [{ dir: base, depth: 0 }];
     while (queue.length) {
       const current = queue.shift();
@@ -532,10 +538,23 @@ function findOfficialGames(customExe) {
       } catch {
         continue;
       }
-      for (const entry of entries) {
-        if (entry.isDirectory()) {
-          queue.push({ dir: path.join(current.dir, entry.name), depth: current.depth + 1 });
+      const subDirs = entries.filter((entry) => entry.isDirectory()).sort((a, b) => {
+        const va = versionRank(a.name);
+        const vb = versionRank(b.name);
+        if (va && vb) {
+          const len = Math.max(va.length, vb.length);
+          for (let i = 0; i < len; i += 1) {
+            const diff = (vb[i] || 0) - (va[i] || 0);
+            if (diff !== 0) return diff;
+          }
+          return 0;
         }
+        if (va) return -1;
+        if (vb) return 1;
+        return a.name.localeCompare(b.name);
+      });
+      for (const entry of subDirs) {
+        queue.push({ dir: path.join(current.dir, entry.name), depth: current.depth + 1 });
       }
     }
   }
@@ -774,9 +793,10 @@ async function readButtonState(page, uuid) {
    * 能连上）不代表页面脚本已经跑完 —— 这时 window.jsbridge 还不存在，
    * 直接发消息会拿到 `Cannot read property 'SendMsgToNative' of undefined`。
    * 以前这里只发一次就判失败，表现就是「点了开始游戏，几秒后报无法查询状态」。
+   * 官方启动器更新后首次加载 web 资源更慢，放宽到 30 秒，别在页面刚建好时误判。
    */
   let hooked = 'no-signal';
-  for (let attempt = 0; attempt < 30; attempt += 1) {
+  for (let attempt = 0; attempt < 60; attempt += 1) {
     hooked = await page.evaluate(`(function(){
       if (!window.jsbridge) return 'no-signal';
       if (typeof window.jsbridge.SendMsgToNative !== 'function') return 'no-method';
@@ -989,19 +1009,19 @@ function spawnOfficialLauncher(exe, uuid, port, elevated) {
   }
   const script = path.join(scriptDir, `Vela-Endfield-Official-${Date.now()}.ps1`);
   /*
-   * ★ 包装脚本承担三件事（2026-11-25 按用户要求简化）：
+   * ★ 包装脚本承担三件事：
    *   ① 设调试口环境变量（必须在本进程内设，才能被它拉起的 Games.exe 继承）
-   *   ② 拉起 Games.exe，窗口一出现就最小化（用户：「启动后你秒最小化缩了不就完事了嘛」）
+   *   ② 拉起 Games.exe，窗口第一次出现时最小化一次（设计行为：秒缩到任务栏）；
+   *      之后绝不再动窗口，用户自己从任务栏点开就能保持打开（旧版每 150ms 压一次，点开又缩）
    *   ③ 等 Endfield.exe 出窗口后，直接关掉 Games.exe，托盘不残留
    *
    * 为什么必须在这个提权脚本里做，而不是主进程：
    *   Games.exe 的清单是 requireAdministrator，我们的启动器通常不是管理员。
-   *   非管理员进程去 ShowWindow / 结束它，会被 Windows 的 UIPI 静默拒绝 ——
-   *   实测四种手法（ShowWindow / SWP_HIDEWINDOW / MoveWindow / WS_EX_TOOLWINDOW）
-   *   全部无效，窗口坐标一个像素都没动。这个脚本本身是管理员，改自己子进程没阻碍。
+   *   非管理员进程去结束它，会被 Windows 的 UIPI 静默拒绝。这个脚本本身是管理员。
    *
-   * 为什么最小化而不是隐藏：隐藏是纯视觉把戏，窗口和渲染都还在，用户还找不到它；
-   * 最小化是系统原生行为，任务栏留一个可还原的按钮，能解释、能回退。
+   * 为什么启动前要先清掉已有 Games.exe：Qt 官方启动器是单实例的，如果托盘里还挂着
+   * 上一次遗留的 Games.exe，Start-Process 只会唤醒旧进程 —— 旧进程没带调试口环境变量，
+   * CDP 永远连不上，自动点「开始游戏」必然失败（2026-12-16 报障的根因链之一）。
    *
    * 为什么关启动器要等「游戏窗口出现」：进程起来时游戏还没建窗口，
    * 太早关会让游戏拿不到后续启动上下文。实测等窗口出来再关，游戏继续跑 90 秒无异常。
@@ -1009,6 +1029,9 @@ function spawnOfficialLauncher(exe, uuid, port, elevated) {
   const body = [
     `$env:QTWEBENGINE_REMOTE_DEBUGGING = '${portText}'`,
     `$env:QTWEBENGINE_CHROMIUM_FLAGS = '--remote-allow-origins=*'`,
+    '# 清掉托盘里遗留的旧启动器实例，避免单实例机制复用没有调试口的旧进程',
+    "Get-Process -Name 'Games' -ErrorAction SilentlyContinue | ForEach-Object { try { Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue } catch { } }",
+    'Start-Sleep -Milliseconds 500',
     `Start-Process -FilePath '${exe.replace(/'/g, "''")}' -ArgumentList '--game=${uuid}'`,
     '',
     'Add-Type @"',
@@ -1022,6 +1045,7 @@ function spawnOfficialLauncher(exe, uuid, port, elevated) {
     '$deadline = (Get-Date).AddSeconds(180)',
     '$launcherPid = 0',
     '$gameWindowSeen = $false',
+    '$minimizedOnce = $false',
     '',
     'while ((Get-Date) -lt $deadline) {',
     '  if ($launcherPid -eq 0) {',
@@ -1033,9 +1057,12 @@ function spawnOfficialLauncher(exe, uuid, port, elevated) {
     "  $game = Get-Process -Name 'Endfield' -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1",
     '  if ($game) { $gameWindowSeen = $true; break }',
     '',
-    '  # 启动器窗口一出现就最小化（6 = SW_MINIMIZE）',
-    "  $lg = Get-Process -Name 'Games' -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1",
-    '  if ($lg) { [HxlWin]::ShowWindow($lg.MainWindowHandle, 6) | Out-Null }',
+    '  # 窗口第一次出现时只最小化一次（秒缩到任务栏，设计行为）；此后绝不再动窗口，',
+    '  # 用户从任务栏点开后就会一直保持打开',
+    '  if (-not $minimizedOnce) {',
+    "    $lg = Get-Process -Name 'Games' -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1",
+    '    if ($lg) { [HxlWin]::ShowWindow($lg.MainWindowHandle, 6) | Out-Null; $minimizedOnce = $true }',
+    '  }',
     '  Start-Sleep -Milliseconds 150',
     '}',
     '',
@@ -1166,11 +1193,15 @@ async function launchViaOfficialManual(options, games, uuid, onLog) {
 
   /*
    * 脚本职责：
-   *   ① 拉起 Games.exe（不注入任何调试环境变量）
-   *   ② 循环把它窗口最小化，直到 Endfield.exe 出窗口
+   *   ① 清理托盘中遗留的旧 Games.exe 后拉起一个新窗口（不注入任何调试环境变量）
+   *   ② 窗口第一次出现时最小化一次（设计行为：秒缩到任务栏）；之后绝不再动窗口，
+   *      用户从任务栏点开就能保持打开并点「开始游戏」（旧版每 300ms 压一次，点开又缩）
    *   ③ 游戏进界面后关掉启动器（只杀自己 pid，绝不 /T）
    */
   const body = [
+    '# 清理遗留旧实例，确保拉起来的是真正的新窗口（先杀再起，避免单实例只唤醒托盘旧进程）',
+    "Get-Process -Name 'Games' -ErrorAction SilentlyContinue | ForEach-Object { try { Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue } catch { } }",
+    'Start-Sleep -Milliseconds 400',
     `Start-Process -FilePath '${String(games.exe).replace(/'/g, "''")}' -ArgumentList '--game=${uuid}'`,
     '',
     'Add-Type @"',
@@ -1185,6 +1216,7 @@ async function launchViaOfficialManual(options, games, uuid, onLog) {
     '$deadline = (Get-Date).AddSeconds(300)',
     '$launcherPid = 0',
     '$gameSeen = $false',
+    '$minimizedOnce = $false',
     'while ((Get-Date) -lt $deadline) {',
     '  if ($launcherPid -eq 0) {',
     "    $g = Get-Process -Name 'Games' -ErrorAction SilentlyContinue | Select-Object -First 1",
@@ -1192,13 +1224,16 @@ async function launchViaOfficialManual(options, games, uuid, onLog) {
     '  }',
     "  $game = Get-Process -Name 'Endfield' -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1",
     '  if ($game) { $gameSeen = $true; break }',
-    "  $lg = Get-Process -Name 'Games' -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1",
-    '  if ($lg) {',
-    '    $lh = $lg.MainWindowHandle',
-    '    # 6 = SW_MINIMIZE。Qt 加载完会自己 show 一次，所以每轮都压一遍。',
-    '    [HxlMan]::ShowWindow($lh, 6) | Out-Null',
-    '    # 有些 Qt 窗口对 SW_MINIMIZE 不响应，用 7（SW_SHOWMINNOACTIVE）再试一次',
-    '    if (-not [HxlMan]::IsIconic($lh)) { [HxlMan]::ShowWindow($lh, 7) | Out-Null }',
+    '  # 窗口第一次出现时只最小化一次（秒缩到任务栏，设计行为）；此后绝不再动窗口，',
+    '  # 用户从任务栏点开后窗口就会一直保持打开，能点到「开始游戏」',
+    '  if (-not $minimizedOnce) {',
+    "    $lg = Get-Process -Name 'Games' -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1",
+    '    if ($lg) {',
+    '      $lh = $lg.MainWindowHandle',
+    '      [HxlMan]::ShowWindow($lh, 6) | Out-Null',
+    '      if (-not [HxlMan]::IsIconic($lh)) { [HxlMan]::ShowWindow($lh, 7) | Out-Null }',
+    '      $minimizedOnce = $true',
+    '    }',
     '  }',
     '  Start-Sleep -Milliseconds 300',
     '}',
@@ -1216,7 +1251,7 @@ async function launchViaOfficialManual(options, games, uuid, onLog) {
   }
 
   onProgress('正在打开官方启动器（手动模式）…');
-  onLog?.('[endfield] 手动模式：不注入调试口，只拉起官方启动器并最小化');
+  onLog?.('[endfield] 手动模式：不注入调试口，拉起官方启动器并只秒缩一次（之后用户点开不再缩）');
 
   try {
     const elevateExe = process.resourcesPath
@@ -1243,7 +1278,7 @@ async function launchViaOfficialManual(options, games, uuid, onLog) {
     return {
       ok: false,
       reason: 'manual-required',
-      error: '已打开官方启动器（窗口最小化在任务栏），请在它上面点「开始游戏」。点完还没进游戏的话，再点一次启动器图标即可。',
+      error: '已打开官方启动器（窗口缩在任务栏），点开任务栏图标后在上面点「开始游戏」。',
     };
   }
 
@@ -1346,9 +1381,19 @@ async function launchViaOfficial(options = {}) {
     if (!spawned.ok) return { ok: false, error: spawned.error };
 
     // ── 等调试口就绪
+    /*
+     * 官方启动器更新后（2026-12-16 实测 1.7.4）启动明显变慢：
+     *   从唤起 → UAC 点「是」→ Games.exe 进 main → QtWebEngine 建 WebView，
+     *   实测约 26 秒以上（旧版 16 秒等待早早就超时放弃，日志里表现为「调试口没开」，
+     *   实际只是页面还没创建出来）。
+     * 所以非管理员（要等 UAC）给 60 秒，已经是管理员给 20 秒；超时只是退回
+     * 「已打开启动器请手动点」，不会卡死。
+     */
+    const debugWaitMs = Boolean(options.elevated) ? 20000 : 60000;
+    const debugWaitSteps = Math.ceil(debugWaitMs / 500);
     let target = null;
-    for (let i = 0; i < 40; i += 1) {
-      await delay(400);
+    for (let i = 0; i < debugWaitSteps; i += 1) {
+      await delay(500);
       const list = await fetchTargets(port, 800);
       if (!list) continue;
       target = list.find((item) => item && item.type === 'page' && item.webSocketDebuggerUrl);

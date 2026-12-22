@@ -1,0 +1,23 @@
+启动器：h:\TRAE\temp_20261213_02\cn-launcher\1.2.8.2351\SilverPalaceLauncherCN.exe
+日志：H:\花筱灵启动器-源码\scripts\silver\snap-out-cn.txt
+已启动 SilverPalaceLauncherCN.exe pid=15156
+  [SNAP] hooked, waiting for getGameDataV7
+响应明文已存：h:\TRAE\temp_20261213_02\raw-official.json
+
+抓到快照：
+  region          cn_release
+  appId           silver
+  version          1.0.0.0
+  build            20261209-101353-136
+  fileManifestMd5  530d15e5a84c4a50b344c7e081bdfc35
+  fullVersion      1.0.0.0
+  index            44
+  清单路径        cn_release/Win64/Release/1.0.0.0/20261209-101353-136/files/zip_manifest_44_encrypt.json
+  接口下发 CDN    https://sppkgprod.happyelement.com.cn/, https://sppkgob.leyuansu.com/, https://sppkgob.happyelement.cn/
+
+当前源码：
+  version            ← 变了
+  build              ← 变了
+  fileManifestMd5    ← 变了
+
+（未写文件。确认无误后加 --write 再跑一次，或手动改 KNOWN。）

@@ -9,6 +9,8 @@ const { loadGachaMeta, ENDFIELD_SLUG_ALIAS } = require('./gacha-meta');
 const { loadIcons } = require('./gacha-icons');
 // 鸣潮的抽卡记录没有 icon 字段，用库街区 wiki 图鉴按名字补头像
 const { loadIcons: loadKuroIcons } = require('./kuro-icons');
+// 蓝色星原：旅谣的内置物品字典（角色 / 灵子名称与星级），导入记录时补名字用
+const { AZUR_POOL_SPECS, azurItemInfo } = require('./azur-gacha-names');
 
 const GAME_DEFS = [
   {
@@ -258,6 +260,45 @@ const GAME_DEFS = [
     standard: [3, 4],
     weaponBanners: [2, 4, 9, 11],
   },
+  /*
+   * 蓝色星原：旅谣（2026-12-21 新增）。
+   *
+   * 官方没有公开的 HTTP 抽卡接口（历史记录走加密的游戏协议），记录全部来自导入：
+   * 星图 / yoyo-gate 导出的 yoyo-data（data.json）或 yoyo-gacha，以及 AP-Url 的 OCR 导出。
+   * 五类观测池各自独立计保底：
+   *   1 弦定观测（限定角色，90）/ 9 角色常驻（90）/ 2 羁点观测（限定灵子，80）/
+   *   10 灵子常驻（80）/ 8 新手观测（30）。
+   * 限定池跨期继承，同一分类（category）共用一条垫数；常驻与限定互不相通。
+   * 分类直接按 GachaType（= category）查 poolBanners，不走 itemKind（角色池里抽到的低星灵子
+   * 只是陪跑，不能算进灵子池垫数，和绝区零音擎陪跑同一类坑）。
+   */
+  {
+    key: 'azurpromilia',
+    name: '蓝色星原：旅谣',
+    table: '',
+    infoTable: '',
+    infoId: 'Id',
+    infoName: 'Name',
+    infoIcon: 'Icon',
+    fiveRank: 5,
+    fourRank: 4,
+    banners: {
+      1: '弦定观测',
+      2: '羁点观测',
+      8: '新手观测',
+      9: '角色常驻',
+      10: '灵子常驻',
+    },
+    standard: [9, 10],
+    weaponBanners: [],
+    poolBanners: {
+      1: 'limited',
+      9: 'standard',
+      2: 'spirit',
+      10: 'spiritStandard',
+      8: 'novice',
+    },
+  },
 ];
 
 let sqlModule = null;
@@ -505,25 +546,36 @@ function categoryOf(def, row) {
     if (type === 3) return 'classic';
     return 'standard';
   }
+  /*
+   * 蓝色星原：按观测分类（category）分池，五类各自独立计保底，互不相通。
+   *   1 弦定观测（限定角色）→ limited；9 角色常驻 → standard；
+   *   2 羁点观测（限定灵子）→ spirit；10 灵子常驻 → spiritStandard；8 新手观测 → novice。
+   * 前端 gachaOverview 的 POOLS 用的就是这五个键，每个键一张池卡、各自显示垫数。
+   */
+  if (def.key === 'azurpromilia') {
+    const type = Number(row.GachaType);
+    if (type === 1) return 'limited';
+    if (type === 2) return 'spirit';
+    if (type === 8) return 'novice';
+    if (type === 10) return 'spiritStandard';
+    return 'standard';
+  }
   const type = Number(row.GachaType);
-  // 邦布频段是独立抽卡池，优先于武器与标准池判断。鸣潮武器常驻池（4）与
-  // 标准池（[3,4]）重叠，若 isStandardRow 先判会把武器常驻错算进常驻，
-  // 所以先判武器/邦布，再判标准池。
+  /*
+   * 有 poolBanners 的游戏（星铁、绝区零）必须**先按频段**归类，再走
+   * itemKind 兜底 —— 顺序反了会出大错：
+   *   · 星铁角色活动跃迁（11/2）每抽陪跑是光锥，itemKind 先判就整池被
+   *     归进武器池（实测角色池只剩 375 抽、武器池 4542 抽，出金间隔全
+   *     变成几抽十几抽，就是用户看到的）；
+   *   · 绝区零代理人频段（2）陪跑全是音擎，同理。
+   * 保底本就按频段独立累计，poolBanners 是权威表；itemKind 只在频段
+   * 未知（记录缺 GachaType）时才兜底。
+   */
+  if (def.poolBanners && def.poolBanners[type]) return def.poolBanners[type];
+  // 没有 poolBanners 的游戏，或该 GachaType 不在表里时，再按物品类型 / 横幅归类
   if ((def.bangbooBanners || []).includes(type) || itemKind(def, row) === 'bangboo') return 'bangboo';
   if (itemKind(def, row) === 'weapon' || (def.weaponBanners || []).includes(type)) return 'weapon';
   if (isStandardRow(def, row)) return 'standard';
-  /*
-   * 有 poolBanners 的游戏（目前只有绝区零）按**频段**归类，不按物品类型。
-   *
-   * 保底是按频段各自累计的：独家频段出的 S 级永远是代理人，抽代理人时掉的
-   * B/A 级音擎只是陪跑，不能把它们算进音擎频段的垫数里（那样音擎频段的
-   * 「已垫」会被撑到整个池子的长度）。poolBanners 就是这张权威表。
-   */
-  if (def.poolBanners && def.poolBanners[type]) return def.poolBanners[type];
-  // 邦布频段是独立抽卡池，优先于武器判断
-  if ((def.bangbooBanners || []).includes(type) || itemKind(def, row) === 'bangboo') return 'bangboo';
-  if (itemKind(def, row) === 'weapon') return 'weapon';
-  if ((def.weaponBanners || []).includes(type)) return 'weapon';
   return 'character';
 }
 
@@ -568,6 +620,15 @@ function buildBreakdown(def, list, infoMap) {
       classic: pickOr('classic'),
     };
   }
+  if (def.key === 'azurpromilia') {
+    return {
+      limited: pick('limited'),
+      standard: pick('standard'),
+      spirit: pick('spirit'),
+      spiritStandard: pick('spiritStandard'),
+      novice: pick('novice'),
+    };
+  }
   return {
     character: pick('character'),
     weapon: pick('weapon'),
@@ -586,14 +647,24 @@ function readRows(db, def) {
     `SELECT name FROM sqlite_master WHERE type='table' AND name='${def.table}'`
   );
   if (!exists.length) return [];
+  // 星铁表带 GachaId（每个角色 UP 池一个）；原神/绝区零没有。探测一下，
+  // 有就带出来 —— 保底必须按「卡池」各自累计，同一 GachaType 下多个角色池
+  // 混着连加会跨池虚高（昔涟 101、制胜的瞬间 124 超 90 硬保底正是这个原因）。
+  const cols = db.exec(`PRAGMA table_info(${def.table})`);
+  const hasGachaId = cols.some((r) => r.values.some((c) => String(c[1]).toLowerCase() === 'gachaid'));
+  const selectCols = hasGachaId ? 'Uid, Id, Name, Time, ItemId, ItemType, RankType, GachaType, GachaId' : 'Uid, Id, Name, Time, ItemId, ItemType, RankType, GachaType';
   const stmt = db.prepare(
-    `SELECT Uid, Id, Name, Time, ItemId, ItemType, RankType, GachaType FROM ${def.table} ORDER BY Time ASC, Id ASC`
+    `SELECT ${selectCols} FROM ${def.table} ORDER BY Time ASC, Id ASC`
   );
   const rows = [];
   const seen = new Set();
   while (stmt.step()) {
     const row = stmt.getAsObject();
-    const key = `${row.Uid}:${row.Id}`;
+    // 去重键必须保留 Id：Starward 的 Id 是按十连批次复用的，不是每抽独有。
+    // 同秒同物品同星在十连里本就会重复出现（不同 Id），去掉它们会把真实
+    // 抽卡误删、垫数虚低。只有「同 Id + 同秒 + 同物品 + 同星级」才是
+    // Starward 同步写入的真重复，才该删。
+    const key = `${row.Uid}|${row.Time}|${row.ItemId}|${row.Name}|${row.RankType}|${row.Id}`;
     if (seen.has(key)) continue;
     seen.add(key);
     rows.push(row);
@@ -647,6 +718,17 @@ function summarize(def, rows, infoMap, withBreakdown = true) {
       if (!byType.has(type)) byType.set(type, []);
       byType.get(type).push(row);
     }
+    // 保底按「卡池」分组：星铁带 GachaId，同 GachaType 下每个角色 UP 池是
+    // 独立的保底池，必须各自累计；原神/绝区零没有 GachaId，退化为按 GachaType
+    // 分组（同类型池保底本就共享）。key = `${type}|${gachaId}`。
+    const byBanner = new Map();
+    for (const row of list) {
+      const type = Number(row.GachaType);
+      const gachaId = row.GachaId === undefined || row.GachaId === null ? '' : String(row.GachaId);
+      const key = gachaId ? `${type}|${gachaId}` : `${type}`;
+      if (!byBanner.has(key)) byBanner.set(key, { type, gachaId, pulls: [] });
+      byBanner.get(key).pulls.push(row);
+    }
 
     const pities = [];
     /*
@@ -655,7 +737,8 @@ function summarize(def, rows, infoMap, withBreakdown = true) {
      * 抽数和记录仍保留在 total / fiveHistory 之外的地方照常统计，只是不算垫。
      */
     const nonPity = new Set(def.nonPityBanners || []);
-    for (const [type, pulls] of byType) {
+    for (const [key, group] of byBanner) {
+      const { type, pulls } = group;
       if (nonPity.has(type)) continue;
       let lastFiveIndex = -1;
       for (let i = 0; i < pulls.length; i += 1) {
@@ -665,7 +748,10 @@ function summarize(def, rows, infoMap, withBreakdown = true) {
       const fiveList = pulls.filter((item) => Number(item.RankType) === def.fiveRank);
       pities.push({
         type,
-        name: bannerName(def, type),
+        gachaId: group.gachaId || null,
+        // 星铁同 GachaType 下多个角色池时，name 带上 GachaId 区分，
+        // 避免几个池子都显示「角色活动跃迁」分不清。
+        name: group.gachaId ? `${bannerName(def, type)}#${group.gachaId}` : bannerName(def, type),
         category: categoryOf(def, pulls[0]),
         pulls: pulls.length,
         five: fiveList.length,
@@ -699,7 +785,10 @@ function summarize(def, rows, infoMap, withBreakdown = true) {
 
     // 逐池统计垫数：保底只在同一卡池内累计，跨池连加会算错。
     const fiveDetails = [];
-    for (const [type, pulls] of byType) {
+    // 按单卡池累计：星铁同 GachaType 下多个角色池，保底各自独立，
+    // 跨池连加会虚高（昔涟 101、制胜的瞬间 124 超 90 硬保底的根因）。
+    for (const [key, group] of byBanner) {
+      const { type, gachaId, pulls } = group;
       let counter = 0;
       for (const row of pulls) {
         counter += 1;
@@ -718,6 +807,7 @@ function summarize(def, rows, infoMap, withBreakdown = true) {
           banner: row.poolName || bannerName(def, type),
           pity: counter,
           gachaType: type,
+          gachaId: gachaId || null,
           // 与 categoryOf 保持同一口径（绝区零的邦布/音擎是中文名，直接看记录）
           itemType: categoryOf(def, row),
           /*
@@ -968,10 +1058,34 @@ async function loadGachaHistory(dbPath, metaCachePath, force = false, importsPat
           }
         }
       }
+      if (def.key === 'azurpromilia') {
+        /*
+         * 蓝色星原：yoyo-data 行里没有名字和星级，只有 item_type + item_id。
+         * 用内置字典按「类型 + 物品 id」补名字（角色与灵子 id 可能重号，必须带类型），
+         * 再顺手把 RankType 缺失的记录按字典星级补齐，否则 5 星会被当成 0 星不算出金。
+         */
+        for (const row of rows) {
+          const type = String(row.ItemType || '').toLowerCase() === 'spirit' ? 9 : 1;
+          const id = String(row.ItemId || '');
+          const hit = id ? azurItemInfo(type, id) : null;
+          if (hit && hit.name && !infoMap.has(id)) {
+            infoMap.set(id, { name: hit.name, icon: null });
+          }
+          if (hit && !Number(row.RankType)) row.RankType = Number(hit.stars) || 0;
+        }
+      }
       const seen = new Set();
       const unique = [];
       for (const row of rows) {
-        const key = `${row.Uid}:${row.Id}`;
+        // 与 readRows 同一套口径：键必须含 Id。Starward 的 Id 是每抽独有，
+        // 同秒同物品同星在十连里本就不同 Id，去掉 Id 会把真实抽卡误删、
+        // 垫数虚低（用户反馈抽数太少、运气太好了正是这个）。只有同 Id 才是
+        // 同步写入的真重复。
+        const rid = row.ItemId === undefined || row.ItemId === null ? '' : String(row.ItemId);
+        const rname = row.Name === undefined || row.Name === null ? '' : String(row.Name);
+        const rrank = row.RankType === undefined || row.RankType === null ? '' : String(row.RankType);
+        const rId = row.Id === undefined || row.Id === null ? '' : String(row.Id);
+        const key = `${row.Uid}|${row.Time}|${rid}|${rname}|${rrank}|${rId}`;
         if (seen.has(key)) continue;
         seen.add(key);
         unique.push(row);
