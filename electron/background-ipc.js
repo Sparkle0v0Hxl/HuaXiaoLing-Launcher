@@ -61,12 +61,12 @@ function installBackgroundIpc(ctx = {}) {
     );
 
     ipcMain.handle('background:import', async (_event, sourcePath) => {
-      if (!sourcePath || !fs.existsSync(sourcePath)) throw new Error('图片不存在');
+      if (!sourcePath || !fs.existsSync(sourcePath)) throw new Error('背景文件不存在');
       const stat = fs.statSync(sourcePath);
-      if (stat.size > 40 * 1024 * 1024) throw new Error('背景图不能超过 40 MB');
+      if (stat.size > 150 * 1024 * 1024) throw new Error('背景文件不能超过 150 MB');
       const ext = path.extname(sourcePath).toLowerCase() || '.png';
-      const allowed = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif']);
-      if (!allowed.has(ext)) throw new Error('请选择 PNG / JPG / WebP / GIF 图片');
+      const allowed = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.mp4', '.webm']);
+      if (!allowed.has(ext)) throw new Error('请选择 PNG / JPG / WebP / GIF / MP4 / WebM 文件');
       const dir = path.join(app.getPath('userData'), 'backgrounds');
       await fsp.mkdir(dir, { recursive: true });
       // 清掉旧的自定义背景，避免目录无限增长

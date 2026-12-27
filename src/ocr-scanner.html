@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>本地离线 OCR 成就识别 · 花筱灵启动器</title>
+<style>
+  :root {
+    --bg: #181b24;
+    --surface: #222634;
+    --surface2: #2b3042;
+    --line: rgba(255,255,255,0.09);
+    --ink: #f3f5fa;
+    --dim: #9aa4b8;
+    --accent: #f48fb1;
+    --accent-ink: #220b14;
+    --ok: #6ccb5f;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0; height: 100%;
+    background: var(--bg); color: var(--ink);
+    font-family: "Segoe UI Variable Text", "Microsoft YaHei UI", system-ui, sans-serif;
+    font-size: 13.5px; user-select: none;
+  }
+  .wrap { display: flex; flex-direction: column; height: 100%; padding: 16px 18px; gap: 12px; }
+  .head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .head h1 { margin: 0; font-size: 17px; font-weight: 700; }
+  .head .sub { font-size: 12px; color: var(--dim); margin-top: 2px; }
+  .badge { font-size: 11.5px; padding: 3px 9px; border-radius: 999px; background: rgba(108,203,95,0.16); color: var(--ok); border: 1px solid rgba(108,203,95,0.3); }
+  .bar {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+    background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px;
+  }
+  select {
+    flex: 1 1 220px; min-width: 180px; height: 34px; padding: 0 10px;
+    border-radius: 8px; border: 1px solid var(--line); background: var(--surface2); color: var(--ink); font-size: 13px;
+  }
+  button {
+    height: 34px; padding: 0 14px; border-radius: 8px; border: 1px solid var(--line);
+    background: var(--surface2); color: var(--ink); font-size: 13px; font-weight: 600; cursor: pointer;
+    transition: opacity .15s, background .15s;
+  }
+  button:hover { background: #363d54; }
+  button:disabled { opacity: 0.45; cursor: not-allowed; }
+  button.primary { background: var(--accent); color: var(--accent-ink); border-color: transparent; }
+  button.primary:hover { opacity: 0.92; background: var(--accent); }
+  button.running { background: #e57373; color: #fff; border-color: transparent; }
+  .status {
+    font-size: 12.5px; color: var(--dim); padding: 6px 10px;
+    background: rgba(255,255,255,0.03); border-radius: 8px; border: 1px solid var(--line);
+  }
+  .list-box {
+    flex: 1 1 auto; overflow-y: auto; background: var(--surface);
+    border: 1px solid var(--line); border-radius: 10px; padding: 8px;
+  }
+  .empty { text-align: center; color: var(--dim); padding: 48px 20px; line-height: 1.8; }
+  .row {
+    display: flex; align-items: center; gap: 10px; padding: 8px 10px;
+    border-radius: 8px; border-bottom: 1px solid rgba(255,255,255,0.04);
+  }
+  .row:hover { background: rgba(255,255,255,0.04); }
+  .row input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--accent); cursor: pointer; }
+  .row-main { flex: 1; min-width: 0; }
+  .row-title { font-weight: 600; font-size: 13.5px; }
+  .row-desc { font-size: 12px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }
+  .row-rw { font-size: 12px; color: #ffd54f; font-weight: 600; white-space: nowrap; }
+  .foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .foot-left { font-size: 12.5px; color: var(--dim); }
+  .foot-right { display: flex; gap: 8px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="head">
+    <div>
+      <h1 id="title">本地离线 OCR 成就识别</h1>
+      <div class="sub">使用 Windows 系统内置离线中文 OCR · 无需联网/代理 · 识别后一键勾选导入</div>
+    </div>
+    <span class="badge">100% 本地离线</span>
+  </div>
+
+  <div class="bar">
+    <select id="src-select"><option value="">正在扫描窗口…</option></select>
+    <button id="btn-refresh" type="button">刷新窗口</button>
+    <button id="btn-once" class="primary" type="button">单次截屏识别</button>
+    <button id="btn-auto" type="button">开始持续滚屏识别</button>
+    <button id="btn-file" type="button">选择截图</button>
+    <input id="file-in" type="file" accept="image/*" hidden />
+  </div>
+
+  <div class="status" id="status">提示：打开游戏「成就」页面，选择上方游戏窗口后点击「单次截屏识别」或「开始持续滚屏识别」（也支持直接 Ctrl+V 粘贴截图）。</div>
+
+  <div class="list-box" id="list">
+    <div class="empty">
+      尚未识别到成就<br />
+      打开游戏成就页 → 点击「开始持续滚屏识别」→ 在游戏里慢慢往下滚动即可自动累加
+    </div>
+  </div>
+
+  <div class="foot">
+    <div class="foot-left" id="count">已识别 0 条（已选 0 条）</div>
+    <div class="foot-right">
+      <button id="btn-clear" type="button">清空</button>
+      <button id="btn-commit" class="primary" type="button" disabled>一键导入到启动器 (0)</button>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const api = window.launcher && window.launcher.achievements;
+  const params = new URLSearchParams(location.search);
+  const game = params.get('game') || 'starrail';
+  const gameName = game === 'zzz' ? '绝区零' : (game === 'genshin' ? '原神' : '崩坏：星穹铁道');
+  const rwLabel = game === 'zzz' ? '菲林' : (game === 'genshin' ? '原石' : '星琼');
+  document.getElementById('title').textContent = `${gameName} · 本地离线 OCR 成就识别`;
+
+  const sel = document.getElementById('src-select');
+  const statusEl = document.getElementById('status');
+  const listEl = document.getElementById('list');
+  const countEl = document.getElementById('count');
+  const btnRefresh = document.getElementById('btn-refresh');
+  const btnOnce = document.getElementById('btn-once');
+  const btnAuto = document.getElementById('btn-auto');
+  const btnFile = document.getElementById('btn-file');
+  const fileIn = document.getElementById('file-in');
+  const btnClear = document.getElementById('btn-clear');
+  const btnCommit = document.getElementById('btn-commit');
+
+  const found = new Map(); // id -> { id, title, desc, reward, checked }
+  let autoTimer = null;
+  let scanning = false;
+
+  const esc = (s) => String(s || '').replace(/[&<>"']/g, (m) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+
+  function setStatus(msg) { statusEl.textContent = msg; }
+
+  function renderList() {
+    const arr = [...found.values()];
+    const checkedCount = arr.filter((x) => x.checked).length;
+    countEl.textContent = `已识别 ${arr.length} 条（已选 ${checkedCount} 条）`;
+    btnCommit.textContent = `一键导入到启动器 (${checkedCount})`;
+    btnCommit.disabled = checkedCount === 0;
+    if (!arr.length) {
+      listEl.innerHTML = '<div class="empty">尚未识别到成就<br />打开游戏成就页 → 点击「开始持续滚屏识别」→ 在游戏里慢慢往下滚动即可自动累加</div>';
+      return;
+    }
+    listEl.innerHTML = arr.map((it) => `
+      <label class="row">
+        <input type="checkbox" data-id="${it.id}" ${it.checked ? 'checked' : ''} />
+        <div class="row-main">
+          <div class="row-title">${esc(it.title)}</div>
+          ${it.desc ? `<div class="row-desc">${esc(it.desc)}</div>` : ''}
+        </div>
+        ${it.reward ? `<span class="row-rw">+${it.reward} ${rwLabel}</span>` : ''}
+      </label>
+    `).join('');
+  }
+
+  listEl.addEventListener('change', (e) => {
+    const cb = e.target.closest('input[type="checkbox"][data-id]');
+    if (!cb) return;
+    const it = found.get(Number(cb.dataset.id));
+    if (it) { it.checked = cb.checked; renderList(); }
+  });
+
+  async function refreshSources() {
+    if (!api || !api.ocrSources) { setStatus('预加载桥接未就绪'); return; }
+    const res = await api.ocrSources();
+    if (!res || !res.ok) { setStatus(`获取窗口列表失败：${(res && res.error) || '未知错误'}`); return; }
+    sel.innerHTML = res.sources.map((s) => `<option value="${esc(s.id)}">${s.isGame ? '★ ' : ''}${esc(s.name)}</option>`).join('');
+    if (!res.sources.length) sel.innerHTML = '<option value="">未发现可捕获窗口</option>';
+  }
+
+  async function doScan(imageDataUrl) {
+    if (scanning || !api || !api.ocrScan) return;
+    scanning = true;
+    btnOnce.disabled = true;
+    try {
+      setStatus('正在调用 Windows 离线 OCR 识别画面…');
+      const res = await api.ocrScan({ game, sourceId: sel.value, imageDataUrl: imageDataUrl || '' });
+      if (!res || !res.ok) {
+        setStatus(`识别失败：${(res && res.error) || '未知错误'}`);
+        return;
+      }
+      let added = 0;
+      for (const m of (res.matched || [])) {
+        if (!found.has(m.id)) {
+          found.set(m.id, { ...m, checked: true });
+          added++;
+        }
+      }
+      renderList();
+      setStatus(`本次识别文字 ${(res.lines || []).length} 行，匹配 ${(res.matched || []).length} 条成就（新增 ${added} 条，累计 ${found.size} 条）`);
+    } finally {
+      scanning = false;
+      btnOnce.disabled = false;
+    }
+  }
+
+  btnRefresh.addEventListener('click', refreshSources);
+  btnOnce.addEventListener('click', () => doScan(''));
+  btnAuto.addEventListener('click', () => {
+    if (autoTimer) {
+      clearInterval(autoTimer);
+      autoTimer = null;
+      btnAuto.textContent = '开始持续滚屏识别';
+      btnAuto.classList.remove('running');
+      setStatus(`已停止持续识别，累计识别 ${found.size} 条成就。`);
+    } else {
+      btnAuto.textContent = '停止持续识别';
+      btnAuto.classList.add('running');
+      doScan('');
+      autoTimer = setInterval(() => { if (!scanning) doScan(''); }, 1800);
+    }
+  });
+
+  btnFile.addEventListener('click', () => fileIn.click());
+  fileIn.addEventListener('change', () => {
+    const f = fileIn.files && fileIn.files[0];
+    fileIn.value = '';
+    if (!f) return;
+    const reader = new FileReader();
+    reader.onload = () => doScan(String(reader.result || ''));
+    reader.readAsDataURL(f);
+  });
+
+  window.addEventListener('paste', (e) => {
+    const items = e.clipboardData && e.clipboardData.items;
+    if (!items) return;
+    for (const it of items) {
+      if (it.type && it.type.startsWith('image/')) {
+        const blob = it.getAsFile();
+        if (!blob) continue;
+        const reader = new FileReader();
+        reader.onload = () => doScan(String(reader.result || ''));
+        reader.readAsDataURL(blob);
+        break;
+      }
+    }
+  });
+
+  btnClear.addEventListener('click', () => {
+    found.clear();
+    renderList();
+    setStatus('已清空识别列表。');
+  });
+
+  btnCommit.addEventListener('click', async () => {
+    const ids = [...found.values()].filter((x) => x.checked).map((x) => x.id);
+    if (!ids.length) return;
+    const res = await api.ocrCommit({ game, ids });
+    if (res && res.ok) {
+      setStatus(`已成功一键导入 ${res.count} 条成就到启动器！可以继续滚动识别或关闭本窗口。`);
+    } else {
+      setStatus(`导入失败：${(res && res.error) || '未知错误'}`);
+    }
+  });
+
+  refreshSources();
+})();
+</script>
+</body>
+</html>

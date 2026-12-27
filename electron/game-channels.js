@@ -270,11 +270,10 @@ const GAME_CHANNEL_CAPS = {
      * 「用官服的 build 去拼渠道清单地址」必然 404 —— 快照必须按渠道分开存
      * （electron/silver-packages.js 的 CHANNEL_SNAPSHOTS），这是这张表放行的前提。
      *
-     * link：硬链接本身是纯本地文件操作，所以三渠道都放给「生成一份」入口；
-     *   但真正生成时 prepareSilverRuntimeJob 会先比两个渠道的快照 build ——
-     *   不同构建批次（现在就是）直接拒绝，不会把官服 42GB 内容灌进 B服 目录。
-     *   这条护栏是必须的：B服 是 1.19GB 的精简包、官服是 42.8GB 全量包，
-     *   文件集不是子集关系，蒙着铺过去官方启动器/ACE 会判文件损坏。
+     * link：2026-12-16 起不再按构建批次整树拒绝，改为逐文件按目标渠道官方清单
+     *   （大小 + MD5）判定：同内容硬链接、差异/缺失下载。2026-12-23 起官服 ↔ B服
+     *   互为源（VelaRuntimes 下的运行时也参与）；国际服用户明确说不做硬链接，
+     *   所以 link 只放 official / bilibili。
      *
      * download：三渠道都是「官方安装包下载入口」（silver-installer），不是我们替官方打包。
      *
@@ -285,7 +284,7 @@ const GAME_CHANNEL_CAPS = {
      * predownload 仍然留空：官方没有预下载分支（getGameDataV7 的 diffManifest 恒为 null），
      * 挂上去只会得到一个点了必报错的入口。文件级修复走 repair。
      */
-    link: ['official', 'bilibili', 'global'],
+    link: ['official', 'bilibili'],
     download: ['official', 'bilibili', 'global'],
     repair: ['official', 'bilibili', 'global'],
     update: ['official', 'bilibili', 'global'],

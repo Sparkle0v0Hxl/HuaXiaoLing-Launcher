@@ -7,6 +7,7 @@ const fs = require('node:fs');
 const { loadSecret, saveSecret } = require('./secret-store');
 
 const miyoushe = require('./miyoushe-login');
+const { installMiyousheCheckinIpc } = require('./miyoushe-checkin');
 const gameFeatures = require('./game-features');
 const accountProfile = require('./account-profile');
 const passport = require('./passport-login');
@@ -484,6 +485,12 @@ function installHoyolabIpc(ctx) {
           debug: { cookieKeys },
         };
       }
+    });
+
+    installMiyousheCheckinIpc({
+      ipcMain,
+      userData: () => app.getPath('userData'),
+      readHoyolabStore,
     });
 }
 

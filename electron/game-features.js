@@ -463,7 +463,9 @@ const TRAITS = {
     notice: { kind: 'notice', api: 'genshin' },
     codex: { kind: 'surface', state: 'ok', provider: 'gi.yatta.moe' },
     mine: { kind: 'surface', state: 'ok', provider: 'enka + 米游社' },
-    bench: { kind: 'surface', state: 'ok' },
+    // 养成面实际只接了星铁（growth.js GROWTH_GAMES = starrail，codex:growth 也只认 starrail）。
+    // 原先写 ok 会让原神多一个点进去只有「还没有养成建议」的空壳 tab —— 2026-12-23 对齐。
+    bench: { kind: 'surface', state: 'ok', provider: 'gi.yatta.moe + 米游社' },
     achievements: { kind: 'surface', state: 'ok' },
   },
   starrail: {
@@ -531,7 +533,8 @@ const TRAITS = {
     codex: { kind: 'surface', state: 'ok', provider: 'enka store' },
     // 绝区零 avatar/info 恒定返回 -400005：音擎与驱动盘官方未开接口
     mine: { kind: 'surface', state: 'partial', provider: 'enka', reason: '音擎 / 驱动盘接口官方未开放' },
-    bench: { kind: 'surface', state: 'ok' },
+    // 同原神：growth.js / codex:growth 只接了星铁，这里不能再标 ok（空壳 tab）。
+    bench: { kind: 'surface', state: 'none', reason: '养成建议数据源还没有接入（目前支持星铁与原神）' },
     achievements: { kind: 'surface', state: 'ok' },
   },
   bh3: {
@@ -568,8 +571,8 @@ const TRAITS = {
     graphics: { kind: 'registry', key: 'HKCU\\Software\\miHoYo\\Honkai Impact 3' },
     'install-manager': { kind: 'hyp' },
     notice: { kind: 'notice', api: 'bh3' },
-    codex: { kind: 'surface', state: 'partial', provider: '圣芙蕾雅', reason: '公开元数据较少' },
-    mine: { kind: 'surface', state: 'partial', provider: 'act-api-takumi' },
+    codex: { kind: 'surface', state: 'none', reason: '图鉴数据源还没有接入（圣芙蕾雅档案馆可在概览页「资料站」进入）' },
+    mine: { kind: 'surface', state: 'none', reason: '玩家角色数据还没有接入' },
     achievements: { kind: 'surface', state: 'partial' },
   },
   hyg: {
@@ -608,9 +611,10 @@ const TRAITS = {
     screenshot: { kind: 'local' },
     'install-manager': { kind: 'pack', id: 'endfield' },
     notice: { kind: 'notice', api: 'endfield' },
-    codex: { kind: 'surface', state: 'ok', provider: 'PRTS' },
-    mine: { kind: 'surface', state: 'ok', provider: '森空岛 + enka' },
-    bench: { kind: 'surface', state: 'ok' },
+    /* 2026-12-23 接入：36 名可获取干员，数据来自第三方社区资料站 workingyuanyuan/endfield-wiki（无玩家数据）。 */
+    codex: { kind: 'surface', state: 'ok', provider: '公开资料 · endfield-wiki（第三方）' },
+    mine: { kind: 'surface', state: 'none', reason: '玩家角色数据还没有接入' },
+    bench: { kind: 'surface', state: 'none', reason: '养成建议数据源还没有接入' },
     achievements: { kind: 'surface', state: 'partial' },
     /*
      * 画质：2026-12-22 实测。终末地画质写在 HKCU\Software\Hypergryph\Endfield
@@ -626,16 +630,16 @@ const TRAITS = {
     screenshot: { kind: 'local' },
     'install-manager': { kind: 'pack', id: 'neverness' },
     notice: { kind: 'notice', api: 'neverness' },
-    codex: { kind: 'surface', state: 'partial', provider: 'BWIKI', reason: '社区站，无结构化 API' },
+    codex: { kind: 'surface', state: 'ok', provider: '公开资料 · 异环社区 WIKI（ntestation.com · 社区）' },
   },
   arknights: {
     'play-time': { kind: 'local' },
     screenshot: { kind: 'local' },
     'install-manager': { kind: 'pack', id: 'arknights' },
     notice: { kind: 'notice', api: 'arknights' },
-    codex: { kind: 'surface', state: 'ok', provider: 'PRTS' },
-    mine: { kind: 'surface', state: 'ok', provider: '森空岛' },
-    bench: { kind: 'surface', state: 'ok' },
+    codex: { kind: 'surface', state: 'ok', provider: '公开数据表（ArknightsGameData）' },
+    mine: { kind: 'surface', state: 'none', reason: '玩家角色数据还没有接入（官方没有开放对外接口）' },
+    bench: { kind: 'surface', state: 'none', reason: '养成建议数据源还没有接入' },
     achievements: { kind: 'surface', state: 'partial' },
   },
   wutheringwaves: {
@@ -652,7 +656,7 @@ const TRAITS = {
     screenshot: { kind: 'local' },
     'install-manager': { kind: 'pack', id: 'wutheringwaves' },
     notice: { kind: 'notice', api: 'wutheringwaves' },
-    codex: { kind: 'surface', state: 'ok', provider: '库街区 + yatta' },
+    codex: { kind: 'surface', state: 'ok', provider: '公开资料 · 库街区 WIKI（社区）' },
     achievements: { kind: 'surface', state: 'partial' },
   },
   azurpromilia: {
@@ -670,7 +674,9 @@ const TRAITS = {
     'play-time': { kind: 'local' },
     screenshot: { kind: 'local' },
     notice: { kind: 'notice', api: 'azurpromilia' },
-    codex: { kind: 'surface', state: 'partial', provider: 'promilia.wiki', reason: '社区站，无结构化 API' },
+    // 2026-12-23：接入公开资料站「星原档案室」（promilia.wiki，非官方）的 24 名角色图鉴。
+    // 只有静态资料（档案/属性/技能/临阶/故事/推荐），没有玩家数据接口。
+    codex: { kind: 'surface', state: 'ok', provider: '公开资料站 · 星原档案室（非官方）' },
   },
 };
 

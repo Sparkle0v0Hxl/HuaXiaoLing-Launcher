@@ -52,6 +52,9 @@ contextBridge.exposeInMainWorld('launcher', {
     rosterDetail: (input) => ipcRenderer.invoke('roster:detail', input),
     // 社区昵称 + 头像（公开资料，按 uid 查）
     profile: (input) => ipcRenderer.invoke('hoyolab:profile', input),
+    // 米游社多账号×多游戏每日签到
+    checkinAll: (input) => ipcRenderer.invoke('hoyolab:checkin-all', input),
+    checkinSummary: () => ipcRenderer.invoke('hoyolab:checkin-summary'),
   },
 
   // 通用通行证（鹰角 / 完美世界 / 库街区）
@@ -91,17 +94,6 @@ contextBridge.exposeInMainWorld('launcher', {
     onPrimed: (callback) => subscribe('graphics:primed', callback),
   },
 
-  // 用户自定义插件：清单、导入导出、插件自己的配置
-  plugins: {
-    list: () => ipcRenderer.invoke('plugin:list'),
-    read: (id) => ipcRenderer.invoke('plugin:read', id),
-    importFile: () => ipcRenderer.invoke('plugin:import'),
-    remove: (id) => ipcRenderer.invoke('plugin:remove', id),
-    storageGet: (id) => ipcRenderer.invoke('plugin:storage-get', id),
-    storageSet: (input) => ipcRenderer.invoke('plugin:storage-set', input),
-    openDoc: () => ipcRenderer.invoke('plugin:open-doc'),
-  },
-
   // 安装与更新
   install: {
     list: () => ipcRenderer.invoke('install:list'),
@@ -136,6 +128,10 @@ contextBridge.exposeInMainWorld('launcher', {
   minimizeWindow: () => ipcRenderer.invoke('window:minimize'),
   toggleMaximize: () => ipcRenderer.invoke('window:toggle-maximize'),
   closeWindow: () => ipcRenderer.invoke('window:close'),
+  openMiniBrowser: (url) => ipcRenderer.invoke('mini:open', url),
+  toggleMiniBrowser: () => ipcRenderer.invoke('mini:toggle'),
+  openCompass: () => ipcRenderer.invoke('compass:open'),
+  toggleCompass: () => ipcRenderer.invoke('compass:toggle'),
   // 首次点关闭：主进程问「收托盘还是退出」，渲染层答完由主进程记住并执行
   // remember=false 表示这一次不记住（弹窗里没勾「以后不再询问」）
   closeChoice: (choice, remember = true) =>
@@ -331,6 +327,7 @@ contextBridge.exposeInMainWorld('launcher', {
   pick: {
     executable: () => ipcRenderer.invoke('dialog:pick-executable'),
     image: () => ipcRenderer.invoke('dialog:pick-image'),
+    background: () => ipcRenderer.invoke('dialog:pick-background'),
     audio: () => ipcRenderer.invoke('dialog:pick-audio'),
     directory: () => ipcRenderer.invoke('dialog:pick-directory'),
   },
@@ -533,5 +530,32 @@ contextBridge.exposeInMainWorld('launcher', {
     installerProbe: (channel) => ipcRenderer.invoke('silver:installer-probe', channel),
     downloadInstaller: (channel) => ipcRenderer.invoke('silver:download-installer', channel),
     runInstaller: (downloadId) => ipcRenderer.invoke('silver:run-installer', downloadId),
+  },
+
+  /* 游戏活动日历（2026-12-23）：主进程 game-events.js 拉取/缓存/系统通知 */
+  events: {
+    list: (game) => ipcRenderer.invoke('events:list', game),
+    refresh: (game) => ipcRenderer.invoke('events:refresh', game),
+    prefs: (patch) => ipcRenderer.invoke('events:prefs', patch),
+    test: () => ipcRenderer.invoke('events:test'),
+    status: () => ipcRenderer.invoke('events:status'),
+    onChanged: (cb) => subscribe('events:changed', cb),
+  },
+
+  /* 星铁成就清单（2026-12-23）：公开中文成就资料表，主进程拉取并缓存 */
+  achievements: {
+    meta: (input) => ipcRenderer.invoke('achv:meta', input),
+    clearCache: (input) => ipcRenderer.invoke('achv:clear-cache', input),
+    openScanner: (input) => ipcRenderer.invoke('achievements:open-scanner', input),
+    ocrSources: () => ipcRenderer.invoke('achv:ocr-sources'),
+    ocrScan: (input) => ipcRenderer.invoke('achv:ocr-scan', input),
+    ocrCommit: (input) => ipcRenderer.invoke('achv:ocr-commit', input),
+    syncMiyoushe: (input) => ipcRenderer.invoke('achv:sync-miyoushe', input),
+    onOcrImported: (cb) => {
+      if (typeof cb !== 'function') return () => {};
+      const handler = (_e, payload) => { try { cb(payload); } catch {} };
+      ipcRenderer.on('achv:ocr-imported', handler);
+      return () => ipcRenderer.removeListener('achv:ocr-imported', handler);
+    },
   },
 });

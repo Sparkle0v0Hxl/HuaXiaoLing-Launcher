@@ -483,11 +483,44 @@ function pickCdnUrl(body, predownload) {
  * @param {string} dirOrExe 目录或 exe 路径
  * @returns {string} 找到的本体根目录；找不到返回空串
  */
+function isOfficialKuroClientDir(dir) {
+  try {
+    const d = String(dir || '');
+    if (!d) return false;
+    if (fs.existsSync(path.join(d, 'rail_files', 'rail_game_identify.json'))) return false;
+    if (fs.existsSync(path.join(d, 'Client', 'Binaries', 'Win64', 'Client-Win64-Shipping.exe'))) return true;
+    return fs.existsSync(path.join(d, 'Wuthering Waves.exe')) && fs.existsSync(path.join(d, 'Client'));
+  } catch {
+    return false;
+  }
+}
+
 function findKuroClientRoot(dirOrExe) {
+  const found = findKuroClientRootStrict(dirOrExe);
+  if (found) return found;
+  // 兜底：没有 launcherDownloadConfig.json 但结构是官方客户端
   let dir = String(dirOrExe || '').trim();
   if (!dir) return '';
   if (path.extname(dir).toLowerCase() === '.exe') dir = path.dirname(dir);
   dir = path.normalize(dir);
+  const child = path.join(dir, 'Wuthering Waves Game');
+  if (isOfficialKuroClientDir(dir)) return dir;
+  if (isOfficialKuroClientDir(child)) return child;
+  for (let depth = 0; depth < 4; depth += 1) {
+    const next = path.dirname(dir);
+    if (next === dir) break;
+    dir = next;
+    if (isOfficialKuroClientDir(dir)) return dir;
+  }
+  return '';
+}
+
+function findKuroClientRootStrict(dirOrExe) {
+  let dir = String(dirOrExe || '').trim();
+  if (!dir) return '';
+  if (path.extname(dir).toLowerCase() === '.exe') dir = path.dirname(dir);
+  dir = path.normalize(dir);
+  try { if (fs.existsSync(path.join(dir, 'Wuthering Waves Game', LAUNCHER_CONFIG_NAME))) return path.join(dir, 'Wuthering Waves Game'); } catch { /* ignore */ }
   for (let depth = 0; depth < 5 && dir; depth += 1) {
     try {
       if (fs.existsSync(path.join(dir, LAUNCHER_CONFIG_NAME))) return dir;
@@ -1412,9 +1445,9 @@ async function updateGameFromBundle({
       result.reason = 'WeGame 版请在 WeGame 里更新；启动器只升级官服 / B服 / 国际服客户端';
       return result;
     }
-    const root = String(installRoot || '');
+    const root = findKuroClientRoot(installRoot) || String(installRoot || '');
     const cfg = await readLauncherConfig(root);
-    if (!cfg && !allowMissingConfig) {
+    if (!cfg && !allowMissingConfig && !isOfficialKuroClientDir(root)) {
       result.reason = '这个目录不是库洛官方客户端（找不到 launcherDownloadConfig.json），请先在官方启动器里装好游戏';
       return result;
     }

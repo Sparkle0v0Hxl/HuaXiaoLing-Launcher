@@ -344,7 +344,7 @@ function runUninstallWindow({ BrowserWindow, ipcMain, app, rootDir }) {
     maximizable: false,
     fullscreenable: false,
     frame: false,
-    backgroundColor: '#1a0f1c',
+    backgroundColor: '#202020',
     show: false,
     title: `卸载 ${APP_NAME}`,
     webPreferences: {

@@ -150,7 +150,7 @@ function isIndexFresh(cached, gameVersion) {
  *   **凡是官方给过的角色，一律以官方为准**（名字/星级/图标/立绘）。
  * 没练/没抽到的角色保持索引原样，并在界面上如实标注「非官方译名」。
  */
-function applyOfficialOverrides(chars, owned) {
+function applyOfficialOverrides(chars, owned, game) {
   if (!Array.isArray(chars) || !chars.length) return chars;
   if (!Array.isArray(owned) || !owned.length) return chars;
   try {
@@ -166,7 +166,8 @@ function applyOfficialOverrides(chars, owned) {
         name: o.name || c.name,
         nameIsInternal: false,
         rarity: Number(o.rarity) || c.rarity,
-        icon: o.icon || c.icon,
+        // 绝区零图鉴/养成统一保留圆框大头头像（IconRoleCircle），避免被米游社方形头像覆盖成混搭
+        icon: game === 'zzz' ? (c.icon || o.icon) : (o.icon || c.icon),
         splash: o.splash || c.splash,
         element: o.element || c.element,
         weaponType: o.profession || c.weaponType,
@@ -184,8 +185,51 @@ function applyOfficialOverrides(chars, owned) {
  * 映射（只补 nameIsInternal 的未拥有角色，不会覆盖官方名）。
  */
 function enrichCodexChars(game, baseChars, owned) {
-  const official = applyOfficialOverrides(baseChars, owned);
-  return game === 'zzz' ? applyZzzNames(official) : official;
+  const official = applyOfficialOverrides(baseChars, owned, game);
+  const named = game === 'zzz' ? applyZzzNames(official) : official;
+  if (!Array.isArray(named)) return named;
+  if (game === 'zzz') return named.map(applyZzzArt);
+  if (game === 'arknights') return named.map(applyArknightsArt);
+  return named;
+}
+
+/**
+ * 绝区零立绘回填：盘上旧索引缓存或官方覆盖后可能缺 portrait（或被 Enka 头像覆盖），
+ * 读出时按 ID 统一补齐 BWIKI 全身立绘，旧缓存无需等 TTL 过期即可正常显示。
+ */
+function applyZzzArt(char) {
+  if (!char || typeof char !== 'object' || !char.id) return char;
+  let art = '';
+  try { art = sources.zzzArtOf(char.id); } catch { art = ''; }
+  if (!art) return char;
+  return (char.portrait === art && char.splash === art) ? char : { ...char, portrait: art, splash: art };
+}
+
+/**
+ * ★ 2026-12-23 明日方舟立绘升级：skin/ 高清图（4★及以上精二 _2b，1~3★ 精一 _1b）。
+ *   盘上旧索引/详情缓存里还留着 portrait/ 的 180×360 小图 URL，
+ *   读出来时按 id + 星级重新推导 —— 老缓存不必等 TTL 过期就能看到大图。
+ */
+function applyArknightsArt(char) {
+  if (!char || typeof char !== 'object' || !char.id) return char;
+  let splash = '';
+  try { splash = sources.akSkin(char.id, char.rarity); } catch { splash = ''; }
+  return splash && splash !== char.splash ? { ...char, splash } : char;
+}
+
+/**
+ * 2026-12-24：终末地旧详情缓存里存着 Markdown 转义（`\-`、`\[` 等）。
+ * 解析器 efQuoteText 已修好，但断网走缓存时盘上还是旧文本；读出来时把残留的
+ * 反斜杠转义抹掉，至少不再让用户看到 `\-` 这种源码符号。
+ */
+function applyEndfieldCacheText(char) {
+  if (!char || typeof char !== 'object') return char;
+  const unescape = (v) => String(v).replace(/\\([\\`*_{}\[\]()#+\-.!~>|])/g, '$1');
+  const fix = (list) => (Array.isArray(list) ? list.map((it) => (
+    it && typeof it.desc === 'string' && it.desc.includes('\\') ? { ...it, desc: unescape(it.desc) } : it
+  )) : list);
+  if (!Array.isArray(char.skills) && !Array.isArray(char.talents)) return char;
+  return { ...char, skills: fix(char.skills), talents: fix(char.talents) };
 }
 
 /**
@@ -428,6 +472,27 @@ function installCodexIpc(ctx) {
     const game = String(input.game || '');
     const key = String(input.key || '');
     if (!key) return { ok: false, error: '没有指定角色' };
+    if (game === 'zzz') {
+      try {
+        const [detail, icons] = await Promise.all([
+          sources.codexDetail(key).catch(() => null),
+          sources.zzzGrowthIcons().catch(() => null),
+        ]);
+        return {
+          ok: true,
+          game: 'zzz',
+          key,
+          constellations: (detail && Array.isArray(detail.constellations)) ? detail.constellations : [],
+          skills: (detail && Array.isArray(detail.skills)) ? detail.skills : [],
+          skillIcons: (icons && icons.skillIcons) || {},
+          engineIcons: (icons && icons.engineIcons) || {},
+          discIcons: (icons && icons.discIcons) || {},
+          matIcons: (icons && icons.matIcons) || {},
+        };
+      } catch (error) {
+        return { ok: false, error: humanizeCodexError(error) };
+      }
+    }
     if (game !== 'starrail') return { ok: false, error: '这款游戏的养成建议还没接入' };
     try {
       const idx = await sources.codexIndex(game);
@@ -636,7 +701,7 @@ function installCodexIpc(ctx) {
      * 用户看到的是永久 loading、也点不了返回。
      *
      * 现在：
-     *   ① 12 秒超时，超时立刻报错，界面能显示「读取失败 + 重试」；
+     *   ① 30 秒超时（2026-12-23 从 12 秒放宽：明日方舟首次要拉两张公开表），超时立刻报错，界面能显示「读取失败 + 重试」；
      *   ② 成功的详情写进 codex/detail/<game>-<id>.json，
      *      下次网络不通时直接拿缓存的（标 stale），至少能看图鉴。
      */
@@ -664,17 +729,21 @@ function installCodexIpc(ctx) {
     try {
       const char = await Promise.race([
         sources.codexDetail(key),
-        new Promise((_, reject) => setTimeout(() => reject(new Error('TIMEOUT')), 12000)),
+        new Promise((_, reject) => setTimeout(() => reject(new Error('TIMEOUT')), 30000)),
       ]);
       await writeCachedDetail(char);
       return { ok: true, char };
     } catch (error) {
       const cached = await readCachedDetail();
       if (cached) {
-        return { ok: true, char: cached.char, stale: true, error: humanizeCodexError(error), key };
+        const char = key.startsWith('arknights:') ? applyArknightsArt(cached.char)
+          : key.startsWith('zzz:') ? applyZzzArt(cached.char)
+            : key.startsWith('endfield:') ? applyEndfieldCacheText(cached.char)
+              : cached.char;
+        return { ok: true, char, stale: true, error: humanizeCodexError(error), key };
       }
       const msg = error && error.message === 'TIMEOUT'
-        ? '读取超时（12 秒无响应）。可能是网络或代理问题，稍后再试。'
+        ? '读取超时（30 秒无响应）。可能是网络或代理问题，稍后再试。'
         : humanizeCodexError(error);
       return { ok: false, error: msg, key };
     }
@@ -779,7 +848,7 @@ function installCodexIpc(ctx) {
    * 为什么官方优先：用户明确反对「拉别人家的」。而且官方数据本来就是
    * 用户自己的账号，不存在「看到别人数据」的隐私问题。
    * ──────────────────────────────────────────────────────────────── */
-  const PLAYER_TTL_MS = 5 * 60 * 1000;
+  const PLAYER_TTL_MS = 3 * 60 * 1000;
   const playerMemo = new Map(); // `official:${game}:${uid}|${accountKey}` → { data, at }
 
   function playerPath(game, uid) {
@@ -875,12 +944,15 @@ function installCodexIpc(ctx) {
    */
   function fromRoster(game, payload) {
     const chars = Array.isArray(payload.characters) ? payload.characters : [];
-    const owned = chars.map((c) => ({
+    const owned = chars.map((c) => {
+      const zzzArt = game === 'zzz' ? sources.zzzArtOf(c.id) : '';
+      return {
       key: `${game}:${c.id}`,
       avatarId: String(c.id),
       name: String(c.name || ''),
       icon: String(c.icon || ''),
-      splash: String(c.image || ''),
+      portrait: zzzArt || String(c.portrait || ''),
+      splash: zzzArt || String(c.image || ''),
       /*
        * ★ 2026-12-18：名片背景（胡桃元数据 NameCard.PicturePrefix）。
        * 角色详情主卡按它拼 api.snaphutaorp.org 的名片图，对齐用户要的
@@ -925,7 +997,8 @@ function installCodexIpc(ctx) {
           add: String(p.add || ''),
         };
       }),
-    }));
+      };
+    });
     return {
       uid: String(payload.uid || ''),
       game,
@@ -990,6 +1063,11 @@ function installCodexIpc(ctx) {
     }
 
     const force = input.force === true;
+
+    /* 2026-12-23：目前只有原神 / 星铁 / 绝区零有玩家数据接口；其余游戏先如实说明，避免前端误显示「正在读取」。 */
+    if (!['genshin', 'starrail', 'zzz'].includes(game)) {
+      return { ok: false, error: '这款游戏暂不支持读取玩家数据（官方没有开放对外接口）' };
+    }
 
     /* ── ① 先试官方（米游社 / HoYoLAB）：任何游戏都支持 ── */
     if (!uid) {

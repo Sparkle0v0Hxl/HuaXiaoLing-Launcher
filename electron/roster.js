@@ -295,6 +295,7 @@ function normGenshin(item) {
           level: weapon.level || 0,
           refine: weapon.affix_level || 0,
           typeName: weapon.type_name || '',
+          desc: String(weapon.desc || '').replace(/<[^>]+>/g, '').trim(),
           main: weapon.main_property
             ? {
                 type: weapon.main_property.property_type,
@@ -406,6 +407,7 @@ function normStarrail(item, propMap) {
           level: equip.level || 0,
           refine: equip.rank || 0,
           typeName: '光锥',
+          desc: String(equip.desc || '').replace(/<[^>]+>/g, '').trim(),
           main: null,
           sub: null,
         }
@@ -418,7 +420,7 @@ function normStarrail(item, propMap) {
       level: relic.level || 0,
       pos: relic.pos || 0,
       posName: STARRAIL_POS_CN[relic.pos] || (relic.pos ? `部位 ${relic.pos}` : ''),
-      set: relic.set && relic.set.name ? relic.set.name : '',
+      set: (relic.set && relic.set.name) || (relic.name && relic.name.includes('的') ? relic.name.split('的')[0] : ''),
       main: relic.main_property
         ? {
             type: relic.main_property.property_type,
@@ -486,7 +488,7 @@ function normZzz(item) {
     id: item.id,
     name: item.full_name_mi18n || item.name_mi18n || '',
     icon: item.role_square_url || item.group_icon_path || '',
-    image: item.hollow_icon_path || '',
+    image: item.role_vertical_painting_url || item.full_avatar_url || item.hollow_icon_path || '',
     rarity: item.rarity === 'S' ? 5 : item.rarity === 'A' ? 4 : 3,
     level: item.level || 0,
     element: String(item.element_type || ''),
@@ -539,12 +541,14 @@ function normZzzDetail(item) {
     name: String(a.weapon.name || ''),
     icon: String(a.weapon.icon || ''),
     level: Number(a.weapon.level) || 0,
+    star: Number(a.weapon.star) || 0,
     rarity: String(a.weapon.rarity || ''),
+    desc: String(a.weapon.desc || '').replace(/<[^>]+>/g, '').trim(),
     main: (Array.isArray(a.weapon.main_properties) ? a.weapon.main_properties : []).map(mapProp),
     subs: (Array.isArray(a.weapon.properties) ? a.weapon.properties : []).map(mapProp),
     talent: {
       title: String(a.weapon.talent_title || ''),
-      content: String(a.weapon.talent_content || '').replace(/<[^>]+>/g, ''),
+      content: String(a.weapon.talent_content || '').replace(/<[^>]+>/g, '').trim(),
     },
   } : null;
   const relics = (Array.isArray(a.equip) ? a.equip : []).map((e) => ({
@@ -560,13 +564,23 @@ function normZzzDetail(item) {
     label: String(p.property_name || ''),
     value: String(p.final ?? p.base ?? ''),
   }));
+  const ZZZ_SKILL_CN = { 0: '普攻', 1: '闪避', 2: '支援', 3: '特殊技', 5: '核心技', 6: '连携技' };
+  const skills = (Array.isArray(a.skills) ? a.skills : []).map((s) => {
+    const first = Array.isArray(s.items) && s.items[0] ? s.items[0] : {};
+    return {
+      type: Number(s.skill_type),
+      name: ZZZ_SKILL_CN[s.skill_type] || String(first.title || ''),
+      level: Number(s.level) || 0,
+    };
+  }).filter((s) => s.level > 0);
+  const painting = String(a.role_vertical_painting_url || a.full_avatar_url || '');
   const plan = a.equip_plan_info || {};
   const score = {
     rating: String(plan.equip_rating || ''),
     ratingScore: Number(plan.equip_rating_score) || 0,
     validCnt: Number(plan.valid_property_cnt) || 0,
   };
-  return { weapon, relics, panel, score };
+  return { weapon, relics, panel, skills, painting, score };
 }
 
 /* ---------- 请求 ---------- */

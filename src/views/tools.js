@@ -1587,8 +1587,9 @@ function toolsCategoryHint(key) {
  * 圣芙蕾雅档案馆），崩坏3 的 bbs.mihoyo.com/bh3/wiki/ 会 301 到 baike 下的同一份，
  * 这里直接写最终地址，少一跳。
  *
- * 鹰角自己没有做图鉴站，明日方舟和终末地都用 PRTS —— 玩家维护、鹰角资助，
- * 是目前中文社区公认最全的。《终末地》在 PRTS 上是独立词条页，不是独立站点。
+ * 明日方舟用 PRTS —— 玩家维护、鹰角资助，是目前中文社区公认最全的。
+ * 终末地在 PRTS 上只有一条总览词条、没有干员页；2026-12-23 起主站改为社区维护的
+ * 「终末地 Wiki」（yuanaruru.com/endfield-wiki/zh-cn/），PRTS 词条降为备选。
  *
  * 异环用 B 站的 BWIKI：官方没有图鉴站，BWIKI 是内容最完整的中文站。
  */
@@ -1634,13 +1635,23 @@ const GAME_WIKI_SITES = {
       '《明日方舟》是策略塔防手游。PRTS 是玩家社区维护、鹰角官方资助的中文 Wiki，干员、敌人、关卡、基建与剧情资料公认最全，养成材料的掉落与效率查询也主要靠它。',
     official: false,
   },
+  /*
+   * 2026-12-23：终末地改用「终末地 Wiki」（yuanaruru.com/endfield-wiki，社区维护的中文站，
+   * 也是图鉴接入用的同一个数据源 workingyuanyuan/endfield-wiki）。PRTS 上的终末地只有
+   * 一条总览词条、没有干员页，所以降为备选。
+   */
   endfield: {
-    name: 'PRTS · 终末地',
-    url: 'https://prts.wiki/w/%E6%98%8E%E6%97%A5%E6%96%B9%E8%88%9F%EF%BC%9A%E7%BB%88%E6%9C%AB%E5%9C%B0',
-    desc: '终末地在 PRTS 上的词条：干员、设施与剧情总览',
+    name: '终末地 Wiki',
+    url: 'https://yuanaruru.com/endfield-wiki/zh-cn/',
+    desc: '中文社区 Wiki：干员图鉴、技能天赋、档案与剧情',
     intro:
-      '《明日方舟：终末地》是鹰角旗下的 3D 策略 RPG。PRTS 为它开设了独立词条页，汇总已公开的干员、设施与世界观设定，内容随测试与版本推进持续更新，适合跟进最新情报。',
+      '《明日方舟：终末地》是鹰角网络的 3D 即时策略 RPG。终末地 Wiki 是社区整理的中文资料站，干员一览收录全部干员的职业、属性、技能、天赋、潜能与精英化材料，也有档案、剧情和各版本的内容整理。',
     official: false,
+    alts: [{
+      name: 'PRTS · 终末地词条',
+      url: 'https://prts.wiki/w/%E6%98%8E%E6%97%A5%E6%96%B9%E8%88%9F%EF%BC%9A%E7%BB%88%E6%9C%AB%E5%9C%B0',
+      desc: 'PRTS 上的终末地总览词条',
+    }],
   },
   neverness: {
     name: 'BWIKI 异环',

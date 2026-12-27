@@ -147,30 +147,56 @@ function drives() {
 
 /** 从卸载注册表的 InstallLocation / DisplayIcon 里找自定义安装位置。 */
 function registryLauncherHints() {
-  const roots = [
-    'HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall',
-    'HKLM\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall',
-    'HKCU\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall',
-  ];
   const hints = [];
-  for (const root of roots) {
-    try {
-      const out = execFileSync('reg.exe', ['query', root, '/s'], {
-        encoding: 'latin1',
-        windowsHide: true,
-        timeout: 12000,
-        maxBuffer: 8 * 1024 * 1024,
-      });
-      const matches = String(out).match(/[A-Za-z]:\\[^\r\n]*?SilverPalaceLauncher[^\r\n]*/gi) || [];
-      for (const match of matches) {
-        const clean = match.replace(/^"|"$/g, '').trim();
-        if (clean) hints.push(clean);
+  const accept = (value) => {
+    const clean = String(value || '').replace(/^"|"$/g, '').trim();
+    if (/^[A-Za-z]:\\/.test(clean) && /SilverPalaceLauncher/i.test(clean)) hints.push(clean);
+  };
+  /*
+   * ① 首选 PowerShell 读注册表：.NET 读的是 Unicode 字符串，中文用户名 / 中文安装目录不会乱码。
+   *    以前用 reg.exe 输出按 latin1 解码再正则 —— 非 ASCII 路径会变成「?」，自定义目录直接找不到
+   *    （别的用户拉不起来官方启动器的一个真实场景）。
+   */
+  try {
+    const script = [
+      "$ErrorActionPreference='SilentlyContinue'",
+      '[Console]::OutputEncoding=[Text.Encoding]::UTF8',
+      "$names=@('SilverPalaceLauncherCN','SilverPalaceLauncherBilibili','SilverPalaceLauncherGlobal')",
+      "$roots=@('HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall','HKLM:\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall','HKCU:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall')",
+      'foreach($r in $roots){foreach($n in $names){$p=Join-Path $r $n;$i=Get-ItemProperty -Path $p -ErrorAction SilentlyContinue;if($i){if($i.InstallLocation){Write-Output ([string]$i.InstallLocation)};if($i.DisplayIcon){Write-Output ([string]$i.DisplayIcon)}}}}',
+    ].join('; ');
+    const out = execFileSync(powershellExe(), ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script], {
+      encoding: 'utf8',
+      windowsHide: true,
+      timeout: 12000,
+      maxBuffer: 8 * 1024 * 1024,
+    });
+    for (const line of String(out).split(/\r?\n/)) accept(line);
+  } catch {
+    /* PowerShell 不可用时走下面的 reg.exe 兜底 */
+  }
+  if (!hints.length) {
+    const roots = [
+      'HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall',
+      'HKLM\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall',
+      'HKCU\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall',
+    ];
+    for (const root of roots) {
+      try {
+        const out = execFileSync('reg.exe', ['query', root, '/s'], {
+          encoding: 'latin1',
+          windowsHide: true,
+          timeout: 12000,
+          maxBuffer: 8 * 1024 * 1024,
+        });
+        const matches = String(out).match(/[A-Za-z]:\\[^\r\n]*?SilverPalaceLauncher[^\r\n]*/gi) || [];
+        for (const match of matches) accept(match);
+      } catch {
+        /* 某个根查不到就跳过 */
       }
-    } catch {
-      /* 某个根查不到就跳过 */
     }
   }
-  return hints;
+  return [...new Set(hints)];
 }
 
 function versionScore(name) {
@@ -358,7 +384,9 @@ const LAUNCHER_CACHE_MS = 15000;
 function findLauncher(channel, customExe) {
   const key = String(channel || 'official').toLowerCase() + '|' + String(customExe || '');
   const hit = launcherCache.get(key);
-  if (hit && Date.now() - hit.at < LAUNCHER_CACHE_MS) return hit.value;
+  /* 失败结果（没找到/渠道不符）只缓存 1.2 秒：用户刚装好启动器或刚填了路径，立刻点重试不能还吃旧结论 */
+  const ttl = hit && hit.value && hit.value.ok === false ? 1200 : LAUNCHER_CACHE_MS;
+  if (hit && Date.now() - hit.at < ttl) return hit.value;
   const value = findLauncherUncached(channel, customExe);
   launcherCache.set(key, { at: Date.now(), value });
   return value;
@@ -369,14 +397,20 @@ function clearLauncherCache() {
 }
 
 function findElevateExe() {
+  /*
+   * 以前这里有第三个候选写死了开发机路径 'H:\\花筱灵启动器\\resources\\elevate.exe' ——
+   * 别的用户机器上根本没有 H: 盘，这个兜底等于没有；现在只认安装包实际带在 resources 里的文件。
+   * 安装的 exe 在 <install>\\花筱灵启动器.exe → resources 在 <install>\\resources。
+   */
   const candidates = [
+    process.env.HXL_ELEVATE_EXE || '',
     process.resourcesPath ? path.join(process.resourcesPath, 'elevate.exe') : '',
     path.join(__dirname, '..', 'resources', 'elevate.exe'),
-    'H:\\花筱灵启动器\\resources\\elevate.exe',
+    process.execPath ? path.join(path.dirname(process.execPath), 'resources', 'elevate.exe') : '',
   ].filter(Boolean);
   return candidates.find((p) => {
     try {
-      return fs.existsSync(p);
+      return fs.existsSync(p) && fs.statSync(p).isFile();
     } catch {
       return false;
     }
@@ -432,19 +466,25 @@ public class HxlSilverWin {
   [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
   [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr h, out RECT r);
   [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr h, uint msg, IntPtr w, IntPtr l);
+  [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int nCmdShow);
+  [DllImport("user32.dll")] public static extern bool ScreenToClient(IntPtr h, ref POINT p);
   [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
+  [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X, Y; }
   public static IntPtr FindLargest(uint targetPid) {
-    IntPtr best = IntPtr.Zero; int bestArea = 0;
+    IntPtr best = IntPtr.Zero; int bestArea = 0; IntPtr iconic = IntPtr.Zero;
     EnumWindows(delegate(IntPtr h, IntPtr lp) {
       uint pid; GetWindowThreadProcessId(h, out pid);
       if (pid != targetPid || !IsWindowVisible(h)) return true;
+      if (IsIconic(h)) { if (iconic == IntPtr.Zero) iconic = h; return true; }
       RECT r; GetClientRect(h, out r);
       int area = (r.Right - r.Left) * (r.Bottom - r.Top);
       if (area > bestArea) { bestArea = area; best = h; }
       return true;
     }, IntPtr.Zero);
-    return best;
+    return best != IntPtr.Zero ? best : iconic;
   }
+  public static void Restore(IntPtr h) { try { if (IsIconic(h)) ShowWindow(h, 9); } catch { } }
   public static void ClickStart(IntPtr h) {
     RECT r; GetClientRect(h, out r);
     int w = r.Right - r.Left; int ht = r.Bottom - r.Top;
@@ -454,17 +494,33 @@ public class HxlSilverWin {
     System.Threading.Thread.Sleep(120);
     PostMessageW(h, 0x0202, IntPtr.Zero, lp);
   }
+  /* 按 UIA 给出的按钮矩形中心点点击：写死比例只作拿不到矩形时的兜底 */
+  public static bool ClickAtScreen(IntPtr h, int sx, int sy) {
+    POINT p; p.X = sx; p.Y = sy;
+    if (!ScreenToClient(h, ref p)) return false;
+    RECT r; GetClientRect(h, out r);
+    if (p.X < 0 || p.Y < 0 || p.X >= (r.Right - r.Left) || p.Y >= (r.Bottom - r.Top)) return false;
+    IntPtr lp = (IntPtr)((p.Y << 16) | (p.X & 0xFFFF));
+    PostMessageW(h, 0x0201, (IntPtr)1, lp);
+    System.Threading.Thread.Sleep(120);
+    PostMessageW(h, 0x0202, IntPtr.Zero, lp);
+    return true;
+  }
 }
 '@
 
 $exeName = [System.IO.Path]::GetFileNameWithoutExtension($Exe)
 $expectedExe = [System.IO.Path]::GetFullPath($Exe)
+$exeDir = [System.IO.Path]::GetDirectoryName($expectedExe)
+$parentName = [System.IO.Path]::GetFileName($exeDir)
+if ($parentName -match '^\d+(\.\d+)+$') { $launcherRoot = [System.IO.Path]::GetDirectoryName($exeDir) } else { $launcherRoot = $exeDir }
 $deadline = (Get-Date).AddSeconds($TimeoutSec)
 $started = $false
 $launchPid = 0
 $clickCount = 0
 $lastClick = [DateTime]::MinValue
 $clickedOnce = $false
+$busyStarted = $null
 
 # 官服 / B服主程序同名（SilverPalaceLauncherCN.exe）。只按进程名找窗口会
 # 点到另一个渠道已经开着的启动器；必须核对完整 Exe 路径，或本次启动的 PID。
@@ -474,7 +530,12 @@ function Get-TargetLauncherProcesses {
   foreach ($p in $all) {
     if ($launchPid -gt 0 -and $p.Id -eq $launchPid) { $matched += $p; continue }
     try {
-      if ($p.Path -and [string]::Equals([System.IO.Path]::GetFullPath($p.Path), $expectedExe, [System.StringComparison]::OrdinalIgnoreCase)) {
+      if (-not $p.Path) { continue }
+      $full = [System.IO.Path]::GetFullPath($p.Path)
+      if ([string]::Equals($full, $expectedExe, [System.StringComparison]::OrdinalIgnoreCase)) { $matched += $p; continue }
+      # 单实例：启动器若已是别的版本目录在跑（自动更新后），同安装根同 exe 名也认
+      if ($full.StartsWith($launcherRoot + [System.IO.Path]::DirectorySeparatorChar, [System.StringComparison]::OrdinalIgnoreCase) -and
+          ([System.IO.Path]::GetFileName($full)).ToLower() -eq ([System.IO.Path]::GetFileName($expectedExe)).ToLower()) {
         $matched += $p
       }
     } catch { }
@@ -519,25 +580,32 @@ while ((Get-Date) -lt $deadline) {
     if ($h -ne [IntPtr]::Zero) { $hwnd = $h; $procId = $p.Id; break }
   }
   if ($hwnd -eq [IntPtr]::Zero) { Start-Sleep -Milliseconds 800; continue }
+  # 启动器被最小化时 UIA 仍能读，但先还原窗口用户也能看到（隐藏启动时曾被最小化）
+  try { [HxlSilverWin]::Restore($hwnd); Start-Sleep -Milliseconds 250 } catch { }
 
   # 读 UIA 文本：正在更新/下载/校验时等待它完成（不点开始）；要求手动更新/空间不足才停手
   $blocked = ''
   $busy = ''
   $hasStart = $false
+  $startRect = $null
   try {
     $root = [System.Windows.Automation.AutomationElement]::FromHandle($hwnd)
     $allCond = [System.Windows.Automation.Condition]::TrueCondition
     $all = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $allCond)
     $limit = [Math]::Min($all.Count, 400)
     for ($i = 0; $i -lt $limit; $i++) {
-      $name = [string]$all.Item($i).Current.Name
+      $el = $all.Item($i)
+      $name = [string]$el.Current.Name
       if (-not $name) { continue }
-      if ($name -eq '开始游戏') { $hasStart = $true }
-      if ($name -match '需更新后方可使用|启动器最新版本|立即更新|磁盘空间不足|磁碟空間不足|空间不足|空間不足') {
+      if ($name -eq '开始游戏' -or $name -eq '開始遊戲' -or $name -match '^(Start Game|Start game|StartGame)$') {
+        $hasStart = $true
+        try { $rr = $el.Current.BoundingRectangle; if ($rr -and $rr.Width -gt 0 -and $rr.Height -gt 0) { $startRect = $rr } } catch { }
+      }
+      if ($name -match '需更新后方可使用|启动器最新版本|立即更新|磁盘空间不足|磁碟空間不足|空间不足|空間不足|Update Required|update required|Insufficient disk space|Not enough disk space') {
         $blocked = $name
         break
       }
-      if ($name -match '正在下载|正在下載|正在更新|正在校验|正在校驗|下载中|下載中|更新中|校验中|校驗中') {
+      if ($name -match '正在下载|正在下載|正在更新|正在校验|正在校驗|下载中|下載中|更新中|校验中|校驗中|Downloading|Updating|Verifying') {
         if (-not $busy) { $busy = $name }
       }
     }
@@ -554,6 +622,10 @@ while ((Get-Date) -lt $deadline) {
       Say ('BUSY ' + $busy)
       Say 'WAITING_UPDATE'
     }
+    # 官方启动器正在更新/下载/校验：不让 180 秒总超时把它打断，
+    # 每轮顺延 60 秒，最多续到 30 分钟；更新完按钮变回「开始游戏」就会继续点。
+    if ($null -eq $busyStarted) { $busyStarted = Get-Date }
+    if (((Get-Date) - $busyStarted).TotalMinutes -lt 30) { $deadline = (Get-Date).AddSeconds(60) }
     Start-Sleep -Milliseconds 1200
     continue
   }
@@ -563,8 +635,15 @@ while ((Get-Date) -lt $deadline) {
     $clickCount++
     $clickedOnce = $true
     $lastClick = Get-Date
-    Say ('CLICK start #' + $clickCount + ' pid=' + $procId)
-    [HxlSilverWin]::ClickStart($hwnd)
+    $clicked = $false
+    if ($null -ne $startRect) {
+      $sx = [int](($startRect.Left + $startRect.Right) / 2)
+      $sy = [int](($startRect.Top + $startRect.Bottom) / 2)
+      if ($sx -gt 0 -and $sy -gt 0) { $clicked = [HxlSilverWin]::ClickAtScreen($hwnd, $sx, $sy) }
+    }
+    if (-not $clicked) { [HxlSilverWin]::ClickStart($hwnd) }
+    $via = 'ratio'; if ($clicked) { $via = 'uia-rect' }
+    Say ('CLICK start #' + $clickCount + ' pid=' + $procId + ' via=' + $via)
   } elseif ($clickedOnce -and ((Get-Date) - $lastClick).TotalSeconds -ge 20 -and $clickCount -ge 3) {
     Say 'MANUAL_REQUIRED clicked but game did not start'
     exit 4
@@ -652,7 +731,9 @@ async function launch(options = {}) {
     if (!elevateExe) {
       return {
         ok: false,
-        error: '找不到提权工具 elevate.exe，无法自动操作官方启动器。请手动打开官方启动器并点击「开始游戏」。',
+        code: 'ELEVATE_MISSING',
+        manual: true,
+        error: '找不到提权辅助程序 resources\\elevate.exe（安装不完整或被安全软件隔离）。请重新安装或把安装目录加入杀软排除项后重试，也可以手动打开官方启动器并点击「开始游戏」。',
       };
     }
     child = spawn(elevateExe, [powershellExe(), ...args], {
@@ -661,7 +742,11 @@ async function launch(options = {}) {
       windowsHide: true,
     });
   }
-  child.on('error', (error) => onLog(`[silver-host] helper spawn error: ${error.message}`));
+  let spawnError = null;
+  child.on('error', (error) => {
+    spawnError = error;
+    onLog(`[silver-host] helper spawn error: ${error.message}`);
+  });
   let helperExitCode = null;
   child.on('exit', (code) => {
     helperExitCode = code;
@@ -675,10 +760,22 @@ async function launch(options = {}) {
   let lastStatus = '';
   let lastReport = 0;
   let lastBusyReport = false;
+  let deadlineAt = startedAt + waitMs;
+  let busySince = 0;
+  let sawHelperText = false;
 
   try {
-    while (Date.now() - startedAt < waitMs) {
+    while (Date.now() < deadlineAt) {
       await delay(1000);
+
+      if (spawnError) {
+        return {
+          ok: false,
+          code: 'HOST_SPAWN_FAILED',
+          manual: true,
+          error: `没能启动提权辅助程序（${spawnError.code || spawnError.message}）。可能是安全软件拦截了 resources\\elevate.exe，请允许它后重试，或手动打开官方启动器点「开始游戏」。`,
+        };
+      }
 
       const pids = gamePids();
       const freshShipping = pids.shipping.find((pid) => !before.shipping.includes(pid));
@@ -691,11 +788,35 @@ async function launch(options = {}) {
       }
 
       const text = readStatus(status);
+      if (text) sawHelperText = true;
       if (text && text !== lastStatus) {
         const newLines = text.slice(lastStatus.length).split(/\r?\n/).filter(Boolean);
         for (const line of newLines) onLog(`[silver-host] ${line}`);
         lastStatus = text;
       }
+
+      if (/LAUNCH_FAIL/.test(text)) {
+        return {
+          ok: false,
+          manual: true,
+          error: '官方启动器启动失败。请手动打开官方启动器一次（让它完成初始化/修复），再回来从花筱灵启动。',
+        };
+      }
+
+      /*
+       * 更新 / 下载 / 校验时不再被 180 秒硬截止：每轮把截止时间顺延 60 秒，
+       * 总时长封顶 30 分钟（期间每 20 秒有进度提示）。以前有用户遇到官方更新中
+       * 被 TIMEOUT 提早判失败（2026-12-18 启动日志：BUSY 下载中 → WAITING_UPDATE → TIMEOUT）。
+       */
+      if (/WAITING_UPDATE/.test(text) && helperExitCode == null) {
+        if (!busySince) busySince = Date.now();
+        if (Date.now() - busySince < 30 * 60 * 1000) {
+          deadlineAt = Math.max(deadlineAt, Date.now() + 60000);
+        }
+      }
+
+      /* helper 已经退出并写下 TIMEOUT / MANUAL_REQUIRED：不用再傻等剩余时间，马上出结果 */
+      if (helperExitCode != null && /(TIMEOUT|MANUAL_REQUIRED)/.test(text)) break;
 
       if (/UPDATE_REQUIRED/.test(text)) {
         return {
@@ -707,22 +828,33 @@ async function launch(options = {}) {
         lastBusyReport = true;
         onProgress('官方启动器正在更新 / 校验，等待它完成后自动进入游戏…');
       }
-      if (/LAUNCH_FAIL/.test(text)) {
-        return { ok: false, error: '官方启动器启动失败，请手动打开它一次后重试。' };
-      }
-
       const elapsed = Date.now() - startedAt;
       if (elapsed - lastReport > 20000) {
         lastReport = elapsed;
         onProgress(`正在等待官方启动器拉起游戏…（${Math.round(elapsed / 1000)} 秒）`);
       }
       // UAC 被取消 / 提权包装没有跑起来：早点给可操作提示
-      if (elapsed > 30000 && !text) {
+      if (!text && helperExitCode != null && helperExitCode !== 0 && elapsed > 2500) {
         const launcherPids = listPidsByName(path.basename(found.exe));
         if (!launcherPids.length) {
           return {
             ok: false,
             manual: true,
+            code: 'ELEVATION_CANCELLED',
+            error:
+              helperExitCode === 1223
+                ? '管理员授权没有完成（UAC 被取消）。请重新点启动并在 UAC 对话框里选「是」，或手动打开官方启动器点「开始游戏」。'
+                : `管理员授权没有完成（提权工具退出码 ${helperExitCode}）。可能是 UAC 被取消，或被安全软件拦截；请重试并在 UAC 里选「是」，或手动打开官方启动器点「开始游戏」。`,
+          };
+        }
+      }
+      if (elapsed > 30000 && !text && !sawHelperText) {
+        const launcherPids = listPidsByName(path.basename(found.exe));
+        if (!launcherPids.length) {
+          return {
+            ok: false,
+            manual: true,
+            code: 'LAUNCHER_NOT_STARTED',
             error:
               helperExitCode != null && helperExitCode !== 0
                 ? `管理员授权没有完成（提权工具退出码 ${helperExitCode}，通常是 UAC 被取消）。请重新点启动并在 UAC 里选「是」，或手动打开官方启动器。`
@@ -733,16 +865,26 @@ async function launch(options = {}) {
     }
 
     const text = readStatus(status);
+    if (/WAITING_UPDATE/.test(text) && !/GAME/.test(text)) {
+      return {
+        ok: false,
+        manual: true,
+        code: 'UPDATE_TIMEOUT',
+        error: '官方启动器一直在更新 / 校验，等了 30 分钟还没结束。请在官方窗口里看它是否卡住，更新完后再点「开始游戏」。',
+      };
+    }
     if (/MANUAL_REQUIRED|TIMEOUT/.test(text)) {
       return {
         ok: false,
         manual: true,
-        error: '官方启动器已打开，但没能自动触发「开始游戏」。请在官方窗口里手动点一次「开始游戏」。',
+        code: 'CLICK_NOT_WORK',
+        error: '官方启动器已打开，但自动点「开始游戏」没能拉起游戏（可能被更新/登录窗口挡住）。请在官方窗口里手动点一次「开始游戏」，或看启动日志排查。',
       };
     }
     return {
       ok: false,
       manual: true,
+      code: 'HOST_TIMEOUT',
       error: '等待游戏启动超时。请在官方启动器里手动点「开始游戏」，或查看启动日志。',
     };
   } finally {
@@ -762,6 +904,7 @@ module.exports = {
   findLauncher,
   clearLauncherCache,
   findLatestExe,
+  findElevateExe,
   launch,
   listPidsByName,
 };

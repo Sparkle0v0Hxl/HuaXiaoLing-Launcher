@@ -15792,7 +15792,7 @@ body.start-mode .start-games {
 
 /* 非米游社渠道（鹰角 / 完美世界）的说明行 */
 .miyo-alt {
-  gap: 0;
+  gap: 14px;
   padding: 6px 22px;
 }
 

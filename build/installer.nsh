@@ -35,17 +35,15 @@
 ; what actually changes the look of the whole wizard; the sidebar
 ; bitmap alone only tints the left column.
 ;
-; BRAND_BG    dark plum   = the sidebar's base colour, so the bitmap
-;                           edge merges into the page instead of
-;                           ending on a white seam.
-; BRAND_TEXT  cream       = same cream as the launcher UI.
-; BRAND_SUB   muted mauve = secondary text on the header strip.
+; BRAND_BG    Win11 dark charcoal = seamless match with sidebar/header BMP.
+; BRAND_TEXT  crisp neutral white = same primary text as Win11 launcher UI.
+; BRAND_SUB   neutral muted grey  = secondary text on the header strip.
 ;
 ; Colours are "RRGGBB" without the leading '#'. SetCtlColors only
 ; understands plain colours here - no gradients, no alpha.
-!define BRAND_BG   "1B1020"
-!define BRAND_TEXT "F7EAD8"
-!define BRAND_SUB  "D6B4D2"
+!define BRAND_BG   "202020"
+!define BRAND_TEXT "F3F3F3"
+!define BRAND_SUB  "9A9A9A"
 
 !define MUI_BGCOLOR   "${BRAND_BG}"
 !define MUI_TEXTCOLOR "${BRAND_TEXT}"
@@ -56,9 +54,8 @@
 !define MUI_DIRECTORYPAGE_TEXTCOLOR "${BRAND_TEXT}"
 !define MUI_STARTMENUPAGE_TEXTCOLOR "${BRAND_TEXT}"
 
-; Install-progress page: "/windows" is a system-coloured rectangle.
-; "0x${BRAND_BG} 0x${BRAND_TEXT}" asks for a themed bar instead.
-!define MUI_INSTFILESPAGE_COLORS "0x${BRAND_BG} 0x${BRAND_TEXT}"
+; Install-progress page: Win11 dark background + Win11 system blue accent.
+!define MUI_INSTFILESPAGE_COLORS "0x202020 0x60CDFF"
 !define MUI_INSTFILESPAGE_PROGRESSBAR "smooth"
 
 ; -- welcome page -------------------------------------------------

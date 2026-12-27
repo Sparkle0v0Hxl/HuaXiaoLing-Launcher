@@ -1,27 +1,27 @@
 /* ================================================================== */
-/* 花筱灵启动器 —— 卸载界面样式                                        */
+/* 花筱灵启动器 —— Win11 Fluent 风格卸载程序界面                       */
 /* ================================================================== */
-/*
- * 和安装程序用同一套视觉：同一张背景图、同一个圆形 logo、同一组粉紫配色。
- * 卸载时用户看到的应该和装的时候是同一个东西，而不是忽然换成一个系统对话框。
- *
- * 尺寸也和安装程序一致（720×480），背景同理铺满整窗、左侧压暗保证文字可读。
- */
 
-/* ── 基础 ─────────────────────────────────────────────────────────── */
 :root {
-  --ink:        #fdf2f8;
-  --ink-soft:   rgba(253, 242, 248, 0.72);
-  --ink-dim:    rgba(253, 242, 248, 0.48);
-  --accent:     #f472b6;
-  --accent-hi:  #fb7fb5;
-  --accent-lo:  #d94f95;
-  --panel-bg:   rgba(28, 16, 32, 0.62);
-  --panel-line: rgba(255, 255, 255, 0.14);
-  --ok:         #6ee7b7;
-  --warn:       #fbbf24;
-  --err:        #f87171;
-  --radius:     14px;
+  --bg:         #202020;
+  --bg-deep:    #191919;
+  --surface:    rgba(24, 28, 40, 0.62);
+  --surface-2:  rgba(34, 40, 56, 0.72);
+  --ink:        #f3f3f3;
+  --ink-soft:   #cfcfcf;
+  --ink-dim:    #9a9a9a;
+  --accent:     #60cdff;
+  --accent-hi:  #8cdbff;
+  --accent-ink: #001b29;
+  --line:       rgba(255, 255, 255, 0.085);
+  --line-strong:rgba(255, 255, 255, 0.14);
+  --ok:         #6ccb5f;
+  --warn:       #fce100;
+  --err:        #ff99a4;
+  --danger:     #c42b1c;
+  --danger-hi:  #d93829;
+  --radius:     8px;
+  --radius-ctl: 5px;
 }
 
 * { box-sizing: border-box; }
@@ -32,37 +32,29 @@ html, body {
   width: 100%;
   height: 100%;
   overflow: hidden;
-  background: #1a0f1c;
+  background: var(--bg);
   color: var(--ink);
-  font-family: "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
-  font-size: 13px;
+  font-family: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif;
+  font-size: 13.5px;
   -webkit-font-smoothing: antialiased;
   user-select: none;
 }
 
-/* ── 背景层 ───────────────────────────────────────────────────────── */
+/* ── Win11 暗夜星穹场景 + 立绘背景层 ──────────────────────────────── */
 .bg {
   position: fixed;
   inset: 0;
-  background-image: url("assets/setup-bg.webp");
-  background-size: cover;
-  background-position: center right;
-  background-repeat: no-repeat;
-  -webkit-mask-image: linear-gradient(to right, rgba(0, 0, 0, 0.22), #000 52%);
-  mask-image: linear-gradient(to right, rgba(0, 0, 0, 0.22), #000 52%);
+  background:
+    linear-gradient(90deg, rgba(20, 22, 30, 0.82) 0%, rgba(20, 22, 30, 0.56) 54%, rgba(20, 22, 30, 0.24) 100%),
+    url('assets/setup-bg.webp') center / cover no-repeat;
   z-index: 0;
 }
 
 .bg::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background:
-    radial-gradient(120% 90% at 18% 42%, rgba(20, 8, 26, 0.72) 0%, rgba(20, 8, 26, 0.28) 46%, transparent 72%),
-    linear-gradient(180deg, rgba(14, 6, 18, 0.55) 0%, transparent 26%, transparent 74%, rgba(14, 6, 18, 0.6) 100%);
+  content: none;
 }
 
-/* ── 标题栏 ───────────────────────────────────────────────────────── */
+/* ── Win11 原生感标题栏 ───────────────────────────────────────────── */
 .titlebar {
   position: relative;
   z-index: 3;
@@ -70,95 +62,102 @@ html, body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 6px 0 12px;
+  padding: 0 0 0 14px;
+  border-bottom: 1px solid var(--line);
   -webkit-app-region: drag;
 }
 
 .titlebar-left {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 9px;
   min-width: 0;
 }
 
 .app-mark {
   width: 20px;
   height: 20px;
-  border-radius: 50%;
+  border-radius: 5px;
   overflow: hidden;
   flex: none;
-  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.22);
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
 }
 
 .app-mark img { width: 100%; height: 100%; object-fit: cover; display: block; }
 
 .app-name {
-  font-size: 12px;
-  letter-spacing: 0.04em;
+  font-size: 12.5px;
+  font-weight: 500;
   color: var(--ink-soft);
   white-space: nowrap;
 }
 
-.titlebar-actions { display: flex; gap: 2px; -webkit-app-region: no-drag; }
+.titlebar-actions {
+  display: flex;
+  height: 100%;
+  -webkit-app-region: no-drag;
+}
 
 .win-btn {
-  width: 30px;
-  height: 26px;
+  width: 46px;
+  height: 100%;
   border: 0;
-  border-radius: 6px;
+  border-radius: 0;
   background: transparent;
   color: var(--ink-soft);
   cursor: pointer;
   display: grid;
   place-items: center;
-  transition: background 0.14s ease, color 0.14s ease;
+  transition: background 0.1s ease, color 0.1s ease;
 }
 
-.win-btn svg { width: 10px; height: 10px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; }
-.win-btn:hover { background: rgba(255, 255, 255, 0.12); color: var(--ink); }
-.win-btn[data-action="close"]:hover { background: #e11d48; color: #fff; }
+.win-btn svg { width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; }
+.win-btn:hover { background: rgba(255, 255, 255, 0.08); color: var(--ink); }
+.win-btn[data-action="close"]:hover { background: var(--danger); color: #ffffff; }
 
-/* ── 主体布局 ─────────────────────────────────────────────────────── */
-/* 品牌与操作面板收进左侧固定列，右侧整块留给背景里的角色：
-   与安装器保持同一构图，操作面板不再压在角色区域上。 */
+/* ── 主体布局：居中单列 Win11 向导卡片 ────────────────────────────── */
 .content {
   position: relative;
   z-index: 2;
   height: calc(100% - 38px);
   display: flex;
-  padding: 0 20px 18px;
+  align-items: center;
+  justify-content: center;
+  padding: 20px 28px 24px;
   min-height: 0;
 }
 
 .col {
-  flex: 0 0 348px;
+  flex: 1 1 auto;
+  width: 100%;
+  max-width: 560px;
   display: flex;
   flex-direction: column;
   gap: 14px;
   min-height: 0;
 }
 
-/* ── 左：品牌区（紧凑横排，logo 缩小居中） ─────────────────────────── */
+/* ── 顶部品牌信息栏 ───────────────────────────────────────────────── */
 .brand {
   flex: 0 0 auto;
   display: flex;
   flex-direction: row;
   align-items: center;
-  gap: 13px;
-  padding-left: 8px;
+  gap: 14px;
+  padding: 2px 2px 0;
   min-width: 0;
 }
 
 .brand-avatar {
-  width: 54px;
-  height: 54px;
-  border-radius: 50%;
+  width: 52px;
+  height: 52px;
+  border-radius: 12px;
   overflow: hidden;
   flex: none;
-  box-shadow:
-    0 0 0 2px rgba(255, 255, 255, 0.5),
-    0 0 0 6px rgba(244, 114, 182, 0.28),
-    0 8px 20px rgba(0, 0, 0, 0.4);
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.34);
 }
 
 .brand-avatar img { width: 100%; height: 100%; object-fit: cover; display: block; }
@@ -166,97 +165,116 @@ html, body {
 .brand-text {
   display: flex;
   flex-direction: column;
+  gap: 2px;
   min-width: 0;
 }
 
 .brand-title {
   margin: 0;
-  font-size: 20px;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  text-shadow: 0 2px 14px rgba(0, 0, 0, 0.6);
-  line-height: 1.2;
+  font-family: "Segoe UI Variable Display", "Segoe UI Semibold", "Microsoft YaHei UI", sans-serif;
+  font-size: 19px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  line-height: 1.25;
+  color: var(--ink);
   white-space: nowrap;
 }
 
 .brand-sub {
-  margin: 3px 0 0;
-  font-size: 11px;
-  color: var(--ink-soft);
-  letter-spacing: 0.02em;
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--accent);
+  font-weight: 500;
   line-height: 1.35;
 }
 
 .brand-note {
-  margin: 2px 0 0;
-  font-size: 10px;
+  margin: 0;
+  font-size: 11.5px;
   color: var(--ink-dim);
-  letter-spacing: 0.02em;
-  line-height: 1.3;
+  line-height: 1.35;
 }
 
-/* ── 右：操作面板 ─────────────────────────────────────────────────── */
+/* ── 主操作卡片 ───────────────────────────────────────────────────── */
 .panel {
-  flex: 1 1 auto;
+  flex: 0 1 auto;
   min-width: 0;
   display: flex;
   flex-direction: column;
-  justify-content: center;
-  gap: 12px;
-  padding: 16px 16px 14px;
-  border: 1px solid var(--panel-line);
+  gap: 14px;
+  padding: 20px 22px 16px;
+  border: 1px solid var(--line);
   border-radius: var(--radius);
-  background: var(--panel-bg);
-  backdrop-filter: blur(18px) saturate(120%);
-  -webkit-backdrop-filter: blur(18px) saturate(120%);
-  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  background: var(--surface);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.32);
 }
 
-.stage { display: flex; flex-direction: column; gap: 10px; min-height: 0; }
+.stage { display: flex; flex-direction: column; gap: 12px; min-height: 0; }
 .stage.is-hidden { display: none; }
 
-/* ── 卸载说明 ─────────────────────────────────────────────────────── */
-.un-title { margin: 0; font-size: 15px; font-weight: 700; }
+/* ── 卸载说明块 ───────────────────────────────────────────────────── */
+.un-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ink);
+}
 
-.un-block { display: flex; flex-direction: column; gap: 3px; }
+.un-block {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 10px 12px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.03);
+}
 
 .un-label {
   margin: 0;
-  font-size: 10.5px;
-  letter-spacing: 0.08em;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
   color: var(--err);
-  text-transform: uppercase;
-  opacity: 0.9;
 }
 
 .un-label-keep { color: var(--ok); }
 
-.un-note { margin: 0; font-size: 11.5px; color: var(--ink-soft); line-height: 1.6; }
-.un-keep { margin: 0; font-size: 11.5px; color: var(--ink-soft); line-height: 1.6; }
+.un-note,
+.un-keep {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--ink-soft);
+  line-height: 1.55;
+}
 
 .un-dir {
-  margin: 2px 0 0;
-  font-size: 10.5px;
+  margin: 0;
+  font-size: 11.5px;
   color: var(--ink-dim);
   word-break: break-all;
   line-height: 1.5;
 }
 
-/* ── 进度 ─────────────────────────────────────────────────────────── */
+/* ── Win11 进度条 ─────────────────────────────────────────────────── */
 .progress-head {
   display: flex;
   justify-content: space-between;
   align-items: baseline;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--ink-soft);
 }
 
-#progressPercent { font-variant-numeric: tabular-nums; color: var(--accent); font-weight: 600; }
+#progressPercent {
+  font-variant-numeric: tabular-nums;
+  color: var(--accent);
+  font-weight: 600;
+}
 
 .progress-track {
-  height: 6px;
+  height: 4px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.1);
   overflow: hidden;
 }
 
@@ -264,86 +282,82 @@ html, body {
   height: 100%;
   width: 0%;
   border-radius: 999px;
-  background: linear-gradient(90deg, var(--accent-lo), var(--accent), var(--accent-hi));
-  box-shadow: 0 0 12px rgba(244, 114, 182, 0.55);
-  transition: width 0.22s ease;
+  background: var(--accent);
+  transition: width 0.2s cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
 .progress-current {
   margin: 0;
-  font-size: 10.5px;
+  font-size: 12px;
   color: var(--ink-dim);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-/* ── 完成 ─────────────────────────────────────────────────────────── */
-.done-title { margin: 0; font-size: 16px; font-weight: 700; color: var(--ok); }
-.done-sub { margin: 0; font-size: 11.5px; color: var(--ink-dim); line-height: 1.6; white-space: pre-line; }
+/* ── 完成态 ───────────────────────────────────────────────────────── */
+.done-title { margin: 0; font-size: 16px; font-weight: 600; color: var(--ok); }
+.done-sub { margin: 0; font-size: 12.5px; color: var(--ink-soft); line-height: 1.6; white-space: pre-line; }
 
-/* ── 按钮 ─────────────────────────────────────────────────────────── */
+/* ── Win11 按钮行 ─────────────────────────────────────────────────── */
 .actions {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
-  margin-top: auto;
-  padding-top: 4px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
 }
 
 .btn {
-  height: 32px;
-  padding: 0 16px;
+  height: 34px;
+  padding: 0 18px;
   border: 1px solid transparent;
-  border-radius: 8px;
-  font-size: 12.5px;
+  border-radius: var(--radius-ctl);
+  font-size: 13px;
   font-family: inherit;
-  font-weight: 600;
-  letter-spacing: 0.02em;
+  font-weight: 500;
   cursor: pointer;
-  transition: transform 0.1s ease, background 0.15s ease, box-shadow 0.15s ease, opacity 0.15s ease;
+  transition: background 0.12s ease, border-color 0.12s ease, opacity 0.12s ease;
   white-space: nowrap;
 }
 
-.btn:active { transform: translateY(1px); }
+.btn:active { transform: scale(0.99); }
 .btn:disabled { opacity: 0.45; cursor: not-allowed; transform: none; }
 
 .btn-primary {
-  background: linear-gradient(135deg, var(--accent-lo), var(--accent));
-  color: #1a0a14;
-  box-shadow: 0 6px 18px rgba(244, 114, 182, 0.32);
+  background: var(--accent);
+  color: var(--accent-ink);
+  border-color: rgba(255, 255, 255, 0.18);
 }
 
 .btn-primary:hover:not(:disabled) {
-  background: linear-gradient(135deg, var(--accent), var(--accent-hi));
-  box-shadow: 0 8px 22px rgba(244, 114, 182, 0.45);
+  background: var(--accent-hi);
 }
 
-/* 卸载是破坏性操作：确认按钮用警告色，避免用户手快 */
 .btn-danger {
-  background: linear-gradient(135deg, #b91c1c, #e11d48);
-  color: #fff;
-  box-shadow: 0 6px 18px rgba(225, 29, 72, 0.35);
+  background: var(--danger);
+  color: #ffffff;
+  border-color: rgba(255, 255, 255, 0.12);
 }
 
 .btn-danger:hover:not(:disabled) {
-  background: linear-gradient(135deg, #dc2626, #f43f5e);
-  box-shadow: 0 8px 22px rgba(225, 29, 72, 0.5);
+  background: var(--danger-hi);
 }
 
 .btn-ghost {
-  background: rgba(255, 255, 255, 0.07);
-  border-color: var(--panel-line);
-  color: var(--ink-soft);
+  background: rgba(255, 255, 255, 0.055);
+  border-color: var(--line);
+  border-top-color: rgba(255, 255, 255, 0.11);
+  color: var(--ink);
 }
 
-.btn-ghost:hover:not(:disabled) { background: rgba(255, 255, 255, 0.13); color: var(--ink); }
+.btn-ghost:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.09);
+  border-color: var(--line-strong);
+}
 
-/* 小窗口保护 */
 @media (max-height: 430px) {
   .brand-avatar { width: 44px; height: 44px; }
-  .brand { gap: 10px; }
-  .brand-title { font-size: 18px; }
   .brand-note { display: none; }
-  .panel { padding: 12px 14px 10px; gap: 8px; }
+  .panel { padding: 14px 16px 12px; gap: 10px; }
 }

@@ -16,6 +16,7 @@
  * 用户自己设了环境变量时不覆盖。
  */
 const os = require('node:os');
+const { Readable } = require('node:stream');
 const logicalCores = (() => {
   try {
     const n = typeof os.availableParallelism === 'function' ? os.availableParallelism() : os.cpus().length;
@@ -57,6 +58,8 @@ const { installRosterIpc } = require('./roster-ipc');
 const { installPassportIpc } = require('./passport-ipc');
 const { installPostartIpc } = require('./postart-ipc');
 const { installHoyolabIpc } = require('./hoyolab-ipc');
+const { installMiniBrowserIpc, toggleMiniBrowser, toggleMiniLock } = require('./mini-browser');
+const { installCompassIpc, toggleCompass, toggleCompassLock } = require('./compass-overlay');
 // 主题包：一个包 = userData/art-pack/<id>/ 目录，带 theme.json（名字/皮肤/强调色/配色）。
 // 图片名单、包 id 校验、配色白名单、资源回落顺序全在这个模块里，主进程与渲染层共用同一份口径。
 /*
@@ -243,7 +246,6 @@ const {
 const gameFeatures = require('./game-features');
 const gameRegistry = require('./game-registry');
 const miyoushe = require('./miyoushe-login');
-const pluginHost = require('./plugin-host');
 const postArt = require('./post-art');
 const passport = require('./passport-login');
 const skland = require('./skland');
@@ -259,10 +261,11 @@ const { installSettingsIpc } = require('./settings-ipc');
 const { installCodexIpc } = require('./codex-ipc');
 // 原神成就自动读取（2026-12-18）：调用 YaeAchievement.exe 导出 UIAF
 const { installYaeIpc } = require('./yae-ipc');
+// 星铁成就清单（2026-12-23）：公开中文成就资料表缓存，成就页内可读浏览
+const { installAchievementsIpc } = require('./achievements-ipc');
 const { installDownloadsIpc } = require('./downloads-ipc');
 // 白银之城（2026-12-13）：官方安装包分发（官服 / B服 / 国际服三渠道）
 const { installSilverIpc } = require('./silver-ipc');
-const { installPluginIpc } = require('./plugin-ipc');
 const { installUpdateIpc } = require('./update-ipc');
 const { installDialogIpc } = require('./dialog-ipc');
 const { installBackgroundIpc } = require('./background-ipc');
@@ -416,12 +419,10 @@ const wuwaLaunch = require('./wuwa-launch');
 const progressMeter = require('./progress-meter');
 
 app.setName('花筱灵启动器');
-/* AUMID 尾缀 .x1：Explorer 的任务栏图标缓存按 AUMID 键值存储，旧 ID
- * 'com.huaxiaoling.launcher' 上粘了一个坏结果（任务栏一直显示系统兜底
- * 白纸图标，重启 explorer / 清 iconcache 都冲不掉）。换新 ID 让它重新
- * 解析——窗口已显式设 icon（WM_SETICON 是最高优先级来源），新 ID 下必
- * 走窗口图标，必出 logo。 */
-app.setAppUserModelId('com.huaxiaoling.launcher.x1');
+/* AUMID 尾缀 .x2：Explorer 的任务栏图标缓存按 AUMID 键值存储，换新图标后
+ * 递增尾缀（与 app-ipc.js 创建快捷方式里的 appUserModelId 保持一致），
+ * 让任务栏强制丢弃旧缓存，直接读取新的多尺寸 .ico 窗口图标。 */
+app.setAppUserModelId('com.huaxiaoling.launcher.x2');
 
 /*
  * 截图缩略图用的自定义协议，必须在 ready 之前声明特权：
@@ -478,6 +479,11 @@ protocol.registerSchemesAsPrivileged([
   },
 ]);
 
+const { guardLauncherProcess } = require('./anti-inject');
+guardLauncherProcess((msg) => {
+  try { writeCrashLog('anti-inject', new Error(msg)); } catch {}
+});
+
 if (process.argv.includes('--safe-mode')) {
   app.disableHardwareAcceleration();
   app.commandLine.appendSwitch('disable-gpu-compositing');
@@ -508,6 +514,14 @@ if (process.argv.includes('--safe-mode')) {
 if (process.env.HXL_VIDEO_OVERLAY !== '1') {
   app.commandLine.appendSwitch('disable-direct-composition');
   app.commandLine.appendSwitch('disable-direct-composition-video-overlays');
+  /*
+   * 2026-12-25 Intel Arc 显卡花屏根治：
+   * Intel Arc（含 B580）在 Chromium 下走 D3D11VideoDecoder 解码 VP9/AV1/WebM 时，
+   * 已知会偶发绿色/灰色宏块花屏；单独禁用 D3D11VideoDecoder 与 NV12 Decode SwapChain，
+   * 让 WebM/VP9 回落到稳定的 libvpx/MediaFoundation 解码，同时保留 GPU UI 合成与 MP4 播放。
+   */
+  app.commandLine.appendSwitch('disable-features', 'D3D11VideoDecoder,DirectCompositionUseNV12DecodeSwapChain');
+  app.commandLine.appendSwitch('disable-gpu-rasterization');
 }
 
 function writeCrashLog(label, error) {
@@ -833,17 +847,38 @@ function loadIconImage(file) {
  * WM_SETICON 是 Explorer 实时读取的最高优先级来源，设了就绕开缓存。
  * 单张 256 大图会被缩糊，所以这里给 32/64 两档锐化小图。
  */
-function loadWindowIcon() {
-  const icon = nativeImage.createEmpty();
-  const p32 = path.join(ROOT, 'build', 'icon-window-32.png');
-  const p64 = path.join(ROOT, 'build', 'icon-window-64.png');
-  try {
-    if (fs.existsSync(p32)) icon.addRepresentation({ scaleFactor: 1, buffer: fs.readFileSync(p32) });
-    if (fs.existsSync(p64)) icon.addRepresentation({ scaleFactor: 2, buffer: fs.readFileSync(p64) });
-  } catch {
-    /* 落到兜底 */
+function resolveWindowIconPath() {
+  if (process.platform === 'win32') {
+    const candidates = app.isPackaged
+      ? [
+          path.join(process.resourcesPath || '', 'app-icon.ico'),
+          path.join(path.dirname(process.execPath), 'app-icon.ico'),
+        ]
+      : [path.join(ROOT, 'build', 'icon.ico')];
+    for (const p of candidates) {
+      if (p && fs.existsSync(p)) return p;
+    }
   }
-  return icon.isEmpty() ? loadIconImage(ICON) : icon;
+  return null;
+}
+
+function loadWindowIcon() {
+  // Windows 上优先直接传磁盘上的真实多尺寸 .ico 路径：Electron 会通过
+  // LoadImageW 原生按 16/24/32/48/64 等档位设置 ICON_SMALL 与 ICON_BIG，
+  // 避免 createEmpty()+addRepresentation 在部分环境下退回默认 Electron 图标。
+  const icoPath = resolveWindowIconPath();
+  if (icoPath) return icoPath;
+  const p64 = path.join(ROOT, 'build', 'icon-window-64.png');
+  const p32 = path.join(ROOT, 'build', 'icon-window-32.png');
+  if (fs.existsSync(p64)) {
+    const img = loadIconImage(p64);
+    if (!img.isEmpty()) return img;
+  }
+  if (fs.existsSync(p32)) {
+    const img = loadIconImage(p32);
+    if (!img.isEmpty()) return img;
+  }
+  return loadIconImage(ICON);
 }
 
 let win = null;
@@ -1166,10 +1201,17 @@ function defaultSettings() {
     musicCacheLimitMB: 2048,
     profileName: '大小姐',
     avatar: '',
-    theme: 'dark',
+    theme: 'light',
     accent: 'spark',
-    // 界面皮肤：classic / midnight / sakura / frost / amber（2026-11-18）
-    skin: 'classic',
+    // 界面风格与首页布局（新用户默认：Win11 Fluent + Win11 紧凑仪表盘 + 浅色 + Win11 云母）
+    uiStyle: 'fluent',
+    homeLayout: 'compact',
+    // 界面皮肤：classic / fluent / midnight / sakura / frost / amber...
+    skin: 'fluent',
+    // 装饰默认：页面装饰挂饰与角色背景水印默认关闭，侧栏立绘默认开启
+    charms: false,
+    charBg: false,
+    sidebarChar: true,
     // 主题包 id：builtin = 内置那套；其余是 userData/art-pack/<id>/ 下的目录（2026-11-20）
     themePack: 'builtin',
     // 窗口材质：none / acrylic / mica / micaTabbed / auto
@@ -2203,6 +2245,25 @@ function startNoticeAutoSync() {
   setTimeout(() => syncAllGameNotices(false), 4000);
   if (noticeSyncTimer) clearInterval(noticeSyncTimer);
   noticeSyncTimer = setInterval(() => syncAllGameNotices(true), 10 * 60 * 1000);
+}
+
+/* 游戏活动日历（2026-12-23）：主进程拉公开日程、缓存、到点提醒。
+   模块自己注册 events:* IPC 并广播 events:changed；这里只负责启动和停。 */
+let gameEventsBridge = null;
+function startGameEvents() {
+  if (gameEventsBridge) return gameEventsBridge;
+  try {
+    const { createGameEvents } = require('./game-events');
+    gameEventsBridge = createGameEvents({
+      userData: app.getPath('userData'),
+      showWindow: () => { try { showWindow(); } catch (err) {} },
+      send: (channel, payload) => send(channel, payload),
+    });
+    gameEventsBridge.start();
+  } catch (error) {
+    console.warn('活动日历启动失败：', error && error.message);
+  }
+  return gameEventsBridge;
 }
 
 async function fetchVersionArtwork(gameKey) {
@@ -7971,6 +8032,39 @@ function silverPalaceDirOf(game) {
   if (server.path) return path.dirname(server.path);
   return String(server.root || '');
 }
+/**
+ * 蓝色星原：官方启动器把版本写在 <渠道根>\_index\version（JSON：{version,versionName}）。
+ * 这个游戏的版本不走 launcher-data 的 version 字段（那是空的），也从官网拿不到；
+ * 以当前服务器的安装根为准，取不到再退到其它已记录的渠道。按 mtime 缓存。
+ */
+const azurVersionCache = new Map();
+function azurLocalVersionOf(game) {
+  const servers = (game && game.servers) || [];
+  const active = servers.find((item) => item.id === game.activeServerId) || null;
+  const roots = [];
+  const push = (v) => { const s = String(v || ''); if (s && !roots.includes(s)) roots.push(s); };
+  if (active) push(active.path ? path.dirname(active.path) : active.root);
+  if (game && game.target) push(path.dirname(game.target));
+  if (game && game.workDir) push(game.workDir);
+  for (const s of servers) if (s && s !== active) push(s.path ? path.dirname(s.path) : s.root);
+  for (const dir of roots) {
+    const file = path.join(dir, '_index', 'version');
+    try {
+      const st = fs.statSync(file);
+      const hit = azurVersionCache.get(file);
+      if (hit && hit.mtime === st.mtimeMs) { if (hit.value) return hit.value; continue; }
+      let value = '';
+      try {
+        const j = JSON.parse(fs.readFileSync(file, 'utf8'));
+        value = String((j && (j.version || j.versionName)) || '').trim();
+        if (!/^\d[\w.\-+]{0,11}$/.test(value)) value = '';
+      } catch { value = ''; }
+      azurVersionCache.set(file, { mtime: st.mtimeMs, value });
+      if (value) return value;
+    } catch { /* 继续找下一个 */ }
+  }
+  return '';
+}
 function publicGame(game) {
   const hasOfficialCover = /^covers\/official-/.test(game.cover || '');
   const hasCustomCover = game.cover && !/^covers\/(builtin|official)-/.test(game.cover);
@@ -8026,7 +8120,9 @@ function publicGame(game) {
     /* 白银之城：版本号读本地 Version.txt（官方接口加密，拿不到远端版本） */
     version: game.builtinKey === 'silverpalace'
       ? (silverPalaceVersionOf(silverPalaceDirOf(game)) || game.version)
-      : game.version,
+      : game.builtinKey === 'azurpromilia'
+        ? (azurLocalVersionOf(game) || game.version)
+        : game.version,
     backgroundVideo: /^(?:https?:|file:|data:)/i.test(backgroundVideo)
       ? backgroundVideo
       : backgroundVideo
@@ -10057,6 +10153,13 @@ function createWindow() {
     },
   });
 
+  try {
+    const wIcon = loadWindowIcon();
+    if (wIcon) win.setIcon(wIcon);
+  } catch {
+    /* 兜底 */
+  }
+
   // 上次退出时是最大化就还原（放在 show 之前，避免先还原再放大的闪烁）
   if (store?.data?.window?.maximized) win.maximize();
 
@@ -10423,6 +10526,10 @@ function installTray() {
     tray.setContextMenu(
       Menu.buildFromTemplate([
         { label: '打开花筱灵启动器', click: showWindow },
+        { label: '悬浮小窗 (Alt+W)', click: () => toggleMiniBrowser() },
+        { label: '切换小窗穿透锁定 (Alt+L)', click: () => toggleMiniLock() },
+        { label: '小地图罗盘 (Alt+N)', click: () => toggleCompass() },
+        { label: '锁定 / 解锁罗盘位置 (Alt+K)', click: () => toggleCompassLock() },
         { type: 'separator' },
         {
           label: '退出',
@@ -11094,15 +11201,74 @@ function installAppProtocol() {
         return new Response('not found', { status: 404 });
       }
 
-      const fetched = await net.fetch(pathToFileURL(target).toString());
-      return new Response(await fetched.arrayBuffer(), {
-        status: fetched.status,
-        headers: {
-          'content-type': fetched.headers.get('content-type') || 'application/octet-stream',
-          /* 封面/背景会随同步更新，禁掉缓存免得换图后还显示旧的 */
-          'cache-control': 'no-store, max-age=0',
-        },
-      });
+      /*
+       * 2026-12-25：媒体（尤其启动页大视频）必须支持 Range + 流式返回。
+       * 以前是 ``net.fetch(pathToFileURL) → arrayBuffer()``，整段 17MB 读进内存再一次性
+       * 发出 200 —— 不认 Range / 不回 206，Chromium 的 <video> 每次循环回绕或 seek 都只能
+       * 重拉整份文件（实测请求 Range: bytes=1000-2000 拿到的是 200 且全长 17,444,214）。
+       * 星铁背景 5.33s 一循环、26Mbps 最高码率，最容易被这条路径拖坏，表现就是偶发花屏。
+       * 现在：按 RFC 7233 解析 Range → 206 / Content-Range / Accept-Ranges: bytes，
+       * 并且用流（Readable.toWeb）边读边发，不再整份缓冲。
+       */
+      const stat = fs.statSync(target);
+      const fileSize = stat.size;
+      /* hxl-data 的 MIME 自己给全（.webm/.mp4/.png/...），不依赖 file:// 的推断 */
+      const DATA_MIME = {
+        '.png': 'image/png', '.webp': 'image/webp', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
+        '.gif': 'image/gif', '.svg': 'image/svg+xml', '.bmp': 'image/bmp', '.ico': 'image/x-icon',
+        '.avif': 'image/avif', '.mp3': 'audio/mpeg', '.m4a': 'audio/mp4', '.aac': 'audio/aac',
+        '.flac': 'audio/flac', '.wav': 'audio/wav', '.ogg': 'audio/ogg', '.opus': 'audio/ogg',
+        '.mp4': 'video/mp4', '.webm': 'video/webm', '.json': 'application/json; charset=utf-8',
+        '.txt': 'text/plain; charset=utf-8', '.log': 'text/plain; charset=utf-8',
+      };
+      const baseType = DATA_MIME[ext] || 'application/octet-stream';
+      const common = {
+        'content-type': baseType,
+        'accept-ranges': 'bytes',
+        'cache-control': 'no-store, max-age=0',
+      };
+      const method = String(request.method || 'GET').toUpperCase();
+      const rangeHeader = request.headers.get('range') || request.headers.get('Range') || '';
+      let start = 0;
+      let end = fileSize - 1;
+      let partial = false;
+      if (fileSize > 0 && rangeHeader) {
+        const m = /^bytes=(\d*)-(\d*)(?:\s*,\s*.+)?$/i.exec(String(rangeHeader).trim());
+        /* 多段 Range 属于合法但罕见；退回整份 200，行为对播放器仍然正确 */
+        const single = m && !m[0].includes(',');
+        if (single) {
+          const hasStart = m[1] !== '';
+          const hasEnd = m[2] !== '';
+          if (hasStart) {
+            start = Number(m[1]);
+            end = hasEnd ? Number(m[2]) : fileSize - 1;
+          } else if (hasEnd) {
+            /* bytes=-N：最后 N 字节 */
+            start = Math.max(0, fileSize - Number(m[2]));
+            end = fileSize - 1;
+          }
+          if (!Number.isFinite(start) || !Number.isFinite(end) || start > end || start >= fileSize) {
+            return new Response(null, {
+              status: 416,
+              headers: { ...common, 'content-range': `bytes */${fileSize}` },
+            });
+          }
+          end = Math.min(end, fileSize - 1);
+          partial = true;
+        }
+      }
+      const length = Math.max(0, end - start + 1);
+      const headers = {
+        ...common,
+        'content-length': String(length),
+        ...(partial ? { 'content-range': `bytes ${start}-${end}/${fileSize}` } : {}),
+      };
+      if (method === 'HEAD') {
+        return new Response(null, { status: 200, headers: { ...common, 'content-length': String(fileSize) } });
+      }
+      if (length === 0) return new Response(null, { status: partial ? 206 : 200, headers });
+      const nodeStream = fs.createReadStream(target, { start, end });
+      return new Response(Readable.toWeb(nodeStream), { status: partial ? 206 : 200, headers });
     } catch (error) {
       return new Response(String(error.message || 'error'), { status: 500 });
     }
@@ -11447,13 +11613,16 @@ function installIpc() {
   installCodexIpc({ getStore: () => store, readHoyolabStore, pickHoyolabAccount });
   // 原神成就自动读取（YaeAchievement.exe → UIAF），不改其它模块
   installYaeIpc({ userData: () => app.getPath('userData'), getStore: () => store, writeLog: writeLaunchLog });
+  // 星铁成就清单：achv:meta（公开资料表，只读缓存）+ 米游社星铁「成就攻略」同步
+  installAchievementsIpc({ userData: () => app.getPath('userData'), readHoyolabStore, pickHoyolabAccount });
   installThemePackIpc({ pushState, getStore: () => store, userData: () => app.getPath('userData') });
   installDownloadsIpc({ ensureDownloadsDir, safeFileName, uniquePath, pushState, getDownloads: () => downloads });
   /* 白银之城安装包：复用同一套下载队列（续传 / 限速 / 任务面板都在 downloads 里） */
   installSilverIpc({ ensureDownloadsDir, safeFileName, uniquePath, pushState, getDownloads: () => downloads });
-  installPluginIpc({ dialog, win, getPluginRoot: () => pluginRoot() });
   installUpdateIpc({ performUpdateCheck, readSystemProxy, probeProxy, startUpdate, dialog, win, updateBackupInfo, updateTempBase, describeRunningProcesses, setQuitting: (v) => { quitting = Boolean(v); }, getStore: () => store });
   installDialogIpc({ win });
+  installMiniBrowserIpc({ app });
+  installCompassIpc({ app });
   installBackgroundIpc({ getOfficialSyncState: () => officialSyncState });
   installInstallIpc({ fetchLatestForChannel, shell });
   installArknightsIpc({ targetExists, send, pushState, ARKNIGHTS_CN_CHANNELS, updateEndfieldGame, externalLinkSources, endfieldPackWritableRoot, ARKNIGHTS_OFFICIAL_PROFILE, ARKNIGHTS_BILIBILI_PROFILE, verifyArknightsSource, updateEndfieldProfile, refreshPackChannels, getStore: () => store, getRunning: () => running, invalidateRuntimesAfterUpdate });
@@ -12814,17 +12983,27 @@ globalThis.__hxlNeteaseWarmup = () => startNeteaseService(normalizeNeteaseBase()
       const exe = path.join(root, 'SilverPalaceClient.exe');
       return targetExists(exe) ? exe : '';
     };
+    /*
+     * 2026-12-23：官服 ↔ B服 互为源。
+     * 以前这里把 VelaRuntimes 下的目录一律排除当源，结果只有真身安装目录能当源：
+     * 已经生成为运行时的 B服 不能给官服当源，官服运行时也不能再给 B服当源。
+     * 现在允许 official / bilibili 的服务器根（含 VelaRuntimes 下的运行时）互为源。
+     * 国际服用户明确说了不做硬链接，不参与（既不当源也不当目标）。
+     */
+    if (!['official', 'bilibili'].includes(channel)) {
+      throw new Error('国际服不做硬链接互源，请直接使用国际服自己的安装目录。');
+    }
     const candidates = (game.servers || []).filter(
       (item) =>
         item.id !== server.id &&
         String(item.channel || '') !== channel &&
+        ['official', 'bilibili'].includes(String(item.channel || '')) &&
         item.root &&
-        !String(item.root).includes('VelaRuntimes') &&
         exeAt(item.root)
     );
     if (!candidates.length) {
       throw new Error(
-        '还没有另一个白银之城渠道的安装目录可以当源。请先装一个别的渠道（官服 / B服 / 国际服 都行），或在服务器管理里把已装的客户端指到对应那一行，再回来生成。'
+        '还没有另一个白银之城渠道的安装目录可以当源。请先装一个别的渠道（官服或 B服），或在服务器管理里把已装的客户端指到对应那一行，再回来生成。'
       );
     }
     /* 官服优先当源：内容最全，复用率最高 */
@@ -12841,11 +13020,32 @@ globalThis.__hxlNeteaseWarmup = () => startNeteaseService(normalizeNeteaseBase()
     if (!runtime.sameDrive) {
       throw new Error(`运行时目录必须和源客户端在同一个磁盘（${runtime.baseDrive}），请在设置里修改「运行时目录」`);
     }
+    /*
+     * 同盘的 official / bilibili 候选都作为源：syncRuntimeTree 会逐个源尝试，
+     * 取第一个内容（大小 + MD5）与目标渠道官方清单一致的文件来硬链接。
+     * 硬链接只能在同一磁盘内建；不同盘的候选不能放进 sourceRoots —— 跨盘 link 失败
+     * 会被记成 failed 而不是回退下载，所以这里按盘过滤，绝不把跨盘源交给它。
+     */
+    const driveOf = (v) => path.parse(path.resolve(String(v || ''))).root.toLowerCase();
+    const targetDrive = driveOf(runtime.target);
+    const sameDriveCandidates = candidates.filter((item) => driveOf(item.root) === targetDrive);
+    const sourceRoots = [];
+    const sourceNames = [];
+    for (const item of sameDriveCandidates) {
+      const r = path.resolve(String(item.root || ''));
+      if (sourceRoots.some((x) => x.toLowerCase() === r.toLowerCase())) continue;
+      sourceRoots.push(r);
+      sourceNames.push(item.name || item.channel || '另一个渠道');
+    }
+    if (!sourceRoots.length) sourceRoots.push(path.resolve(baseRoot));
+    const sourceLabel = sourceNames.map((n) => `「${n}」`).join('、') || `「${baseName}」`;
     const normDir = (v) => path.resolve(String(v || '')).replace(/[\\/]+$/, '').toLowerCase();
-    const a = normDir(baseRoot);
     const b = normDir(runtime.target);
-    if (a === b || a.startsWith(b + path.sep) || b.startsWith(a + path.sep)) {
-      throw new Error('运行时目录不能和源客户端是同一个目录，也不能互相嵌套，请换个「运行时目录」再试');
+    for (const srcRoot of sourceRoots) {
+      const a = normDir(srcRoot);
+      if (a === b || a.startsWith(b + path.sep) || b.startsWith(a + path.sep)) {
+        throw new Error('运行时目录不能和源客户端是同一个目录，也不能互相嵌套，请换个「运行时目录」再试');
+      }
     }
 
     const buildSame = String(baseSnap.build) === String(targetSnap.build);
@@ -12862,7 +13062,16 @@ globalThis.__hxlNeteaseWarmup = () => startNeteaseService(normalizeNeteaseBase()
 
     /* ── 估算分支：只读，不动任何文件 ── */
     if (input?.estimate) {
-      const space = await estimateRuntimeSpace(baseRoot, runtime.target);
+      /* 多源：每个可互源的目录都估一遍，可复用字节合计（只读，不动文件） */
+      const space = { drive: '', freeBytes: 0, baseBytes: 0, baseFiles: 0, partial: false };
+      for (const srcRoot of sourceRoots) {
+        const one = await estimateRuntimeSpace(srcRoot, runtime.target);
+        space.drive = one.drive || space.drive;
+        space.freeBytes = one.freeBytes || space.freeBytes;
+        space.baseBytes += Number(one.baseBytes) || 0;
+        space.baseFiles += Number(one.baseFiles) || 0;
+        space.partial = Boolean(space.partial || one.partial);
+      }
       return {
         ok: true,
         estimate: true,
@@ -12873,10 +13082,12 @@ globalThis.__hxlNeteaseWarmup = () => startNeteaseService(normalizeNeteaseBase()
         copyFiles: 0,
         partial: space.partial,
         targetRoot: runtime.target,
-        baseName,
+        baseName: sourceNames.join('、') || baseName,
         sourceChannel: baseSnap.channel,
         sourceBuild: baseSnap.build,
         targetBuild: targetSnap.build,
+        sourceNames,
+        sources: sourceRoots.length,
         canGenerate: true,
         crossBuild: !buildSame,
         reason: crossBuildNote,
@@ -12890,7 +13101,7 @@ globalThis.__hxlNeteaseWarmup = () => startNeteaseService(normalizeNeteaseBase()
     beginBackgroundTask();
     try {
       const emit = (progress) => sendProgress('sophon:progress', jobId, progress);
-      emit({ phase: 'start', processed: 0, total: 0, current: `正在以「${baseName}」为源生成…` });
+      emit({ phase: 'start', processed: 0, total: 0, current: `正在以${sourceLabel}为源生成…` });
 
       if (crossBuildNote) {
         writeLaunchLog(`[silver] ${crossBuildNote}，目标 ${runtime.target}`);
@@ -12902,7 +13113,7 @@ globalThis.__hxlNeteaseWarmup = () => startNeteaseService(normalizeNeteaseBase()
        */
       {
         const hardlinkGuard = require('./hardlink-guard');
-        hardlinkGuard.assertNoGameRunning([baseRoot, runtime.target], '生成白银之城运行时');
+        hardlinkGuard.assertNoGameRunning([...sourceRoots, runtime.target], '生成白银之城运行时');
         if (launching.has(game.id)) {
           throw new Error('这个游戏正在启动中，请等它启动完成或先关闭，再生成硬链接运行时。');
         }
@@ -12913,7 +13124,7 @@ globalThis.__hxlNeteaseWarmup = () => startNeteaseService(normalizeNeteaseBase()
 
       /*
        * 逐文件对齐：目标渠道官方清单是唯一真值。
-       *   · 清单内同内容文件 → 优先从 baseRoot 硬链接（不重复占盘）；
+       *   · 清单内同内容文件 → 优先从同盘各源（official / bilibili）硬链接（不重复占盘）；
        *   · 差异/缺失 → 走目标渠道官方 CDN 下载（带 md5 校验与备份替换）；
        *   · 清单外文件 → 移入备份目录并写备份清单；Saved 等可写目录受保护不删除。
        */
@@ -12929,7 +13140,7 @@ globalThis.__hxlNeteaseWarmup = () => startNeteaseService(normalizeNeteaseBase()
         syncResult = await runtimeSync.syncRuntimeTree({
           runtimeRoot: runtime.target,
           manifest,
-          sourceRoots: [baseRoot],
+          sourceRoots,
           downloadFile: (entry, tempPath) => silverPackages.downloadOne(entry, tempPath, {
             nodes: targetSnap.cdnNodes,
             timeout: 120000,
@@ -13645,10 +13856,37 @@ globalThis.__hxlNeteaseWarmup = () => startNeteaseService(normalizeNeteaseBase()
         md5: String(file.full_md5 || '').toLowerCase(),
         url: file.url,
       })).filter((item) => item.rel);
+      /*
+       * 2026-12-23：官服 ↔ B服 互为源（自动同步这条也一样）。
+       * 单源只认 runtimeSourceRootOf 给的那个（通常是 originalRoot），现在把同盘的
+       * official / bilibili 服务器目录都收进来；跨盘不放进去（硬链接跨盘会失败）。
+       */
+      const driveOfAuto = (v) => path.parse(path.resolve(String(v || ''))).root.toLowerCase();
+      const runtimeDrive = driveOfAuto(runtimeDir);
+      const autoSources = [];
+      const allowedAuto = ['official', 'bilibili'].includes(channel);
+      if (allowedAuto) {
+        const candidatesAuto = [sourceRoot];
+        for (const s of game.servers || []) {
+          if (s.channel !== channel && allowedAuto && ['official', 'bilibili'].includes(String(s.channel || '')) && s.root) candidatesAuto.push(s.root);
+        }
+        for (const candidate of candidatesAuto) {
+          const r = String(candidate || '').trim();
+          if (!r) continue;
+          if (driveOfAuto(r) !== runtimeDrive) continue;
+          if (path.resolve(r).toLowerCase() === path.resolve(runtimeDir).toLowerCase()) continue;
+          if (!fs.existsSync(r)) continue;
+          if (autoSources.some((x) => x.toLowerCase() === path.resolve(r).toLowerCase())) continue;
+          autoSources.push(path.resolve(r));
+        }
+      }
+      if (!autoSources.length && sourceRoot) autoSources.push(sourceRoot);
+      /* 2026-12-23 修正：国际服不做硬链接，自动同步也不允许把官服/B服当源链过去 */
+      if (!allowedAuto) autoSources.length = 0;
       synced = await runtimeSync.syncRuntimeTree({
         runtimeRoot: runtimeDir,
         manifest,
-        sourceRoots: sourceRoot ? [sourceRoot] : [],
+        sourceRoots: autoSources,
         downloadFile: (entry, tempPath, ctx = {}) => silverPackages.downloadOne(entry, tempPath, {
           nodes: silverPackages.snapshotOf(channel || 'official').cdnNodes,
           /* 透传取消信号，让自动同步可以中断白银下载（审计 B5） */
@@ -15777,6 +16015,7 @@ app.whenReady().then(async () => {
   setTimeout(refreshGpuStatus, 2500);
   setTimeout(refreshGpuStatus, 9000);
   startNoticeAutoSync();
+  startGameEvents();
   setTimeout(checkEndfieldUpdateNotice, 8000);
   setTimeout(checkArknightsUpdateNotice, 11000);
   setTimeout(async () => {
@@ -15872,6 +16111,7 @@ app.on('second-instance', showWindow);
 
 app.on('before-quit', () => {
   quitting = true;
+  try { if (gameEventsBridge) gameEventsBridge.stop(); } catch (err) {}
   try {
     killNeteaseService();
   } catch {

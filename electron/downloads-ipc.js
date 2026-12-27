@@ -3,7 +3,6 @@
 const { ipcMain, app, shell } = require('electron');
 const path = require('node:path');
 const gameFeatures = require('./game-features');
-const pluginHost = require('./plugin-host');
 const fsp = require('node:fs/promises');
 const fs = require('node:fs');
 
@@ -96,18 +95,6 @@ function installDownloadsIpc(ctx) {
      * 从没装过（比如只装了示例插件没要说明），所以找不到就退回打开插件目录，
      * 至少让用户看见 .hxl 文件长什么样，别弹一个「文件不存在」的死路。
      */
-    ipcMain.handle('plugin:open-doc', async () => {
-      const dir = pluginHost.pluginsDir(app.getPath('userData'));
-      await fsp.mkdir(dir, { recursive: true });
-      const doc = path.join(dir, 'README.md');
-      const exists = await fsp
-        .access(doc)
-        .then(() => true)
-        .catch(() => false);
-      const target = exists ? doc : dir;
-      const reason = await shell.openPath(target);
-      return { ok: !reason, path: target, error: reason || '' };
-    });
 }
 
 module.exports = { installDownloadsIpc };

@@ -114,6 +114,9 @@ function installSettingsIpc(ctx) {
         'musicCacheLimitMB',
         // 界面皮肤（2026-11-18）：不在白名单里会被快照回推抹掉
         'skin',
+        // 界面风格与首页布局（2026-12-25 并入 Win11 Fluent 风格与紧凑仪表盘开关）
+        'uiStyle',
+        'homeLayout',
         // 主题包（2026-11-20）：id + 这个包自带的配色（由 theme-pack-ipc 写入）
         'themePack',
         'themePackColors',
@@ -136,8 +139,16 @@ function installSettingsIpc(ctx) {
           // 纯白已下线：老配置里的 white 落回浅色
           else if (patch.theme === 'white') settings.theme = 'light';
         } else if (key === 'skin') {
-          if (['classic', 'midnight', 'sakura', 'frost', 'amber', 'ocean', 'sunset', 'forest', 'mono', 'golden', 'arctic', 'rose', 'tech', 'garden', 'galaxy'].includes(patch.skin)) {
+          if (['classic', 'fluent', 'midnight', 'sakura', 'frost', 'amber', 'ocean', 'sunset', 'forest', 'mono', 'golden', 'arctic', 'rose', 'tech', 'garden', 'galaxy'].includes(patch.skin)) {
             settings.skin = patch.skin;
+          }
+        } else if (key === 'uiStyle') {
+          if (['glass', 'fluent'].includes(patch.uiStyle)) {
+            settings.uiStyle = patch.uiStyle;
+          }
+        } else if (key === 'homeLayout') {
+          if (['default', 'compact'].includes(patch.homeLayout)) {
+            settings.homeLayout = patch.homeLayout;
           }
         } else if (key === 'themePack') {
           // 只做形状校验（合法 id / builtin），「包到底存不存在」由 theme-pack-ipc 判定：
@@ -231,7 +242,7 @@ function installSettingsIpc(ctx) {
           if (!Array.isArray(next.favorites)) next.favorites = [];
           settings.codex = next;
         } else if (key === 'accent') {
-          if (['spark', 'gold', 'sakura', 'cyan', 'rose', 'jade', 'violet', 'amber'].includes(patch.accent)) {
+          if (['spark', 'winblue', 'gold', 'sakura', 'cyan', 'rose', 'jade', 'violet', 'amber'].includes(patch.accent)) {
             settings.accent = patch.accent;
           }
         } else if (key === 'sidebarCollapsed') {
@@ -361,14 +372,14 @@ function installSettingsIpc(ctx) {
             const base = path.basename(raw);
             // ef- 前缀是官方背景同步下来的（backgrounds/official/），custom- 是本地导入的
             if (
-              /^(ef-[a-z]+[a-f0-9]{6}\.(png|jpe?g|webp)|custom-[0-9a-f-]{36}\.(png|jpe?g|webp|gif))$/i.test(base)
+              /^(ef-[a-z]+[a-f0-9]{6}\.(png|jpe?g|webp)|custom-[0-9a-f-]{36}\.(png|jpe?g|webp|gif|mp4|webm))$/i.test(base)
             ) {
               settings.customBackground = `backgrounds/${base}`;
             }
           }
         } else if (key === 'uiOpacity') {
           const value = Number(patch.uiOpacity);
-          if (Number.isFinite(value)) settings.uiOpacity = Math.max(40, Math.min(100, Math.round(value)));
+          if (Number.isFinite(value)) settings.uiOpacity = Math.max(0, Math.min(100, Math.round(value)));
         } else if (key === 'backgroundOpacity') {
           const value = Number(patch.backgroundOpacity);
           if (Number.isFinite(value)) settings.backgroundOpacity = Math.max(0, Math.min(100, Math.round(value)));

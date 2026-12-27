@@ -27,6 +27,7 @@ const path = require('node:path');
 const fsp = require('node:fs/promises');
 
 const { httpFetch } = require('./http-fetch');
+const zlib = require('node:zlib');
 
 /*
  * 胡桃 Snap.Metadata 角色补丁（DGP-Studio/Snap.Metadata, Genshin/CHS/Avatar）。
@@ -623,7 +624,7 @@ async function giDetail(id) {
     weaponType: GI_WEAPON[d.weaponType] || base.weaponType || '',
     weaponTypeRaw: String(d.weaponType || base.weaponTypeRaw || ''),
     icon: String(d.icon || base.icon || ''),
-    region: String(d.region || base.region || ''),
+    region: ({ MONDSTADT: '蒙德', LIYUE: '璃月', INAZUMA: '稻妻', SUMERU: '须弥', FONTAINE: '枫丹', NATLAN: '纳塔', SNEZHNAYA: '至冬', NODKRAI: '挪德卡莱', MAINCOOP: '异界' }[String(d.region || base.region || '').toUpperCase()] || String(d.region || base.region || '')),
     title: String((d.fetter && d.fetter.title) || ''),
     desc: stripRichText((d.fetter && d.fetter.detail) || ''),
     /*
@@ -636,6 +637,12 @@ async function giDetail(id) {
     constellationName: String((d.fetter && d.fetter.constellation) || ''),
     native: String((d.fetter && d.fetter.native) || ''),
     cv: String((d.fetter && d.fetter.cv && d.fetter.cv.CHS) || ''),
+    cvJp: String((d.fetter && d.fetter.cv && d.fetter.cv.JP) || ''),
+    birthday: (() => {
+      const b = d.birthday;
+      const pair = Array.isArray(b) ? b : String(b || '').split(/[,/\-]/).map((x) => Number(x));
+      return pair.length >= 2 && pair[0] > 0 && pair[1] > 0 ? `${pair[0]}月${pair[1]}日` : '';
+    })(),
     skills,
     constellations,
     materials,
@@ -879,18 +886,93 @@ async function hsrIndex() {
   return chars;
 }
 
+/**
+ * 星铁技能描述里的占位符填充（2026-12-23）。
+ *   #N[i]   → params[level-1][N-1] × 100 取整
+ *   #N[f1]  → params[level-1][N-1] × 100 保留 1 位小数
+ * level 缺省取 params.length（满级）。取不到参数时保留占位符原样（不编数值）。
+ */
+function hsrSkillDesc(text, params, level) {
+  const rows = Array.isArray(params) ? params : null;
+  if (!rows || !rows.length) return String(text || '');
+  const idx = Math.max(0, Math.min(rows.length - 1, (Number(level) || rows.length) - 1));
+  const row = Array.isArray(rows[idx]) ? rows[idx] : [];
+  return String(text || '').replace(/#(\d+)\[([a-z])(\d*)\]/gi, (m, n, kind, prec) => {
+    const v = Number(row[Number(n) - 1]);
+    if (!Number.isFinite(v)) return m;
+    if (kind.toLowerCase() === 'f') return (v * 100).toFixed(Number(prec) || 0);
+    return String(Math.round(v * 100));
+  });
+}
+
+const HSR_WIKI_API = 'https://wiki.biligame.com/sr/api.php';
+const hsrWikiMemo = new Map();
+async function hsrWikiProfile(charName) {
+  const title = String(charName || '').trim().replace(/[•・]/g, '·');
+  if (!title) return null;
+  if (hsrWikiMemo.has(title)) return hsrWikiMemo.get(title);
+  try {
+    const url = `${HSR_WIKI_API}?action=query&prop=revisions&rvslots=main&rvprop=content&format=json&formatversion=2&redirects=1&titles=${encodeURIComponent(title)}`;
+    const json = await fetchJson(url, { timeout: 8000 });
+    const page = json && json.query && Array.isArray(json.query.pages) ? json.query.pages[0] : null;
+    const rev = page && !page.missing && Array.isArray(page.revisions) ? page.revisions[0] : null;
+    const wt = rev && rev.slots && rev.slots.main ? String(rev.slots.main.content || '') : '';
+    if (!wt) return null;
+    const headTpl = zzzTemplates(wt).find((t) => zzzTplName(t.inner) === '角色图鉴');
+    if (!headTpl) return null;
+    const p = zzzParseTemplate(headTpl.inner).named;
+    const clean = (v) => zzzPlain(String(v || '').replace(/<br\s*\/?>/gi, '\n').replace(/\{\{#info:[^}]*\}\}/g, ''), title).trim();
+    const g = (k) => clean(p[k] || '');
+    const facts = [];
+    const add = (k, v) => { if (v) facts.push([k, v]); };
+    add('全名', g('全名'));
+    add('外文名', g('外文名'));
+    add('阵营', g('阵营') || g('派系'));
+    add('出身', g('出身'));
+    add('职业', g('职业'));
+    add('种族', g('种族'));
+    add('性别', g('性别'));
+    add('体型', g('体型'));
+    add('实装版本', g('实装版本'));
+    add('实装日期', g('实装日期'));
+    add('中文CV', g('中文CV') || g('汉语CV'));
+    add('日文CV', g('日文CV') || g('日语CV'));
+    add('短信签名', g('短信签名'));
+    const intro = g('介绍');
+    const detail = g('角色详细');
+    const desc = [intro, detail && detail !== intro ? detail : ''].filter(Boolean).join('\n\n') || g('角色定位');
+    const out = {
+      facts,
+      title: g('称号'),
+      native: g('阵营') || g('派系'),
+      cv: g('中文CV') || g('汉语CV'),
+      cvJp: g('日文CV') || g('日语CV'),
+      releaseDate: g('实装日期'),
+      quote: g('卷首语'),
+      desc,
+    };
+    hsrWikiMemo.set(title, out);
+    return out;
+  } catch {
+    return null;
+  }
+}
+
 async function hsrDetail(id) {
   /*
    * 星铁的详情分散在三个文件里（技能 806 / 命座 654 / 技能树 1990）。
    * 三份都要分两次请求是浪费，但全量拉一次约 1.5MB 又太重 ——
    * 折中：**按需拉，且模块内缓存**（一次会话只拉一次全量，之后本地查）。
    */
-  const [skillsAll, ranksAll] = await Promise.all([
+  const [skillsAll, ranksAll, idx] = await Promise.all([
     hsrCached('character_skills'),
     hsrCached('character_ranks'),
+    hsrCached('characters'),
   ]);
-  const idx = await hsrCached('characters');
   const ch = (idx || {})[String(id)] || {};
+  const base = (await hsrIndex()).find((c) => c.id === String(id)) || {};
+  const charName = String(ch.name || base.name || '');
+  const wiki = await hsrWikiProfile(charName);
 
   const skills = (ch.skills || [])
     .map((sid) => (skillsAll || {})[String(sid)])
@@ -898,7 +980,8 @@ async function hsrDetail(id) {
     .map((s) => ({
       id: String(s.id || ''),
       name: String(s.name),
-      desc: stripRichText(s.desc || s.simple_desc || ''),
+      // 2026-12-23：星铁技能原文是 #N[i]/#N[f1] 占位符，按满级 params 填成真实数值
+      desc: hsrSkillDesc(stripRichText(s.desc || s.simple_desc || ''), s.params, Number(s.max_level) || 0),
       /* ★ 之前写死空串 → 详情页技能图标全空。数据里本来就有 icon。 */
       icon: String(s.icon || ''),
       typeText: String(s.type_text || ''),
@@ -918,18 +1001,26 @@ async function hsrDetail(id) {
     })
     .filter(Boolean);
 
-  const base = (await hsrIndex()).find((c) => c.id === String(id)) || {};
-
   return {
     ...base,
     key: `starrail:${id}`,
     id: String(id),
-    name: String(ch.name || base.name || ''),
+    name: charName,
     rarity: Number(ch.rarity) || base.rarity || 0,
     element: ELEMENT_ZH[ch.element] || base.element || '',
     elementRaw: String(ch.element || base.elementRaw || ''),
     weaponType: HSR_PATH[ch.path] || base.weaponType || '',
     weaponTypeRaw: String(ch.path || base.weaponTypeRaw || ''),
+    maxSp: Number(ch.max_sp) || 0,
+    tag: String(ch.tag || ''),
+    title: (wiki && wiki.title) || '',
+    native: (wiki && wiki.native) || '',
+    cv: (wiki && wiki.cv) || '',
+    cvJp: (wiki && wiki.cvJp) || '',
+    releaseDate: (wiki && wiki.releaseDate) || '',
+    quote: (wiki && wiki.quote) || '',
+    desc: (wiki && wiki.desc) || '',
+    facts: (wiki && Array.isArray(wiki.facts)) ? wiki.facts : [],
     icon: String(ch.icon || base.icon || ''),
     skills,
     constellations,
@@ -1014,6 +1105,24 @@ async function hsrRelicSets() {
   return hsrRelicMemo;
 }
 let hsrRelicMemo = null;
+
+let hsrPromoMemo = null;
+async function hsrPromotions() {
+  if (hsrPromoMemo) return hsrPromoMemo;
+  const base = await hsrBase();
+  const raw = await cachedJson('hsr-char-promotions', `${base}/character_promotions.json`);
+  hsrPromoMemo = raw || {};
+  return hsrPromoMemo;
+}
+
+let hsrItemsMemo = null;
+async function hsrItems() {
+  if (hsrItemsMemo) return hsrItemsMemo;
+  const base = await hsrBase();
+  const raw = await cachedJson('hsr-items', `${base}/items.json`);
+  hsrItemsMemo = raw || {};
+  return hsrItemsMemo;
+}
 
 /**
  * 光锥的技能效果表（172 条）。
@@ -1691,6 +1800,48 @@ async function hsrGrowth(char) {
     ranks = [];
   }
 
+  /* ── 真实 6 阶突破材料（character_promotions.json + items.json） + 图标字典 ── */
+  const promotions = [];
+  try {
+    const [promoTable, itemsTable] = await Promise.all([hsrPromotions(), hsrItems()]);
+    const cid = String((char && (char.id || char.key)) || '').replace(/^hsr:/, '');
+    const pObj = promoTable && promoTable[cid];
+    const stageLvs = [20, 30, 40, 50, 60, 70];
+    const matStages = (pObj && Array.isArray(pObj.materials)) ? pObj.materials : [];
+    for (let i = 0; i < Math.min(6, matStages.length); i++) {
+      const stageItems = [];
+      for (const m of (Array.isArray(matStages[i]) ? matStages[i] : [])) {
+        if (!m || !m.id) continue;
+        const idStr = String(m.id);
+        const meta = (itemsTable && itemsTable[idStr]) || {};
+        stageItems.push({
+          id: idStr,
+          name: String(meta.name || (idStr === '2' ? '信用点' : `素材 ${idStr}`)),
+          icon: String(meta.icon || `icon/item/${idStr}.png`),
+          rarity: Number(meta.rarity) || 2,
+          num: Number(m.num) || 0,
+        });
+      }
+      promotions.push({ stage: i + 1, lv: stageLvs[i], items: stageItems });
+    }
+  } catch { /* ignore */ }
+
+  const coneIcons = {};
+  try {
+    const allC = Object.values(await hsrLightCones());
+    for (const lc of allC) {
+      if (lc && lc.name && lc.icon) coneIcons[String(lc.name).trim()] = String(lc.icon);
+    }
+  } catch { /* ignore */ }
+
+  const relicIcons = {};
+  try {
+    const allR = Object.values(await hsrRelicSets());
+    for (const rs of allR) {
+      if (rs && rs.name && rs.icon) relicIcons[String(rs.name).trim()] = String(rs.icon);
+    }
+  } catch { /* ignore */ }
+
   return {
     path: pathZh,
     lightCones: cones,
@@ -1699,6 +1850,9 @@ async function hsrGrowth(char) {
     skillOrder: order,
     keyRanks: ranks.filter((r) => r.isKey),
     ranks,
+    promotions,
+    coneIcons,
+    relicIcons,
     /* 攻略站配队（可能为空，前端按有无分别渲染） */
     modes: MODE_TEAMS,
     sheets: MODE_SHEETS,
@@ -1761,24 +1915,28 @@ async function zzzIndex() {
      * 提取出的 `Anbi` 至少是玩家认得的名字（安比）。
      * 仍然标注 nameIsInternal —— 这不是官方中文名，不能让用户以为游戏里就叫 Anbi。
      */
+    const sid = String(id);
+    const wikiName = ZZZ_WIKI_PAGE[sid] || '';
+    const fix = ZZZ_WIKI_FIX[sid] || null;
+    const art = ZZZ_WIKI_ART[sid] || '';
     const codeName = String(it.Name);
     const parts = codeName.split('_');
     const given = parts.length >= 4 ? parts.slice(3).join('_') : '';
     chars.push({
-      key: `zzz:${id}`,
-      id: String(id),
-      name: given || codeName,
-      // 完整内部代号留一份，详情页可以展示（排查/对照用）
+      key: `zzz:${sid}`,
+      id: sid,
+      name: wikiName || given || codeName,
       codeName,
-      nameIsInternal: true,
-      rarity: Number(it.Rarity) || 0,
-      element: ZZZ_ELEMENT[el] || String(el),
+      nameIsInternal: !wikiName,
+      rarity: (fix && fix.r) || Number(it.Rarity) || 0,
+      element: (fix && fix.e) || ZZZ_ELEMENT[el] || String(el),
       elementRaw: String(el),
-      weaponType: ZZZ_PROFESSION[it.ProfessionType] || String(it.ProfessionType || ''),
+      weaponType: (fix && fix.w) || ZZZ_PROFESSION[it.ProfessionType] || String(it.ProfessionType || ''),
       weaponTypeRaw: String(it.ProfessionType || ''),
       icon: String(it.CircleIcon || it.Image || ''),
       image: String(it.Image || ''),
-      splash: String(it.Image || ''),
+      splash: art || String(it.Image || ''),
+      portrait: art,
     });
   }
   chars.sort((a, b) => b.rarity - a.rarity || Number(a.id) - Number(b.id));
@@ -1786,6 +1944,2577 @@ async function zzzIndex() {
 }
 
 /* ------------------------------------------------------------------ */
+/* 明日方舟（公开数据表：Kengxxiao/ArknightsGameData）                 */
+/* ------------------------------------------------------------------ */
+
+const AK_DATA_BASES = [
+  'https://cdn.jsdelivr.net/gh/Kengxxiao/ArknightsGameData@master/zh_CN/gamedata/excel/',
+  'https://raw.githubusercontent.com/Kengxxiao/ArknightsGameData/master/zh_CN/gamedata/excel/',
+];
+const AK_RES_BASE = 'https://raw.githubusercontent.com/yuanyan3060/ArknightsGameResource/main/';
+/* 图片走 wsrv.nl 代理（raw.githubusercontent 国内直连常挂起）：akImg('avatar/char_x.png', 180)。 */
+const AK_IMG_HOST = 'https://wsrv.nl/?url=raw.githubusercontent.com/yuanyan3060/ArknightsGameResource/main/';
+function akImg(rel, width) {
+  return AK_IMG_HOST + rel + (width ? '&w=' + width : '');
+}
+/* 高清立绘：4★及以上用精二皮肤图（_2b），1~3★用精一（_1b）；统一经 wsrv 缩到 600 宽。 */
+function akSkin(id, rarity) {
+  const clean = String(id || '').trim();
+  if (!clean) return '';
+  const suffix = Number(rarity) >= 4 ? '_2b' : '_1b';
+  return akImg('skin/' + clean + suffix + '.png', 600);
+}
+const AK_PROF_CN = {
+  WARRIOR: '近卫', SNIPER: '狙击', CASTER: '术师', SUPPORT: '辅助',
+  TANK: '重装', SPECIAL: '特种', PIONEER: '先锋', MEDIC: '医疗',
+};
+const AK_NATION_CN = {
+  rhodes: '罗德岛', kazimierz: '卡西米尔', laterano: '拉特兰', columbia: '哥伦比亚',
+  victoria: '维多利亚', sami: '萨米', bolivar: '玻利瓦尔', leithanien: '莱塔尼亚',
+  iberia: '伊比利亚', siracusa: '叙拉古', higashi: '东国', sargon: '萨尔贡',
+  kjerag: '谢拉格', ursus: '乌萨斯', minos: '米诺斯', yan: '炎国',
+  lungmen: '龙门', egir: '阿戈尔', rim: '雷姆必拓',
+};
+const AK_SP_TYPE = {
+  INCREASE_WITH_TIME: '自动回复', INCREASE_WHEN_ATTACK: '攻击回复',
+  INCREASE_WHEN_TAKEN_DAMAGE: '受击回复', 8: '被动',
+};
+const AK_SKILL_TYPE = { AUTO: '自动触发', MANUAL: '手动触发', PASSIVE: '被动' };
+
+/* 内存缓存：两张表一次拉齐（索引与详情共用），10 分钟内不再重拉。 */
+let akMemo = null;
+
+async function akFetchTable(file) {
+  let lastErr = null;
+  for (const base of AK_DATA_BASES) {
+    try {
+      return await fetchJson(base + file, { timeout: 30000 });
+    } catch (error) {
+      lastErr = error;
+    }
+  }
+  throw lastErr || new Error('明日方舟公开数据表加载失败');
+}
+
+function akEnsure() {
+  if (akMemo && akMemo.at && Date.now() - akMemo.at < 10 * 60 * 1000) return akMemo;
+  const m = { at: 0 };
+  m.charsP = akFetchTable('character_table.json').then((t) => { m.chars = t; return t; });
+  m.skillsP = akFetchTable('skill_table.json').then((t) => { m.skills = t; return t; });
+  m.ready = Promise.all([m.charsP, m.skillsP]).then(() => { m.at = Date.now(); return m; });
+  m.ready.catch(() => { if (akMemo === m) akMemo = null; });
+  akMemo = m;
+  return m;
+}
+
+function akRarityOf(ch) {
+  const m = /TIER_(\d+)/.exec(String((ch && ch.rarity) || ''));
+  return m ? Number(m[1]) : 0;
+}
+
+function akIsOperator(ch) {
+  if (!ch || typeof ch !== 'object') return false;
+  if (ch.profession === 'TRAP' || ch.profession === 'TOKEN') return false;
+  if (ch.isNotObtainable) return false;
+  return Boolean(ch.name);
+}
+
+/*
+ * 技能 / 天赋描述里的占位符：{key} 或 {key:0%}。
+ * blackboard 给 key→value；格式串里带 % 就按百分比（0.05 → 5%），
+ * 带 0.0 就保留一位小数。找不到 key 的极少数占位符留空，不留一串花括号。
+ */
+function akRenderDesc(text, blackboard) {
+  const bb = new Map((Array.isArray(blackboard) ? blackboard : []).map((x) => [String(x && x.key), x]));
+  const out = String(text || '').replace(/\{([^{}]+)\}/g, (whole, body) => {
+    const idx = body.lastIndexOf(':');
+    const key = idx > 0 ? body.slice(0, idx) : body;
+    const fmt = idx > 0 ? body.slice(idx + 1) : '';
+    let hit = bb.get(key) || bb.get(key.replace(/^[-+]/, ''));
+    if (!hit) {
+      const short = key.split('.').pop();
+      if (short) hit = bb.get(short) || bb.get(short.replace(/^@/, ''));
+    }
+    if (!hit) return '';
+    let v = hit.value;
+    if (typeof hit.valueStr === 'string' && hit.valueStr.trim()) {
+      const s = hit.valueStr.trim();
+      if (!fmt.includes('%')) return s;
+    }
+    if (typeof v !== 'number' || !Number.isFinite(v)) return String(v == null ? '' : v);
+    const dec = /\d*\.(0+)/.exec(fmt);
+    const digits = dec ? dec[1].length : 0;
+    if (fmt.includes('%')) return (v * 100).toFixed(digits) + '%';
+    if (dec) return v.toFixed(digits);
+    return String(Math.round(v * 100) / 100);
+  });
+  return stripRichText(out);
+}
+
+/* 图鉴索引：441 名可获取干员（公开表 1443 条里去掉 TRAP / TOKEN 与不可获得的预备干员）。 */
+async function akIndex() {
+  const m = akEnsure();
+  await m.ready;
+  const chars = [];
+  const table = m.chars || {};
+  for (const id of Object.keys(table)) {
+    const ch = table[id];
+    if (!akIsOperator(ch)) continue;
+    const rarity = akRarityOf(ch);
+    chars.push({
+      key: 'arknights:' + id,
+      id,
+      name: String(ch.name || id),
+      rarity,
+      element: AK_PROF_CN[ch.profession] || ch.profession || '',
+      elementRaw: String(ch.profession || ''),
+      weaponType: ch.position === 'RANGED' ? '远程位' : ch.position === 'MELEE' ? '近战位' : '',
+      weaponTypeRaw: String(ch.position || ''),
+      honor: String(ch.appellation || ''),
+      icon: akImg('avatar/' + id + '.png', 180),
+      splash: akSkin(id, rarity),
+      release: Number(ch.sortIndex) || 0,
+      sortIndex: Number(ch.sortIndex) || 0,
+      tags: Array.isArray(ch.tagList) ? ch.tagList.slice() : [],
+    });
+  }
+  chars.sort((a, b) => b.rarity - a.rarity || a.release - b.release);
+  return chars;
+}
+
+/* 干员详情：基础白值（精二满级）、特性、天赋、满级技能、潜能。 */
+async function akDetail(id) {
+  const m = akEnsure();
+  await m.ready;
+  const table = m.chars || {};
+  const ch = table[id];
+  if (!ch || !akIsOperator(ch)) throw new Error('找不到这个干员：' + id);
+  const skillTable = m.skills || {};
+  const skills = [];
+  for (const s of Array.isArray(ch.skills) ? ch.skills : []) {
+    const sk = skillTable[s.skillId] || {};
+    const levels = Array.isArray(sk.levels) ? sk.levels : [];
+    const lv = levels[levels.length - 1] || {};
+    const sp = lv.spData || {};
+    const metaParts = [];
+    const types = [];
+    if (AK_SP_TYPE[sp.spType]) types.push(AK_SP_TYPE[sp.spType]);
+    if (AK_SKILL_TYPE[lv.skillType]) types.push(AK_SKILL_TYPE[lv.skillType]);
+    if (types.length) metaParts.push(types.join(' · '));
+    if (Number(sp.spCost) > 0) metaParts.push('技力 ' + sp.spCost);
+    if (Number(sp.initSp) > 0) metaParts.push('初始 ' + sp.initSp);
+    if (Number(lv.duration) > 0) metaParts.push('持续 ' + lv.duration + ' 秒');
+    skills.push({
+      id: s.skillId,
+      name: String(lv.name || s.skillId),
+      level: levels.length ? String(levels.length) : '',
+      maxed: levels.length >= 10,
+      desc: akRenderDesc(lv.description, lv.blackboard),
+      meta: metaParts.join(' · '),
+      icon: akImg('skill/skill_icon_' + s.skillId + '.png', 96),
+    });
+  }
+
+  const talents = [];
+  for (const group of Array.isArray(ch.talents) ? ch.talents : []) {
+    const cands = (Array.isArray(group.candidates) ? group.candidates : []).filter((c) => c && !c.isHideTalent);
+    if (!cands.length) continue;
+    const pool = cands.filter((c) => Number(c.requiredPotentialRank || 0) === 0);
+    const base = pool.length ? pool : cands;
+    let pick = null;
+    for (const c of base) {
+      if (c.unlockCondition && c.unlockCondition.phase === 'PHASE_2') { pick = c; break; }
+    }
+    pick = pick || base[0];
+    const cond = pick.unlockCondition || {};
+    talents.push({
+      name: String(pick.name || '天赋'),
+      desc: akRenderDesc(pick.description, pick.blackboard),
+      unlock: cond.phase === 'PHASE_2' ? '精英 2' : cond.phase === 'PHASE_1' ? '精英 1' : '',
+    });
+  }
+
+  let traitText = '';
+  const tr = ch.trait && Array.isArray(ch.trait.candidates) ? ch.trait.candidates[0] : null;
+  if (tr) traitText = akRenderDesc(tr.overrideDescripton || tr.description || '', tr.blackboard);
+  if (!traitText) traitText = akRenderDesc(ch.description || '', []);
+
+  const constellations = (Array.isArray(ch.potentialRanks) ? ch.potentialRanks : []).map((p, i) => ({
+    level: i + 1,
+    name: '潜能 ' + (i + 1),
+    desc: akRenderDesc(p && p.description ? p.description : '', []),
+  }));
+
+  const phases = Array.isArray(ch.phases) ? ch.phases : [];
+  const lastPhase = phases[phases.length - 1] || {};
+  const frames = Array.isArray(lastPhase.attributesKeyFrames) ? lastPhase.attributesKeyFrames : [];
+  const finalFrame = frames[frames.length - 1] || {};
+  const d = finalFrame.data || {};
+  const stats = [
+    ['生命上限', d.maxHp],
+    ['攻击', d.atk],
+    ['防御', d.def],
+    ['法术抗性', d.magicResistance],
+    ['部署费用', d.cost],
+    ['阻挡数', d.blockCnt],
+    ['攻击间隔', d.baseAttackTime],
+    ['攻击速度', d.attackSpeed],
+    ['再部署时间', d.respawnTime],
+  ].filter((r) => r[1] !== undefined && r[1] !== null && r[1] !== '')
+    .map((r) => ({ label: r[0], value: typeof r[1] === 'number' && !Number.isInteger(r[1]) ? Number(r[1].toFixed(2)) : r[1] }));
+  const maxLevel = finalFrame.level ? String(finalFrame.level) : '';
+
+  return {
+    key: 'arknights:' + id,
+    id,
+    name: String(ch.name || id),
+    rarity: akRarityOf(ch),
+    element: AK_PROF_CN[ch.profession] || ch.profession || '',
+    elementRaw: String(ch.profession || ''),
+    weaponType: ch.position === 'RANGED' ? '远程位' : ch.position === 'MELEE' ? '近战位' : '',
+    weaponTypeRaw: String(ch.position || ''),
+    title: (Array.isArray(ch.tagList) ? ch.tagList : []).join(' · '),
+    appellation: String(ch.appellation || ''),
+    nation: AK_NATION_CN[ch.nationId] || ch.nationId || '',
+    nationId: String(ch.nationId || ''),
+    honor: String(ch.appellation || ''),
+    icon: akImg('avatar/' + id + '.png', 180),
+    splash: akSkin(id, akRarityOf(ch)),
+    release: Number(ch.sortIndex) || 0,
+    desc: String(ch.itemDesc || ''),
+    traitText,
+    talents,
+    skills,
+    constellations,
+    stats,
+    maxLevel,
+    materials: [],
+    hasSkills: skills.length > 0,
+    hasCons: constellations.length > 0,
+    hasMaterials: false,
+    hasStats: stats.length > 0,
+    gapNote: '来自公开数据表：技能为满级描述，基础属性为精英化二阶段满级白值（不含信赖与潜能加成）',
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* 明日方舟：终末地（第三方公开资料站 workingyuanyuan/endfield-wiki）    */
+/* ------------------------------------------------------------------ */
+/*
+ * 2026-12-23 接入。只有 36 名已上线干员的社区整理资料：
+ *   · records/operators/<slug>.json —— 名字/星级/职业/属性/武器/白值（JSON）
+ *   · src/content/docs/zh-cn/operators/<slug>.md —— 技能描述/天赋/潜能效果（Markdown）
+ *   · public/art/operators/<slug>.webp —— 卡面立绘（经 wsrv 缩略）
+ * JSON 里没有技能描述、天赋与潜能只有名字，所以两份一起拉；每个 slug 内存缓存 10 分钟
+ * （索引与详情共用，翻回列表再点开不会重复请求）。仓库没有 manifest，slug 表写死在下面。
+ * 拿不到就抛错，由 ipc 层回退旧缓存并标 stale —— 不编造字段。
+ */
+const EF_SLUGS = [
+  'akekuri', 'alesh', 'antal', 'arcane', 'arclight', 'ardelia', 'argent-flow', 'avywenna',
+  'camille', 'catcher', 'chen-qianyu', 'da-pan', 'ember', 'endministrator', 'estella',
+  'fluorite', 'gilberta', 'kay', 'laevatain', 'last-rite', 'lifeng', 'liino', 'mi-fu',
+  'mimino', 'perlica', 'pogranichnik', 'purrchena', 'rossi', 'si', 'snowshine', 'tangtang',
+  'typhoeus', 'wulfgard', 'xaihi', 'yvonne', 'zhuang-fangyi',
+];
+const EF_REPO = 'workingyuanyuan/endfield-wiki';
+const EF_IMG_HOST = 'https://wsrv.nl/?url=raw.githubusercontent.com/' + EF_REPO + '/main/public/art/operators/';
+
+function efImg(slug, width) {
+  const clean = String(slug || '').trim();
+  if (!clean) return '';
+  return EF_IMG_HOST + clean + '.webp' + (width ? '&w=' + width : '');
+}
+
+/** 本地化字段：{en, zh-TW, zh-CN} → 简体优先，其次繁体，再英文。 */
+function efZh(value) {
+  if (value && typeof value === 'object') {
+    return String(value['zh-CN'] || value['zh-TW'] || value.en || '');
+  }
+  return String(value == null ? '' : value);
+}
+
+function efSectionMap(md) {
+  const out = {};
+  let cur = null;
+  for (const ln of String(md || '').split(/\r?\n/)) {
+    const m = /^##\s+(.+?)\s*$/.exec(ln);
+    if (m) {
+      cur = [];
+      out[m[1].trim()] = cur;
+    } else if (cur) {
+      cur.push(ln);
+    }
+  }
+  return out;
+}
+
+/**
+ * 把引用块 `> …` 合并成纯文本。
+ * 行末 `\` 是 Markdown 的硬换行：保留断行（以前拼成一行，前后两句粘在一起）。
+ * `\-`、`\[` 这类 Markdown 转义在纯文本气泡里没有渲染器帮我们解，原本会原样露出反斜杠。
+ */
+function efQuoteText(lines) {
+  const out = [];
+  let buf = null;
+  const efUnesc = (v) => v.replace(/\\([\\`*_{}\[\]()#+\-.!~>|])/g, '$1');
+  const flush = () => {
+    if (buf !== null) {
+      const t = buf.trim();
+      if (t) out.push(t);
+      buf = null;
+    }
+  };
+  for (const raw of lines || []) {
+    const m = /^>\s?(.*)$/.exec(String(raw));
+    if (!m) {
+      flush();
+      continue;
+    }
+    const t = m[1].replace(/\s+$/, '');
+    if (t === '') {
+      flush();
+      continue;
+    }
+    if (t.endsWith('\\')) {
+      buf = (buf === null ? '' : buf) + efUnesc(t.slice(0, -1)) + '\n';
+    } else {
+      buf = (buf === null ? '' : buf) + efUnesc(t);
+      flush();
+    }
+  }
+  flush();
+  return out.join('\n').trim();
+}
+
+function efMarkdownBlocks(lines) {
+  const out = new Map();
+  let cur = null;
+  for (const ln of lines || []) {
+    const h = /^###\s+(.+?)\s*$/.exec(String(ln));
+    if (h) {
+      cur = h[1].trim();
+      out.set(cur, []);
+    } else if (cur !== null) {
+      out.get(cur).push(ln);
+    }
+  }
+  return out;
+}
+
+/** 天赋：同名不同精英化阶段各算一条（md 里 `**精英化·一**` 这样的加粗行是阶段标记）。 */
+function efParseTalents(lines) {
+  const out = [];
+  for (const [name, body] of efMarkdownBlocks(lines)) {
+    let unlock = '';
+    let buf = [];
+    const flush = () => {
+      const desc = efQuoteText(buf);
+      buf = [];
+      if (desc) out.push({ name, unlock, desc });
+      unlock = '';
+    };
+    for (const ln of body) {
+      const s = /^\*\*(.+?)\*\*\s*$/.exec(String(ln).trim());
+      if (s) {
+        flush();
+        unlock = s[1].trim();
+        continue;
+      }
+      buf.push(ln);
+    }
+    flush();
+  }
+  return out;
+}
+
+function efParsePotentials(lines) {
+  const out = [];
+  for (const ln of lines || []) {
+    const m = /^\|\s*(\d+)\s*\|\s*(.+?)\s*\|\s*(.+?)\s*\|\s*$/.exec(String(ln));
+    if (!m) continue;
+    out.push({ level: Number(m[1]), name: m[2].trim(), desc: m[3].trim() });
+  }
+  out.sort((a, b) => a.level - b.level);
+  return out;
+}
+
+/** 「技能数值」表：一行一个数值（等级 1 / 等级 12 两档）。按技能名分组。 */
+function efParseSkillValues(lines) {
+  const out = new Map();
+  for (const ln of lines || []) {
+    const raw = String(ln).trim();
+    if (!raw.startsWith('|')) continue;
+    const cells = raw.replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim());
+    if (cells.length < 4) continue;
+    if (!cells[0] || cells[0] === '技能') continue;
+    if (/^[-:]+$/.test(cells[0])) continue;
+    const label = cells[1];
+    const first = cells[2];
+    const last = cells[3];
+    if (!label) continue;
+    const line = first && last && first !== last ? label + '：' + first + ' → ' + last : label + '：' + (first || last || '—');
+    if (!out.has(cells[0])) out.set(cells[0], []);
+    out.get(cells[0]).push(line);
+  }
+  return out;
+}
+
+const EF_KIND_LABEL = { basic: '普通攻击', battle: '战技', combo: '连携技', ultimate: '终结技' };
+
+function efSkillMeta(sk) {
+  const kind = EF_KIND_LABEL[sk.kind] || '';
+  const cost = Number(sk.cost) || 0;
+  const parts = [];
+  if (cost > 0) parts.push('消耗 ' + cost + (sk.kind === 'ultimate' ? ' 点终结技能量' : ' 点技力'));
+  const cd = Array.isArray(sk.cooldown) ? sk.cooldown : [];
+  const c1 = Number(cd[0]) || 0;
+  const c2 = Number(cd[1]) || 0;
+  if (c1 > 0 || c2 > 0) {
+    parts.push(c1 === c2 ? '冷却 ' + c1 + ' 秒' : '冷却 ' + c1 + ' 秒（Lv.12 时 ' + c2 + ' 秒）');
+  }
+  return { kind, text: parts.join(' · ') };
+}
+
+/** 终末地简介：立绘 + 属性/武器 + 白值 + 技能 + 天赋 + 潜能 + 精英化材料。 */
+function efBuildDetail(rec, md) {
+  const slug = String(rec.slug || '');
+  const name = efZh(rec.name);
+  const sec = efSectionMap(md);
+  const descs = efMarkdownBlocks(sec['技能'] || []);
+  const values = efParseSkillValues(sec['技能数值'] || []);
+  const skills = (Array.isArray(rec.skills) ? rec.skills : []).map((sk) => {
+    const skName = efZh(sk.name);
+    const meta = efSkillMeta(sk);
+    return {
+      id: skName,
+      name: skName,
+      kindLabel: meta.kind,
+      level: '',
+      maxed: false,
+      desc: efQuoteText(descs.get(skName) || []),
+      meta: [meta.kind, meta.text].filter(Boolean).join(' · '),
+      values: values.get(skName) || [],
+      icon: '',
+    };
+  });
+  const talents = efParseTalents(sec['天赋'] || []);
+  const constellations = efParsePotentials(sec['潜能'] || []).map((p) => ({ ...p, icon: '' }));
+
+  const statMap = [['hp', '生命值'], ['atk', '攻击力'], ['str', '力量'], ['agi', '敏捷'], ['int', '智识'], ['will', '意志']];
+  const levels = Object.keys(rec.stats || {}).map(Number).filter(Number.isFinite).sort((a, b) => a - b);
+  const top = levels.length ? rec.stats[String(levels[levels.length - 1])] : null;
+  const stats = top ? statMap.filter(([k]) => top[k] != null).map(([k, label]) => ({ label, value: top[k] })) : [];
+
+  const promotions = (Array.isArray(rec.promotions) ? rec.promotions : []).map((p) => ({
+    stage: Number(p.stage) || 0,
+    name: efZh(p.name),
+    levelCap: Number(p.levelCap) || 0,
+    items: (Array.isArray(p.items) ? p.items : []).map((it) => ({ name: efZh(it.name), count: Number(it.count) || 0 })),
+  }));
+
+  const voice = (rec.voice && rec.voice['zh-CN']) || {};
+  const cv = String(voice.chi || '');
+
+  return {
+    key: 'endfield:' + slug,
+    id: slug,
+    name,
+    rarity: Number(rec.rarity) || 0,
+    element: efZh(rec.element),
+    elementRaw: '',
+    weaponType: efZh(rec.weapon),
+    weaponTypeRaw: '',
+    className: efZh(rec.class),
+    mainAttr: efZh(rec.mainAttr),
+    subAttr: efZh(rec.subAttr),
+    race: efZh(rec.race),
+    title: '',
+    appellation: efZh(rec.name && rec.name.en),
+    native: efZh(rec.faction),
+    cv,
+    honor: '',
+    icon: efImg(slug, 180),
+    splash: efImg(slug, 600),
+    release: 0,
+    desc: '',
+    traitText: '',
+    gameVersion: String(rec.gameDataVersion || ''),
+    skills,
+    talents,
+    constellations,
+    stats,
+    promotions,
+    maxLevel: levels.length ? levels[levels.length - 1] : 0,
+    materials: [],
+    hasSkills: skills.length > 0,
+    hasCons: constellations.length > 0,
+    hasMaterials: promotions.length > 0,
+    hasStats: stats.length > 0,
+    gapNote: '来自第三方公开资料站（endfield-wiki，社区整理）；技能描述按 md 原文，数值为等级 1 → 12 两档',
+  };
+}
+
+const efRecMemo = new Map();
+const efMdMemo = new Map();
+const EF_MEMO_TTL = 10 * 60 * 1000;
+
+async function efFetchText(pathname) {
+  const urls = [
+    'https://raw.githubusercontent.com/' + EF_REPO + '/main/' + pathname,
+    'https://cdn.jsdelivr.net/gh/' + EF_REPO + '@main/' + pathname,
+    'https://api.github.com/repos/' + EF_REPO + '/contents/' + pathname,
+  ];
+  let lastErr = null;
+  for (const url of urls) {
+    try {
+      const response = await httpFetch(url, {
+        headers: { 'user-agent': UA, accept: 'application/vnd.github.raw' },
+        signal: AbortSignal.timeout(15000),
+      });
+      if (!response.ok) throw Object.assign(new Error('HTTP ' + response.status), { status: response.status, url });
+      const text = await response.text();
+      if (!text || !text.trim()) throw Object.assign(new Error('返回内容为空'), { url });
+      return text;
+    } catch (error) {
+      lastErr = error;
+    }
+  }
+  throw lastErr || new Error('终末地公开资料加载失败');
+}
+
+async function efRec(slug) {
+  const hit = efRecMemo.get(slug);
+  if (hit && Date.now() - hit.at < EF_MEMO_TTL) return hit.value;
+  const text = await efFetchText('records/operators/' + slug + '.json');
+  let value;
+  try {
+    value = JSON.parse(text);
+  } catch (error) {
+    throw Object.assign(new Error('终末地干员资料不是 JSON：' + slug), { slug });
+  }
+  if (!value || typeof value !== 'object') throw new Error('终末地干员资料为空：' + slug);
+  efRecMemo.set(slug, { at: Date.now(), value });
+  return value;
+}
+
+async function efMd(slug) {
+  const hit = efMdMemo.get(slug);
+  if (hit && Date.now() - hit.at < EF_MEMO_TTL) return hit.value;
+  const text = await efFetchText('src/content/docs/zh-cn/operators/' + slug + '.md');
+  efMdMemo.set(slug, { at: Date.now(), value: text });
+  return text;
+}
+
+function efLite(rec) {
+  const slug = String(rec.slug || '');
+  if (!slug || !rec.name) return null;
+  return {
+    key: 'endfield:' + slug,
+    id: slug,
+    name: efZh(rec.name),
+    rarity: Number(rec.rarity) || 0,
+    element: efZh(rec.element),
+    elementRaw: '',
+    weaponType: efZh(rec.weapon),
+    weaponTypeRaw: '',
+    className: efZh(rec.class),
+    honor: '',
+    icon: efImg(slug, 180),
+    splash: efImg(slug, 600),
+    release: 0,
+    sortIndex: EF_SLUGS.indexOf(slug),
+    tags: [],
+  };
+}
+
+async function efIndex() {
+  const recs = await Promise.all(EF_SLUGS.map((slug) => efRec(slug)));
+  const chars = recs.map(efLite).filter(Boolean);
+  chars.sort((a, b) => b.rarity - a.rarity || a.sortIndex - b.sortIndex);
+  return chars;
+}
+
+async function efDetail(id) {
+  const slug = String(id || '').trim();
+  if (!EF_SLUGS.includes(slug)) throw new Error('未知的终末地干员：' + slug);
+  const [rec, md] = await Promise.all([efRec(slug), efMd(slug)]);
+  return efBuildDetail(rec, md);
+}
+
+/* ------------------------------------------------------------------ */
+/* 蓝色星原：旅谣（公开资料站 promilia.wiki「星原档案室」，非官方社区站）    */
+/* ------------------------------------------------------------------ */
+/*
+ * 数据：`/content/v2/catalogs/hero.json.gz`（24 条索引）与
+ * `/content/v2/details/hero/<id>.json.gz`（单角色约 1.1MB，解压后只取需要的字段）。
+ * 详情里的图片全是站内相对路径，这里统一拼成绝对 URL 交给渲染层。
+ */
+
+const AZ_BASE = 'https://promilia.wiki';
+const AZ_MEMO_TTL = 10 * 60 * 1000;
+const azDetailMemo = new Map();
+let azCatalogMemo = null;
+
+function azAbsUrl(raw) {
+  const u = String(raw == null ? '' : raw).trim();
+  if (!u) return '';
+  if (/^https?:\/\//i.test(u)) return u;
+  return AZ_BASE + (u.charAt(0) === '/' ? u : '/' + u);
+}
+
+async function azFetchGz(pathname) {
+  const url = AZ_BASE + pathname;
+  const response = await httpFetch(url, { headers: { 'user-agent': UA }, signal: AbortSignal.timeout(30000) });
+  if (!response.ok) throw new Error('HTTP ' + response.status);
+  const buf = Buffer.from(await response.arrayBuffer());
+  if (!buf.length) throw new Error('星原档案室返回了空数据');
+  // 服务器给的是 .json.gz：magic 是 gzip，就自己解压；若上层网络栈已自动解压则直接当文本用。
+  let text;
+  if (buf[0] === 0x1f && buf[1] === 0x8b) {
+    try {
+      text = zlib.gunzipSync(buf).toString('utf8');
+    } catch {
+      throw new Error('星原档案室返回的数据解压失败');
+    }
+  } else {
+    text = buf.toString('utf8');
+  }
+  text = text.replace(/^\uFEFF/, '');
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new Error('星原档案室返回的不是 JSON');
+  }
+}
+
+async function azCatalog() {
+  if (azCatalogMemo && Date.now() - azCatalogMemo.at < AZ_MEMO_TTL) return azCatalogMemo.value;
+  const data = await azFetchGz('/content/v2/catalogs/hero.json.gz');
+  const items = Array.isArray(data && data.items) ? data.items : [];
+  if (!items.length) throw new Error('星原档案室图鉴目录为空');
+  azCatalogMemo = { at: Date.now(), value: items };
+  return items;
+}
+
+function azRarityOf(it) {
+  const raw = it && it.facets && Array.isArray(it.facets['稀有度']) ? it.facets['稀有度'][0] : '';
+  const n = parseInt(String(raw || ''), 10);
+  return Number.isFinite(n) ? n : 0;
+}
+
+function azLite(it, pos) {
+  const id = String((it && it.id) || '').trim();
+  if (!id) return null;
+  const facets = (it && it.facets) || {};
+  const elements = Array.isArray(facets['元素']) ? facets['元素'].filter(Boolean) : [];
+  return {
+    key: 'azurpromilia:' + id,
+    id,
+    name: String(it.title || ''),
+    rarity: azRarityOf(it),
+    element: elements[0] || '',
+    elementRaw: elements.join('、'),
+    className: String(it.category || ''),
+    weaponType: '',
+    honor: '',
+    icon: azAbsUrl(it.image && it.image.url),
+    splash: '',
+    release: 0,
+    sortIndex: pos,
+    tags: [],
+  };
+}
+
+async function azIndex() {
+  const items = await azCatalog();
+  const chars = items.map((it, i) => azLite(it, i)).filter(Boolean);
+  chars.sort((a, b) => b.rarity - a.rarity || a.sortIndex - b.sortIndex);
+  return chars;
+}
+
+function azAttrMap(d) {
+  const out = {};
+  for (const row of Array.isArray(d.attributes) ? d.attributes : []) {
+    if (row && row.label) out[String(row.label)] = String(row.value == null ? '' : row.value).trim();
+  }
+  return out;
+}
+
+function azPctOrNum(v, ratio) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return String(v == null ? '' : v);
+  if (!ratio) return String(Math.round(n));
+  const p = Math.round((n / 100) * 100) / 100;
+  return String(p) + '%';
+}
+
+function azBuildDetail(d) {
+  const attrs = azAttrMap(d);
+  const numeric = (d && d.numeric) || {};
+  const maxLevel = Number(numeric.maxLevel) || 100;
+  const numericAttrs = Array.isArray(numeric.attributes) ? numeric.attributes : [];
+  const stats = numericAttrs.map((a) => {
+    const vals = Array.isArray(a.values) ? a.values : [];
+    const last = vals.length ? vals[vals.length - 1] : null;
+    if (last == null) return null;
+    return { label: String(a.name || ''), value: azPctOrNum(last, Boolean(a.isRatio)) };
+  }).filter(Boolean);
+
+  const azAttrDefs = {};
+  for (const a of numericAttrs) if (a && a.id != null) azAttrDefs[String(a.id)] = { name: String(a.name || ''), isRatio: Boolean(a.isRatio) };
+  const azBonusText = (obj) => {
+    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return '';
+    const parts = [];
+    for (const [k, raw] of Object.entries(obj)) {
+      const v = Number(raw);
+      const def = azAttrDefs[k];
+      if (!Number.isFinite(v) || !v || !def || !def.name) continue;
+      const mag = def.isRatio ? ((Math.abs(v) / 100).toFixed(1) + '%') : String(Math.abs(Math.round(v)));
+      parts.push(def.name + ' ' + (v < 0 ? '-' : '+') + mag);
+    }
+    return parts.join(' · ');
+  };
+  const numericSkills = Array.isArray(numeric.skills) ? numeric.skills : [];
+
+  const skills = (Array.isArray(d.skills) ? d.skills : []).map((s) => {
+    const levels = Array.isArray(s.levels) ? s.levels : [];
+    const last = levels.length ? levels[levels.length - 1] : null;
+    const first = levels.length ? levels[0] : null;
+    const cd = last && Number(last.cooldownSeconds) > 0 ? Number(last.cooldownSeconds) : 0;
+    const energy = last && Number(last.energyCost) > 0 ? Number(last.energyCost) : 0;
+    const metaParts = [String(s.kind || '')];
+    if (cd) metaParts.push('冷却 ' + cd + ' 秒');
+    if (energy) metaParts.push('能量 ' + energy);
+    if (levels.length > 1) metaParts.push('Lv.1 → Lv.' + String((last && last.level) || levels.length));
+    return {
+      id: String(s.id || ''),
+      name: String(s.title || ''),
+      kindLabel: String(s.kind || ''),
+      level: '',
+      maxed: false,
+      meta: metaParts.filter(Boolean).join(' · '),
+      desc: String((last && last.description) || s.body || '').trim(),
+      values: [],
+      icon: azAbsUrl(s.image && s.image.url),
+    };
+  }).filter((s) => (s.name || s.desc) && !(!s.desc && /^被动技能\d+$/.test(s.name)));
+
+  /* 临阶：levelLimit 是「最低等级门槛」而不是上限（站点原话「目标临阶要求角色至少 LvX」）；
+   * 每阶还带晋升后属性、晋升消耗与 5 个星赐节点（属性 / 技能两类）。
+   * 星赐的 skill 键是 numeric.skills 的下标，映射成「『技能名』等级 +N」。 */
+  const ranks = (Array.isArray(numeric.ranks) ? numeric.ranks : []).map((r) => {
+    const runes = (Array.isArray(r.runes) ? r.runes : []).map((rn) => {
+      const skillText = Object.entries(rn.skill && typeof rn.skill === 'object' ? rn.skill : {})
+        .map(([idx, lv]) => {
+          const meta = numericSkills[Number(idx)];
+          if (!meta || !meta.name || !Number(lv)) return '';
+          return '「' + String(meta.name) + '」等级 +' + String(Number(lv));
+        }).filter(Boolean).join('；');
+      return {
+        slot: Number(rn.slot) || 0,
+        name: String(rn.name || ''),
+        type: String(rn.type || ''),
+        icon: azAbsUrl(rn.image && rn.image.url),
+        attrText: azBonusText(rn.attributes),
+        skillText,
+        costs: (Array.isArray(rn.costs) ? rn.costs : []).map((c) => ({ name: String(c.name || ''), quantity: Number(c.quantity) || 0 })).filter((c) => c.name),
+      };
+    }).filter((rn) => rn.name);
+    return {
+      rank: Number(r.rank) || 0,
+      levelLimit: Number(r.levelLimit) || 0,
+      attrText: azBonusText(r.attributes),
+      costs: (Array.isArray(r.costs) ? r.costs : []).map((c) => ({ name: String(c.name || ''), quantity: Number(c.quantity) || 0 })).filter((c) => c.name),
+      runes,
+    };
+  }).filter((r) => r.rank);
+
+  const stories = (Array.isArray(d.stories) ? d.stories : []).map((s) => ({
+    title: String(s.title || ''),
+    unlock: String(s.unlock || ''),
+    body: String(s.body || '').trim(),
+  })).filter((s) => s.title || s.body);
+
+  /* 2026-12-24 蓝原图鉴补齐：牵绊好感 / 偏好礼物 / 定弦 / 邮局信件 / 语音。
+   * 全部是公开资料站收录的静态配置，不含玩家实际好感进度与解锁状态。
+   * 原站文本里的 {playerName} 占位统一按主角称呼「星临者」显示（并去掉占位符）。 */
+  const azCleanTxt = (v) => String(v == null ? '' : v).replace(/\{playerName\}/g, '星临者').replace(/\r\n?/g, '\n').trim();
+  const azProfile = (d && d.heroProfile) || {};
+  const favorite = (Array.isArray(d.favorability) ? d.favorability : []).map((lv) => {
+    const bonuses = (Array.isArray(lv.bonuses) ? lv.bonuses : []).map((b) => {
+      const n = Number(b && b.value);
+      if (!b || !b.name || !Number.isFinite(n)) return '';
+      const mag = b.isRatio ? (Math.abs(n) + '%') : String(Math.abs(Math.round(n)));
+      return String(b.name) + ' ' + (n < 0 ? '-' : '+') + mag;
+    }).filter(Boolean);
+    return {
+      level: Number(lv.level) || 0,
+      exp: Number(lv.requiredExp) || 0,
+      bonuses,
+      rewards: (Array.isArray(lv.rewards) ? lv.rewards : []).map((r) => ({
+        name: String(r.name || ''), quantity: Number(r.quantity) || 0, icon: azAbsUrl(r.image && r.image.url),
+      })).filter((r) => r.name),
+      unlocks: (Array.isArray(lv.unlocks) ? lv.unlocks : []).map((u) => ({
+        kind: String(u.kind || ''), title: String(u.title || ''),
+      })).filter((u) => u.title),
+    };
+  }).filter((lv) => lv.level);
+  const gifts = (Array.isArray(azProfile.gifts) ? azProfile.gifts : []).map((g) => ({
+    name: String(g.name || ''), normal: Number(g.normalValue) || 0, favour: Number(g.favourValue) || 0,
+    shared: Boolean(g.shared), icon: azAbsUrl(g.image && g.image.url),
+  })).filter((g) => g.name);
+  const grades = (Array.isArray(azProfile.grades) ? azProfile.grades : []).map((g) => {
+    const art = g && g.art && g.art.url ? {
+      url: azAbsUrl(g.art.url), title: String(g.artTitle || ''), text: azCleanTxt(g.artText),
+      caption: azCleanTxt(g.artCaption), subtitle: azCleanTxt(g.artSubtitle),
+    } : null;
+    return {
+      grade: Number(g.grade) || 0, title: String(g.title || ''), desc: azCleanTxt(g.description),
+      icon: azAbsUrl(g.icon && g.icon.url), art,
+      rewards: (Array.isArray(g.rewards) ? g.rewards : []).map((r) => ({
+        name: String(r.name || ''), quantity: Number(r.quantity) || 0,
+      })).filter((r) => r.name),
+    };
+  }).filter((g) => g.grade || g.title);
+  const letters = (Array.isArray(azProfile.letters) ? azProfile.letters : []).map((l) => {
+    const nodes = (l && l.nodes) || {};
+    const first = nodes[String(l.firstId || '')] || Object.values(nodes)[0];
+    if (!first) return null;
+    const choices = (Array.isArray(first.choices) ? first.choices : []).map((c) => {
+      const nxt = c && c.nextId && String(c.nextId) !== '0' ? nodes[String(c.nextId)] : null;
+      return { title: azCleanTxt(c && c.title), text: azCleanTxt(c && c.text), reply: nxt ? azCleanTxt(nxt.text) : '' };
+    }).filter((c) => c.title || c.text || c.reply);
+    return {
+      id: String(l.id || ''), title: azCleanTxt(l.title),
+      conditions: (Array.isArray(l.conditions) ? l.conditions : []).map((c) => azCleanTxt(c && c.label)).filter(Boolean),
+      body: { recipient: azCleanTxt(first.recipient), text: azCleanTxt(first.text), sign: azCleanTxt(first.sign), choices },
+    };
+  }).filter(Boolean);
+  const voices = (Array.isArray(d.voices) ? d.voices : []).map((gr) => ({
+    name: String(gr.name || ''),
+    lines: (Array.isArray(gr.lines) ? gr.lines : []).map((l, li) => ({
+      key: String(l.id || ((gr.name || '') + '#' + li)),
+      label: String(l.label || ''), speaker: String(l.speaker || ''),
+      text: azCleanTxt(l.text),
+      audio: azAbsUrl(l.audio && l.audio.url),
+      status: String(l.audioStatus || (l.audio ? '' : '音轨待核对')),
+      ver: String(l.textVersion || ''),
+    })).filter((l) => l.label || l.text),
+  })).filter((gr) => gr.lines.length);
+
+  const rec = (d && d.recommendations) || {};
+  const formation = (Array.isArray(rec.formation) ? rec.formation : []).map((f) => ({
+    slot: Number(f.slot) || 0, label: String(f.label || ''), name: String(f.name || ''), icon: azAbsUrl(f.image && f.image.url), href: String(f.href || ''),
+  })).filter((f) => f.name);
+  const souls = rec.souls || {};
+  const soulList = (arr) => (Array.isArray(arr) ? arr : []).map((x) => ({
+    name: String(x.name || ''), subtitle: String(x.subtitle || ''),
+    icon: azAbsUrl(x.image && x.image.url), href: String(x.href || ''),
+  })).filter((x) => x.name);
+  const gear = (Array.isArray(rec.gear) ? rec.gear : []).map((g) => ({
+    name: String(g.name || ''), recommendedLevel: Number(g.recommendedLevel) || 0,
+    items: (Array.isArray(g.items) ? g.items : []).map((it) => ({
+      slot: String(it.slot || ''), name: String(it.name || ''), stars: Number(it.stars) || 0,
+      icon: azAbsUrl(it.image && it.image.url), href: String(it.href || ''),
+    })).filter((it) => it.name),
+  })).filter((g) => g.name);
+  const recommendations = {
+    formation,
+    souls: { core: soulList(souls.core), alternatives: soulList(souls.alternatives) },
+    gear,
+  };
+
+  const id = String(d.id || '').trim();
+  const elements = [attrs['主属性'], attrs['副属性']].filter(Boolean);
+  return {
+    key: 'azurpromilia:' + id,
+    id,
+    name: String(d.title || ''),
+    rarity: azRarityOf({ facets: { '稀有度': [attrs['稀有度'] || ''] } }),
+    element: String(attrs['主属性'] || elements[0] || ''),
+    elementRaw: elements.join('、'),
+    weaponType: '',
+    className: String(attrs['职业'] || d.category || ''),
+    mainAttr: String(attrs['主属性'] || ''),
+    subAttr: String(attrs['副属性'] || ''),
+    race: String(attrs['种族'] || ''),
+    native: [attrs['阵营'], attrs['角色势力']].filter(Boolean).join(' · '),
+    faction: String(attrs['阵营'] || ''),
+    appellation: String(attrs['英文名'] || ''),
+    cv: '',
+    title: '',
+    honor: '',
+    desc: String(d.summary || d.body || '').trim(),
+    intro: String(d.body || '').trim(),
+    quote: String(d.summary || '').trim(),
+    icon: azAbsUrl(d.image && d.image.url),
+    splash: azAbsUrl(d.heroFullImage && d.heroFullImage.url),
+    release: 0,
+    maxLevel,
+    stats,
+    skills,
+    talents: [],
+    constellations: [],
+    promotions: [],
+    ranks,
+    stories,
+    favorite,
+    gifts,
+    grades,
+    letters,
+    voices,
+    recommendations,
+    materials: [],
+    hasSkills: skills.length > 0,
+    hasCons: false,
+    hasStats: stats.length > 0,
+    hasMaterials: false,
+    gapNote: '来自公开资料站「星原档案室」（promilia.wiki，非官方社区资料）；技能描述为满级 Lv.12 文本，基础属性为满级白值（不含临阶、星赐、好感等加成）；临阶等级门槛、晋升材料、星赐效果、牵绊好感、定弦、邮局信件与语音均取自原站配置。',
+  };
+}
+
+async function azDetail(id) {
+  const rid = String(id || '').trim();
+  if (!/^\d+$/.test(rid)) throw new Error('未知的蓝色星原角色：' + rid);
+  const hit = azDetailMemo.get(rid);
+  if (hit && Date.now() - hit.at < AZ_MEMO_TTL) return hit.value;
+  const d = await azFetchGz('/content/v2/details/hero/' + rid + '.json.gz');
+  if (!d || typeof d !== 'object' || !d.title) throw new Error('没有找到蓝色星原角色：' + rid);
+  const value = azBuildDetail(d);
+  azDetailMemo.set(rid, { at: Date.now(), value });
+  return value;
+}
+
+/* ------------------------------------------------------------------ */
+/* 鸣潮（库街区 WIKI · 官方社区图鉴，2026-12-24 接入）                */
+/*                                                                     */
+/* 数据接口：POST https://api.kurobbs.com/wiki/core/catalogue/item/…   */
+/*   getPage         catalogueId=1105 → 共鸣者目录（67 条）             */
+/*   getEntryDetail  id=<linkId>      → 词条全文（富文本模块）          */
+/* 目录的 entryId 是超大整数（JS 会丢精度），必须用 content.linkId。    */
+/* 只取静态资料：技能 / 共鸣链 / 90 级基础属性 / 突破材料 / 档案。     */
+/* 推荐、攻略、语音等玩家向内容不进图鉴。                               */
+/* ------------------------------------------------------------------ */
+
+const WW_API = 'https://api.kurobbs.com/wiki/core/catalogue/item/';
+const WW_TIMEOUT_MS = 30000;
+const WW_MEMO_TTL = 10 * 60 * 1000;
+const WW_HEADERS = {
+  'user-agent': 'Mozilla/5.0',
+  'content-type': 'application/x-www-form-urlencoded',
+  'wiki_type': '9',
+  'source': 'h5',
+  'devcode': '0123456789abcdef0123456789abcdef',
+  'Referer': 'https://wiki.kurobbs.com/',
+};
+let wwIndexMemo = null;
+let wwIndexInflight = null;
+const wwDetailMemo = new Map();
+
+async function wwPost(action, params) {
+  const body = new URLSearchParams(params || {}).toString();
+  const response = await httpFetch(WW_API + action, {
+    method: 'POST',
+    headers: WW_HEADERS,
+    body,
+    signal: AbortSignal.timeout(WW_TIMEOUT_MS),
+  });
+  if (!response || !response.ok) throw new Error('库街区 WIKI HTTP ' + (response ? response.status : '无响应'));
+  let json;
+  try { json = await response.json(); } catch (_) { throw new Error('库街区 WIKI 返回的不是 JSON'); }
+  if (!json || Number(json.code) !== 200 || !json.data) {
+    throw new Error('库街区 WIKI 返回异常' + (json && json.msg ? '：' + json.msg : ''));
+  }
+  return json.data;
+}
+
+/* ---------- 文本与 HTML 工具 ---------- */
+
+const WW_NAMED = {
+  nbsp: ' ', amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", middot: '·',
+  ldquo: '“', rdquo: '”', lsquo: '‘', rsquo: '’', hellip: '…', mdash: '—', ndash: '–',
+  asymp: '≈', deg: '°', alpha: 'α', beta: 'β', gamma: 'γ', delta: 'δ', le: '≤', ge: '≥',
+  times: '×', divide: '÷', bull: '•', copy: '©', reg: '®', trade: '™', ensp: ' ', emsp: ' ', thinsp: ' ',
+};
+function wwDecode(s) {
+  return String(s == null ? '' : s).replace(/&(#[xX][0-9a-fA-F]+|#\d+|[a-zA-Z][a-zA-Z0-9]*);/g, (m, e) => {
+    if (e[0] === '#') {
+      const n = (e[1] === 'x' || e[1] === 'X') ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
+      if (Number.isFinite(n) && n > 0 && n < 0x110000) { try { return String.fromCodePoint(n); } catch (_) { return m; } }
+      return m;
+    }
+    const v = WW_NAMED[e];
+    return v === undefined ? m : v;
+  });
+}
+
+/** HTML → 纯文本（表格单元格用空格分隔、行换行），用于弹窗描述与素材名。 */
+function wwText(html) {
+  let s = String(html == null ? '' : html);
+  s = s.replace(/<!--[\s\S]*?-->/g, '').replace(/<(script|style|iframe|object|embed|noscript|template)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, '');
+  s = s.replace(/<br\s*\/?>/gi, '\n').replace(/<hr\b[^>]*>/gi, '\n');
+  s = s.replace(/<\/(p|div|li|h[1-6]|tr|summary|details|table|tbody|thead|ul|ol)\s*>/gi, '\n');
+  s = s.replace(/<\/(td|th)\s*>/gi, '\t');
+  s = s.replace(/<[^>]*>/g, '');
+  s = wwDecode(s);
+  return s.split('\n').map((line) => line.replace(/\t+/g, '  ').replace(/[ \u00a0\u3000]+/g, ' ').trim()).filter(Boolean).join('\n');
+}
+
+function wwAttr(attrs, name) {
+  const re = new RegExp("(?:^|\\s)" + name + "\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s>]+))", 'i');
+  const m = re.exec(String(attrs || ''));
+  if (!m) return '';
+  return wwDecode(m[1] !== undefined ? m[1] : (m[2] !== undefined ? m[2] : (m[3] || ''))).trim();
+}
+function wwEscAttr(s) {
+  return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+function wwHostOk(raw, hosts) {
+  try {
+    const u = new URL(String(raw || '').trim());
+    if (u.protocol !== 'https:') return false;
+    const h = u.hostname.toLowerCase();
+    return hosts.some((x) => h === x || h.endsWith('.' + x));
+  } catch (_) { return false; }
+}
+const WW_IMG_HOSTS = ['prod-alicdn-community.kurobbs.com', 'api.hakush.in', 'static.nanoka.cc'];
+const WW_HTML_TAGS = new Set(['p', 'span', 'strong', 'b', 'em', 'i', 'u', 's', 'br', 'hr', 'table', 'colgroup', 'col', 'tbody', 'thead', 'tr', 'td', 'th', 'div', 'ul', 'ol', 'li', 'h1', 'h2', 'h3', 'h4', 'details', 'summary', 'sub', 'sup', 'blockquote', 'img', 'a']);
+
+/**
+ * 白名单净化（官方 WIKI 富文本）：只留排版标签；style / class / data-* 全部剥掉
+ * （原文里的 rgb(0,0,0) 黑字在暗色主题会看不见，颜色交给前端 CSS 变量）。
+ * img 只认 https 官方图床；a 只认库街区 / nanoka 的 https 链接，其余降级成文字。
+ */
+function wwSafeHtml(html) {
+  let s = String(html == null ? '' : html);
+  s = s.replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/<(script|style|iframe|object|embed|noscript|template|svg|math)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, '');
+  s = s.replace(/<a\b((?:"[^"]*"|'[^']*'|[^"'>])*)>([\s\S]*?)<\/a\s*>/gi, (m, a1, inner) => {
+    const href = wwAttr(a1, 'href');
+    if (href && wwHostOk(href, ['kurobbs.com', 'nanoka.cc'])) {
+      return '<a href="' + wwEscAttr(href) + '" target="_blank" rel="noopener noreferrer">' + inner + '</a>';
+    }
+    return inner;
+  });
+  s = s.replace(/<(\/?)([a-zA-Z][a-zA-Z0-9-]*)((?:"[^"]*"|'[^']*'|[^"'>])*)>/g, (m, slash, nameRaw, attrs) => {
+    const name = nameRaw.toLowerCase();
+    if (!WW_HTML_TAGS.has(name)) return '';
+    if (slash) return '</' + name + '>';
+    if (name === 'img') {
+      const src = wwAttr(attrs, 'src');
+      if (!src || !wwHostOk(src, WW_IMG_HOSTS)) return '';
+      let out = '<img src="' + wwEscAttr(src) + '" alt="" loading="lazy" referrerpolicy="no-referrer"';
+      const w = parseInt(wwAttr(attrs, 'width'), 10);
+      const h = parseInt(wwAttr(attrs, 'height'), 10);
+      if (w > 0 && w <= 1600) out += ' width="' + w + '"';
+      if (h > 0 && h <= 1600) out += ' height="' + h + '"';
+      return out + '>';
+    }
+    if (name === 'td' || name === 'th') {
+      let out = '<' + name;
+      const cs = parseInt(wwAttr(attrs, 'colspan'), 10);
+      const rs = parseInt(wwAttr(attrs, 'rowspan'), 10);
+      if (cs > 1 && cs <= 30) out += ' colspan="' + cs + '"';
+      if (rs > 1 && rs <= 30) out += ' rowspan="' + rs + '"';
+      return out + '>';
+    }
+    if (name === 'a') {
+      const href = wwAttr(attrs, 'href');
+      if (href && wwHostOk(href, ['kurobbs.com', 'nanoka.cc'])) {
+        return '<a href="' + wwEscAttr(href) + '" target="_blank" rel="noopener noreferrer">';
+      }
+      return '';
+    }
+    return '<' + name + '>';
+  });
+  /* 任何不是白名单标签开头的裸 < 一律转义 */
+  s = s.replace(/<(?!(?:\/?(?:p|span|strong|b|em|i|u|s|br|hr|table|colgroup|col|tbody|thead|tr|td|th|div|ul|ol|li|h1|h2|h3|h4|details|summary|sub|sup|blockquote|img|a)\b))/gi, '&lt;');
+  return s.trim();
+}
+
+/* ---------- 明细解析 ---------- */
+
+function wwCells(rowHtml) {
+  const cells = [];
+  const re = /<t[dh]\b[^>]*>([\s\S]*?)<\/t[dh]\s*>/gi;
+  let m;
+  while ((m = re.exec(String(rowHtml || '')))) cells.push(m[1]);
+  return cells;
+}
+function wwRows(html) {
+  const rows = [];
+  const re = /<tr\b[^>]*>([\s\S]*?)<\/tr\s*>/gi;
+  let m;
+  while ((m = re.exec(String(html || '')))) rows.push(wwCells(m[1]));
+  return rows;
+}
+
+function wwParseSkills(tabs) {
+  const out = [];
+  for (const tab of (Array.isArray(tabs) ? tabs : [])) {
+    const raw = String(tab && tab.content || '');
+    if (!raw) continue;
+    const kindLabel = String(tab.title || '').trim();
+    const lines = wwText(raw).split('\n');
+    let name = '';
+    const firstP = /<p\b[^>]*>([\s\S]*?)<\/p>/i.exec(raw);
+    if (firstP) {
+      const t = wwText(firstP[1]).replace(/\n/g, ' ').trim();
+      if (t && t.length <= 28) name = t;
+    }
+    if (!name) name = (lines[0] || kindLabel).slice(0, 28);
+    const ic = /<img\b[^>]*\bsrc=["']([^"']+)["']/i.exec(firstP ? firstP[1] : raw);
+    let icon = ic ? wwDecode(ic[1]) : '';
+    if (icon && !wwHostOk(icon, WW_IMG_HOSTS)) icon = '';
+    const desc = lines.filter((l, i) => i > 0 && l !== name).join('\n');
+    out.push({ id: kindLabel || name, name, kindLabel, icon, desc, html: wwSafeHtml(raw) });
+  }
+  return out;
+}
+
+function wwParseCons(html) {
+  const out = [];
+  for (const cells of wwRows(html)) {
+    if (cells.length < 2) continue;
+    const name = wwText(cells[0]).replace(/\s+/g, ' ').trim();
+    const desc = wwText(cells[1]).replace(/\s+/g, ' ').trim();
+    if (!name || !desc) continue;
+    if (name === '名称' || name === '效果') continue;
+    const ic = /<img\b[^>]*\bsrc=["']([^"']+)["']/i.exec(cells[0]);
+    let icon = ic ? wwDecode(ic[1]) : '';
+    if (icon && !wwHostOk(icon, WW_IMG_HOSTS)) icon = '';
+    out.push({ level: out.length + 1, name, desc, icon });
+  }
+  return out.slice(0, 12);
+}
+
+function wwParseStats(tab) {
+  const out = [];
+  for (const cells of wwRows(tab && tab.content)) {
+    if (cells.length < 4) continue;
+    const txt = cells.map((c) => wwText(c).replace(/\s+/g, ' ').trim());
+    const pairs = [[txt[0], txt[1]], [txt[2], txt[3]]];
+    for (const [label, value] of pairs) {
+      if (!label || !value || label === value) continue;
+      if (/^(突破前|突破后|满突破|当前)$/.test(label) && /^(突破前|突破后|满突破|当前)$/.test(value)) continue;
+      if (/^(突破|突破等阶|突破阶段)$/.test(label) || /^(突破前|突破后|满突破|当前)$/.test(value)) continue;
+      out.push({ label, value });
+    }
+  }
+  return out;
+}
+
+function wwParseMaterials(tabs) {
+  const out = [];
+  for (const tab of (Array.isArray(tabs) ? tabs : [])) {
+    const html = String(tab && tab.content || '');
+    const stage = String(tab && tab.title || '').trim();
+    let needLevel = '';
+    let levelCap = '';
+    const items = [];
+    for (const cells of wwRows(html)) {
+      if (cells.length === 2) {
+        const k = wwText(cells[0]).trim();
+        const v = wwText(cells[1]).trim();
+        if (k === '所需等级') needLevel = v;
+        else if (k === '等级上限') levelCap = v;
+      }
+      for (const cell of cells) {
+        if (!/<a\b/i.test(cell)) continue;
+        const txt = wwText(cell).replace(/\s+/g, ' ').trim();
+        const mm = /^(.*?)\s*[xX×]\s*(\d+)\s*$/.exec(txt);
+        if (!mm) continue;
+        const ic = /<img\b[^>]*\bsrc=["']([^"']+)["']/i.exec(cell);
+        let icon = ic ? wwDecode(ic[1]) : '';
+        if (icon && !wwHostOk(icon, WW_IMG_HOSTS)) icon = '';
+        items.push({ name: mm[1].trim(), count: Number(mm[2]) || 0, icon });
+      }
+    }
+    if (items.length || needLevel) out.push({ stage, needLevel, levelCap, items });
+  }
+  return out;
+}
+
+function wwParseFacts(html) {
+  const out = [];
+  for (const cells of wwRows(html)) {
+    if (cells.length < 2) continue;
+    const k = wwText(cells[0]).replace(/\s+/g, ' ').trim();
+    const v = wwText(cells[1]).replace(/\s+/g, ' ').trim();
+    if (k && v && k !== v) out.push([k, v]);
+  }
+  return out;
+}
+
+function wwParseStories(tabs) {
+  const out = [];
+  for (const tab of (Array.isArray(tabs) ? tabs : [])) {
+    const html = wwSafeHtml(tab && tab.content);
+    if (!html) continue;
+    out.push({ title: String(tab && tab.title || '').trim(), html });
+  }
+  return out;
+}
+
+/* ---------- 索引 ---------- */
+
+function wwTagMap(tree) {
+  const map = new Map();
+  const walk = (node) => {
+    if (!node || typeof node !== 'object') return;
+    if (node.id != null && node.name) map.set(String(node.id), String(node.name));
+    if (Array.isArray(node.children)) node.children.forEach(walk);
+  };
+  if (Array.isArray(tree)) tree.forEach(walk); else walk(tree);
+  return map;
+}
+
+function wwLite(rec, pos, tagMap) {
+  const c = (rec && rec.content) || {};
+  const id = String(c.linkId || (c.linkConfig && c.linkConfig.entryId) || '');
+  const tags = (Array.isArray(c.relateTagIds) ? c.relateTagIds : []).map((t) => tagMap.get(String(t)) || '').filter(Boolean);
+  const pick = (names) => tags.find((t) => names.includes(t)) || '';
+  const star = Number(String(c.star == null ? '' : c.star).replace(/[^\d]/g, '')) || 0;
+  const versionTag = tags.find((t) => /^V\d+(\.\d+)?$/i.test(t)) || '';
+  const roles = tags.filter((t) => ['主力输出', '快速协奏', '协同攻击', '伤害加深', '解放充能', '生存治疗', '属性效应', '偏谐体系'].includes(t));
+  const rawIcon = String(c.contentUrl || c.cornerMarkUrl || '').trim();
+  return {
+    key: 'wutheringwaves:' + id,
+    id,
+    name: String(rec && (rec.name || c.title) || '').trim(),
+    rarity: star || 5,
+    element: pick(['气动', '导电', '冷凝', '热熔', '衍射', '湮灭']),
+    elementRaw: pick(['气动', '导电', '冷凝', '热熔', '衍射', '湮灭']),
+    weaponType: pick(['长刃', '臂铠', '迅刀', '佩枪', '音感仪']),
+    className: roles.join(' / '),
+    icon: /^https?:\/\//i.test(rawIcon) ? rawIcon : '',
+    splash: '',
+    release: versionTag ? Number(versionTag.replace(/^V/i, '')) || 0 : 0,
+    sortIndex: pos,
+    tags,
+  };
+}
+
+async function wwIndex() {
+  const now = Date.now();
+  if (wwIndexMemo && now - wwIndexMemo.at < WW_MEMO_TTL) return wwIndexMemo.value;
+  if (wwIndexInflight) return wwIndexInflight;
+  wwIndexInflight = (async () => {
+    const data = await wwPost('getPage', { catalogueId: 1105, page: 1, limit: 1000 });
+    const recs = (data && data.results && Array.isArray(data.results.records)) ? data.results.records : [];
+    const tagMap = wwTagMap(data && data.tagTree);
+    const chars = recs.map((r, pos) => wwLite(r, pos, tagMap)).filter((c) => c.id && c.name);
+    if (!chars.length) throw new Error('库街区 WIKI 没有返回共鸣者目录');
+    wwIndexMemo = { at: Date.now(), value: chars };
+    return chars;
+  })();
+  try { return await wwIndexInflight; } finally { wwIndexInflight = null; }
+}
+
+/* ---------- 详情 ---------- */
+
+function wwBuildDetail(entry, extra) {
+  const data = (entry && entry.data && entry.data.content) ? entry.data : (entry || {});
+  const content = data.content || {};
+  const modules = Array.isArray(content.modules) ? content.modules : [];
+  const comps = [];
+  for (const mod of modules) {
+    for (const c of (Array.isArray(mod && mod.components) ? mod.components : [])) comps.push({ c: c || {}, mod: String(mod && mod.title || '') });
+  }
+  const byTitle = (t) => { const hit = comps.find((x) => String(x.c.title || '').trim() === t); return hit ? hit.c : null; };
+  const roleC = comps.map((x) => x.c).find((c) => c.type === 'role-component');
+  const role = (roleC && roleC.role && typeof roleC.role === 'object') ? roleC.role : {};
+  const id = String(data.id || '');
+  const ex = extra || {};
+
+  const info = [];
+  for (const it of (Array.isArray(role.info) ? role.info : [])) {
+    const tx = String((it && it.text) || '');
+    const idx = tx.search(/[：:]/);
+    if (idx > 0) info.push([tx.slice(0, idx).trim(), tx.slice(idx + 1).trim()]);
+  }
+  const infoMap = {};
+  for (const [k, v] of info) infoMap[k] = v;
+
+  const skillsC = byTitle('技能介绍');
+  const skills = wwParseSkills(skillsC && skillsC.tabs);
+  const consC = byTitle('共鸣链');
+  const constellations = wwParseCons(consC && consC.content);
+  const statsC = byTitle('角色统计');
+  const statTabs = (statsC && Array.isArray(statsC.tabs)) ? statsC.tabs : [];
+  const stat90 = statTabs.find((t) => String(t && t.title || '').trim() === '90') || null;
+  const stats = stat90 ? wwParseStats(stat90) : [];
+  const matsC = byTitle('角色突破材料');
+  const materials = matsC ? wwParseMaterials(matsC.tabs) : [];
+  const storiesC = byTitle('角色故事');
+  const stories = storiesC ? wwParseStories(storiesC.tabs) : [];
+  const otherC = byTitle('其他信息');
+  const otherFacts = otherC ? wwParseFacts(otherC.content) : [];
+
+  /* 露希尔这类「只有介绍图文、没有技能表」的条目：把首模块里的正文当简介 */
+  let loreHtml = '';
+  if (!skills.length) {
+    const tc = comps.find((x) => x.c.type === 'text-component' && String(x.c.content || '').trim() && !/推荐|攻略|养成/.test(x.mod));
+    if (tc) loreHtml = wwSafeHtml(tc.c.content);
+  }
+
+  const facts = [];
+  const seen = new Set();
+  for (const [k, v] of [...info, ...otherFacts]) {
+    if (!k || !v || seen.has(k)) continue;
+    seen.add(k);
+    facts.push([k, v]);
+  }
+  const factOf = (k) => { const hit = facts.find(([kk]) => kk === k); return hit ? hit[1] : ''; };
+
+  const figs = Array.isArray(role.figures) ? role.figures : [];
+  let splash = '';
+  const vfig = figs.find((f) => f && String(f.verticalFigureUrl || '').trim());
+  if (vfig) splash = String(vfig.verticalFigureUrl).trim();
+  if (!splash) {
+    const order = ['立绘', '角色立绘', '编队立绘', '海报立绘', '角色预告', '基础信息', '基础信息', '基础资料'];
+    for (const n of order) { const f = figs.find((x) => x && String(x.name || '').trim() === n && x.url); if (f) { splash = String(f.url).trim(); break; } }
+  }
+  if (!splash) { const f = figs.find((x) => x && x.url); if (f) splash = String(f.url).trim(); }
+
+  const cv = factOf('中文CV') || factOf('中文cv') || factOf('CV') || '';
+
+  return {
+    key: 'wutheringwaves:' + id,
+    id,
+    name: String(data.name || content.title || role.title || ex.name || '').trim(),
+    rarity: Number(ex.rarity) || 0,
+    element: ex.element || infoMap['属性'] || '',
+    elementRaw: ex.element || infoMap['属性'] || '',
+    weaponType: ex.weaponType || infoMap['武器'] || '',
+    className: ex.className || '',
+    title: '',
+    appellation: String(role.subtitle || '').trim(),
+    native: String(infoMap['出生'] || infoMap['所属'] || '').trim(),
+    cv,
+    desc: String(role.roleDescription || '').trim(),
+    intro: String(role.roleDescriptionTitle || '').trim(),
+    icon: ex.icon || '',
+    splash: splash || ex.icon || '',
+    release: Number(ex.release) || 0,
+    facts,
+    stats,
+    skills,
+    constellations,
+    materials,
+    stories,
+    loreHtml,
+    hasSkills: skills.length > 0,
+    hasCons: constellations.length > 0,
+    hasStats: stats.length > 0,
+    hasMaterials: materials.length > 0,
+    updatedAt: String(data.lastUpdateTime || ''),
+  };
+}
+
+async function wwDetail(id) {
+  const rid = String(id == null ? '' : id).trim();
+  if (!rid) throw new Error('鸣潮角色 id 为空');
+  const hit = wwDetailMemo.get(rid);
+  if (hit && Date.now() - hit.at < WW_MEMO_TTL) return hit.value;
+  const entry = await wwPost('getEntryDetail', { id: rid });
+  let ex = {};
+  try { ex = (await wwIndex()).find((c) => String(c.id) === rid) || {}; } catch (_) { ex = {}; }
+  const value = wwBuildDetail(entry, ex);
+  if (!value.name) throw new Error('库街区 WIKI 没有返回这个共鸣者的资料：' + rid);
+  if (!value.rarity) { try { const idx = await wwIndex(); const ex2 = idx.find((c) => String(c.id) === rid); if (ex2) { value.rarity = ex2.rarity || 5; if (!value.element) { value.element = ex2.element || ''; value.elementRaw = ex2.element || ''; } if (!value.weaponType) value.weaponType = ex2.weaponType || ''; if (!value.className) value.className = ex2.className || ''; value.release = value.release || ex2.release || 0; if (!value.icon) value.icon = ex2.icon || ''; if (!value.splash) value.splash = value.icon; if (!value.name) value.name = ex2.name || ''; } } catch (_) {} }
+  wwDetailMemo.set(rid, { at: Date.now(), value });
+  return value;
+}
+
+
+/* ------------------------------------------------------------------ */
+/* 异环（ntestation.com 社区 WIKI，2026-12-24 接入） */
+/* 异环（ntestation.com 社区 WIKI，2026-12-24 接入） */
+const NE_API = 'https://www.ntestation.com/api.php';
+const NE_MEMO_TTL = 10 * 60 * 1000;
+const NE_BASE = 'https://www.ntestation.com';
+let nePagesMemo = null;
+let nePagesInflight = null;
+const neDetailMemo = new Map();
+
+function neFileFromRef(ref) {
+  const m = /\[\[\s*(?:File|文件|Image)\s*:\s*([^|\]]+)/i.exec(String(ref || ''));
+  return m ? m[1].trim() : '';
+}
+function neThumb(file, width) {
+  const clean = String(file || '').trim().replace(/ /g, '_');
+  if (!clean) return '';
+  const h = require('node:crypto').createHash('md5').update(clean).digest('hex');
+  const w = Number(width) || 600;
+  return NE_BASE + '/images/thumb/' + h[0] + '/' + h.slice(0, 2) + '/' + encodeURIComponent(clean) + '/' + w + 'px-' + encodeURIComponent(clean) + '.webp';
+}
+
+async function neApi(params) {
+  const q = new URLSearchParams(Object.assign({ format: 'json', formatversion: '2' }, params));
+  const res = await httpFetch(NE_API + '?' + q.toString(), { headers: { 'user-agent': UA }, signal: AbortSignal.timeout(30000) });
+  if (!res.ok) throw new Error('异环社区 WIKI HTTP ' + res.status);
+  const json = JSON.parse(await res.text());
+  if (json && json.error) throw new Error('异环社区 WIKI 返回异常：' + (json.error.info || json.error.code || 'unknown'));
+  return json;
+}
+
+async function nePages() {
+  if (nePagesMemo && Date.now() - nePagesMemo.at < NE_MEMO_TTL) return nePagesMemo.pages;
+  if (nePagesInflight) return nePagesInflight;
+  nePagesInflight = (async () => {
+    const json = await neApi({ action: 'query', generator: 'embeddedin', geititle: 'Template:角色信息', geilimit: '500', geinamespace: '0', prop: 'revisions|categories', rvslots: 'main', rvprop: 'content|timestamp', cllimit: '500', clshow: '!hidden' });
+    const pages = (json.query && json.query.pages) || [];
+    if (!pages.length) throw new Error('异环社区 WIKI 没有返回角色列表');
+    nePagesMemo = { at: Date.now(), pages };
+    return pages;
+  })();
+  try { return await nePagesInflight; } finally { nePagesInflight = null; }
+}
+
+function neNormHead(t) {
+  return String(t || '').replace(/'''/g, '').replace(/\[\[[^\]|]*\|([^\]]*)\]\]/g, '$1').replace(/\[\[([^\]]*)\]\]/g, '$1').trim();
+}
+function neFindSection(text, title, level) {
+  const lines = String(text || '').replace(/\r\n/g, '\n').split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    const m = /^(={1,6})\s*(.+?)\s*\1\s*$/.exec(lines[i].trim());
+    if (!m || m[1].length !== level) continue;
+    if (neNormHead(m[2]) !== title) continue;
+    const buf = [];
+    for (let j = i + 1; j < lines.length; j++) {
+      const m2 = /^(={1,6})\s*(.+?)\s*\1\s*$/.exec(lines[j].trim());
+      if (m2 && m2[1].length <= level) break;
+      buf.push(lines[j]);
+    }
+    return buf.join('\n');
+  }
+  return '';
+}
+function neSubSections(text) {
+  const lines = String(text || '').replace(/\r\n/g, '\n').split('\n');
+  const hs = [];
+  for (let i = 0; i < lines.length; i++) {
+    const m = /^(={1,6})\s*(.+?)\s*\1\s*$/.exec(lines[i].trim());
+    if (m) hs.push({ idx: i, level: m[1].length, title: neNormHead(m[2]) });
+  }
+  if (!hs.length) return [];
+  let min = 99;
+  for (const h of hs) if (h.level < min) min = h.level;
+  const top = hs.filter(function (h) { return h.level === min; });
+  const out = [];
+  for (let k = 0; k < top.length; k++) {
+    const end = top[k + 1] ? top[k + 1].idx : lines.length;
+    out.push({ title: top[k].title, body: lines.slice(top[k].idx + 1, end).join('\n') });
+  }
+  return out;
+}
+
+const NE_ENT = { nbsp: ' ', amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", hellip: '…', mdash: '—', ndash: '–', middot: '·', ldquo: '“', rdquo: '”', lsquo: '‘', rsquo: '’', ensp: ' ', emsp: ' ', times: '×', deg: '°', laquo: '«', raquo: '»', copy: '©', reg: '®', trade: '™', bull: '•', frac12: '½' };
+function neEntities(s) {
+  return String(s == null ? '' : s).replace(/&(#x[0-9a-f]+|#\d+|[a-z][a-z0-9]*);/gi, function (m, e) {
+    if (e[0] === '#') { const n = e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10); return isFinite(n) && n > 0 && n < 0x110000 ? String.fromCodePoint(n) : m; }
+    const v = NE_ENT[e.toLowerCase()];
+    return v == null ? m : v;
+  });
+}
+function neEscHtml(t) {
+  return String(t == null ? '' : t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+function neInline(wt) {
+  let s = String(wt == null ? '' : wt);
+  s = s.replace(/<ref[^>]*\/>/gi, '').replace(/<ref[^>]*>[\s\S]*?<\/ref>/gi, '');
+  s = s.replace(/<nowiki\s*\/?>/gi, '').replace(/<\/nowiki>/gi, '');
+  s = s.replace(/<br\s*\/?>/gi, '\n');
+  s = s.replace(/\{\{\s*Notice\s*\|([^{}|]*)\|?[^{}]*\}\}/gi, '$1');
+  s = s.replace(/\{\{\s*Color\s*\|[^|}]+\|([^{}]*)\}\}/gi, '$1');
+  for (let k = 0; k < 6; k++) { const t = s.replace(/\{\{[^{}]*\}\}/g, ''); if (t === s) break; s = t; }
+  s = s.replace(/\[\[\s*(?:File|文件|Image)\s*:[^\]]*\]\]/gi, '');
+  s = s.replace(/\[\[[^\]|]*\|([^\]]*)\]\]/g, '$1').replace(/\[\[([^\]]*)\]\]/g, '$1');
+  s = s.replace(/<[^>]+>/g, '');
+  s = s.replace(/'''/g, '').replace(/''/g, '');
+  s = neEntities(s);
+  return s.replace(/\r\n/g, '\n').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+
+function neRich(wt) {
+  let s = String(wt == null ? '' : wt);
+  s = s.replace(/<ref[^>]*\/>/gi, '').replace(/<ref[^>]*>[\s\S]*?<\/ref>/gi, '');
+  s = s.replace(/<nowiki\s*\/?>/gi, '').replace(/<\/nowiki>/gi, '');
+  s = s.replace(/<br\s*\/?>/gi, '\n');
+  const terms = [];
+  s = s.replace(/\{\{\s*Notice\s*\|\s*([^{}|]*?)\s*\|\s*([^{}]*?)\s*\}\}/g, function (m, a, b) {
+    terms.push({ a: neEscHtml(neInline(a)), b: neEscHtml(neInline(b)) });
+    return '\u0001T' + (terms.length - 1) + '\u0002';
+  });
+  s = s.replace(/\{\{\s*Color\s*\|\s*[^|}]*\s*\|\s*([^{}]*?)\s*\}\}/g, '$1');
+  for (let k = 0; k < 6; k++) { const t = s.replace(/\{\{[^{}]*\}\}/g, ''); if (t === s) break; s = t; }
+  s = s.replace(/\[\[\s*(?:File|文件|Image)\s*:[^\]]*\]\]/gi, '');
+  s = s.replace(/\[\[([^\]|]*)\|([^\]]*)\]\]/g, '$2').replace(/\[\[([^\]]*)\]\]/g, '$1');
+  s = neEntities(s.replace(/&(?!(?:#[0-9]+|#x[0-9a-f]+|[a-z][a-z0-9]*);)/gi, '&amp;'));
+  s = s.replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  s = s.replace(/'''([\s\S]*?)'''/g, '<strong>$1</strong>').replace(/''([\s\S]*?)''/g, '<em>$1</em>');
+  s = s.replace(/\u0001T(\d+)\u0002/g, function (m, idx) { const t = terms[Number(idx)]; return t ? '<span class="cdx-ne-term" title="' + t.b + '">' + t.a + '</span>' : ''; });
+  const blocks = s.split(/\n{2,}/).map(function (b) { return b.trim(); }).filter(Boolean);
+  return blocks.map(function (b) { return '<p>' + b.replace(/\n/g, '<br>') + '</p>'; }).join('');
+}
+
+function neTableRows(block) {
+  const rows = [];
+  let cur = null;
+  let inTable = false;
+  const lines = String(block || '').replace(/\r\n/g, '\n').split('\n');
+  for (let li = 0; li < lines.length; li++) {
+    const raw = lines[li];
+    const line = raw.trim();
+    if (line.startsWith('{|')) { inTable = true; continue; }
+    if (!inTable) continue;
+    if (line === '|}') { inTable = false; if (cur) rows.push(cur); cur = null; continue; }
+    if (line === '|-') { if (cur) rows.push(cur); cur = []; continue; }
+    if (line.startsWith('!')) {
+      if (!cur) cur = [];
+      const cells = line.replace(/^!\s*/, '').split('!!').map(function (s) { return s.trim(); });
+      for (const c of cells) cur.push(c);
+      continue;
+    }
+    if (line.startsWith('|')) {
+      if (!cur) cur = [];
+      const cells = line.replace(/^\|\s*/, '').split('||').map(function (s) { return s.trim(); });
+      for (const c of cells) cur.push(c);
+      continue;
+    }
+    if (cur && cur.length) cur[cur.length - 1] += '\n' + raw;
+  }
+  if (cur) rows.push(cur);
+  return rows.filter(function (r) { return r && r.some(function (c) { return String(c || '').trim(); }); });
+}
+
+function neSkillFromRows(title, rows, index) {
+  const variants = [];
+  for (const row of rows) {
+    if (!row || row.length < 2) continue;
+    const name = neInline(row[0]).replace(/\s+/g, ' ').trim();
+    const desc = row.slice(1).join('\n');
+    variants.push({ name: name, html: neRich(desc), text: neInline(desc) });
+  }
+  if (!variants.length) return null;
+  const t = String(title || '').trim();
+  let kindLabel = t;
+  let name = t;
+  const ci = t.indexOf('：');
+  const ci2 = t.indexOf(':');
+  const cut = ci >= 0 ? ci : ci2;
+  if (cut >= 0) {
+    kindLabel = t.slice(0, cut).trim() || variants[0].name;
+    const rest = t.slice(cut + 1).trim();
+    name = rest || variants[0].name;
+  }
+  if (!name) name = variants[0].name;
+  if (kindLabel && name.indexOf(kindLabel + '：') === 0) name = name.slice(kindLabel.length + 1).trim() || variants[0].name;
+  const html = variants.map(function (v) {
+    const showLabel = variants.length > 1 || v.name !== name;
+    return (showLabel ? '<div class="cdx-ne-var-h"><strong>' + neEscHtml(v.name) + '</strong></div>' : '') + v.html;
+  }).join('');
+  const desc = variants.map(function (v) {
+    return (variants.length > 1 || v.name !== name) ? v.name + '\n' + v.text : v.text;
+  }).join('\n\n');
+  return { id: 'skill-' + index, name: name, kindLabel: kindLabel, desc: desc, html: html, widgets: [] };
+}
+
+function neBuildSkills(body) {
+  const subs = neSubSections(body);
+  const skills = [];
+  let cur = null;
+  for (const sub of subs) {
+    const title = sub.title;
+    if (/\{\{\s*#widget\s*:/i.test(sub.body)) {
+      if (!cur) continue;
+      const re = /\{\{\s*#widget\s*:\s*([^|}]+?)\s*(?:\|[^}]*)?\}\}/g;
+      let m;
+      while ((m = re.exec(sub.body))) {
+        const before = sub.body.slice(0, m.index);
+        const linePre = before.slice(before.lastIndexOf('\n') + 1).trim();
+        let label = '';
+        const bl = /'''([^']+)'''\s*$/.exec(linePre);
+        if (bl) label = neInline(bl[1]);
+        cur.widgets.push({ name: m[1].trim(), title: label ? title + ' · ' + label : title });
+      }
+      continue;
+    }
+    const rows = neTableRows(sub.body);
+    if (!rows.length) continue;
+    cur = neSkillFromRows(title, rows, skills.length);
+    if (cur) skills.push(cur);
+  }
+  return skills;
+}
+
+function neParseCons(body) {
+  const out = [];
+  const sub = neFindSection(body, '觉醒效果', 3);
+  const rows = neTableRows(sub);
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
+    if (!row || row.length < 2) continue;
+    const rawName = neInline(row[0]).replace(/\s+/g, ' ').trim();
+    const mm = /觉醒\s*(\d+)\s*[：:]\s*/.exec(rawName);
+    const level = mm ? Number(mm[1]) : (out.length + 1);
+    const name = mm ? rawName.replace(mm[0], '').trim() : rawName;
+    const desc = row.slice(1).join('\n');
+    out.push({ level: level, name: name, desc: neInline(desc), html: neRich(desc) });
+  }
+  return out;
+}
+function neParseResonance(body) {
+  const out = [];
+  const sub = neFindSection(body, '共鸣效果', 3);
+  const rows = neTableRows(sub);
+  for (const row of rows) {
+    if (!row || row.length < 2) continue;
+    out.push({ name: neInline(row[0]).replace(/\s+/g, ' ').trim(), desc: neInline(row.slice(1).join('\n')) });
+  }
+  return out;
+}
+
+function neBraceBlock(text, startIdx) {
+  let depth = 0;
+  for (let i = startIdx; i < text.length - 1; i++) {
+    if (text[i] === '{' && text[i + 1] === '{') { depth++; i++; continue; }
+    if (text[i] === '}' && text[i + 1] === '}') { depth--; i++; if (depth === 0) return text.slice(startIdx, i + 1); continue; }
+  }
+  return '';
+}
+function neInfoTemplate(wt) {
+  const out = {};
+  const idx = wt.indexOf('{{角色信息');
+  if (idx < 0) return out;
+  const block = neBraceBlock(wt, idx);
+  const lines = block.replace(/\r\n/g, '\n').split('\n');
+  for (const line of lines) {
+    const m = /^\s*\|\s*([^=|]+?)\s*=\s*([\s\S]*)$/.exec(line);
+    if (m) out[m[1].trim()] = m[2].trim();
+  }
+  return out;
+}
+function neCquote(wt) {
+  const idx = wt.indexOf('{{Cquote');
+  if (idx < 0) return '';
+  const block = neBraceBlock(wt, idx);
+  const inner = block.replace(/^\{\{\s*Cquote\s*\|/i, '').replace(/\}\}$/, '');
+  const first = inner.split('|')[0] || '';
+  return neInline(first);
+}
+function neArchive(wt) {
+  const idx = wt.indexOf('{{角色档案');
+  if (idx < 0) return [];
+  const block = neBraceBlock(wt, idx);
+  const inner = block.replace(/^\{\{\s*角色档案\s*\|?/, '').replace(/\}\}$/, '');
+  const parts = inner.split('|');
+  const titles = {};
+  const bodies = {};
+  for (const part of parts) {
+    const m = /^\s*(按钮|内容)\s*(\d+)\s*=\s*([\s\S]*)$/.exec(part);
+    if (!m) continue;
+    if (m[1] === '按钮') titles[m[2]] = neInline(m[3]);
+    else bodies[m[2]] = m[3];
+  }
+  const out = [];
+  Object.keys(titles).map(Number).sort(function (a, b) { return a - b; }).forEach(function (n) {
+    const raw = String(bodies[String(n)] || '').replace(/<nowiki\s*\/?>/gi, '').replace(/<\/nowiki>/gi, '');
+    const txt = neEntities(raw).replace(/\\n/g, '\n').replace(/\r\n/g, '\n').trim();
+    if (!txt) return;
+    out.push({ title: String(titles[String(n)] || '').trim(), text: txt });
+  });
+  return out;
+}
+
+function neSplitNames(nameField) {
+  const out = { name: '', en: '' };
+  const segs = String(nameField || '').split(/<br\s*\/?>/i).map(function (s) { return s.trim(); }).filter(Boolean);
+  for (let i = 0; i < segs.length; i++) {
+    let s = segs[i];
+    if (i === 0) { const nm = s.replace(/\s*[（(]\s*(?:中|中配|中文)\s*[）)]\s*$/, '').trim(); if (nm) out.name = nm; }
+    const mm = /[（(]\s*(?:英|英文)\s*[）)]/.exec(s);
+    if (mm) out.en = s.replace(mm[0], '').trim();
+  }
+  return out;
+}
+
+function neParsePage(page) {
+  const wt = (page.revisions && page.revisions[0] && page.revisions[0].slots && page.revisions[0].slots.main && page.revisions[0].slots.main.content) || '';
+  if (!wt) throw new Error('异环社区 WIKI 没有返回角色资料：' + (page.title || ''));
+  const titleName = String(page.title || '').replace(/[（(]角色[）)]\s*$/, '').trim();
+  const info = neInfoTemplate(wt);
+  const nm = neSplitNames(info['姓名'] || '');
+  const name = nm.name || titleName;
+  const cats = (page.categories || []).map(function (c) { return String(c.title || '').replace(/^[^:]*:/, ''); });
+  let rarityLabel = '';
+  let rarity = 5;
+  if (cats.indexOf('A级角色') >= 0) { rarityLabel = 'A'; rarity = 4; }
+  else if (cats.indexOf('S级角色') >= 0) { rarityLabel = 'S'; rarity = 5; }
+  else if (/A级(?:可操作)?角色/.test(wt)) { rarityLabel = 'A'; rarity = 4; }
+  else { rarityLabel = 'S'; rarity = 5; }
+  let element = info['属性'] || '';
+  let weaponType = info['弧盘'] || '';
+  for (const c of cats) {
+    let m = /^(.+)属性角色$/.exec(c);
+    if (m) element = m[1];
+    m = /^(.+)弧盘角色$/.exec(c);
+    if (m) weaponType = m[1];
+  }
+  const version = info['版本'] || '';
+  const relM = /(\d+(?:\.\d+)?)/.exec(version);
+  const release = relM ? Number(relM[1]) : 0;
+  const file1 = neFileFromRef(info['图片1'] || '');
+  const splash = neThumb(file1, 600);
+  const className = neInline(info['定位'] || '').replace(/\s+/g, ' ').trim();
+  const honor = neInline(info['能力'] || info['契约'] || '').trim();
+  const cv = neInline(info['中文配音'] || '').trim();
+  const native = neInline(info['所属'] || '').trim();
+  const gender = neInline(info['性别'] || '').trim();
+  const birthday = neInline(info['生日'] || '').trim();
+  const intro = neCquote(wt);
+  const desc = neInline(neFindSection(wt, '角色介绍', 1));
+
+  const skillBody = neFindSection(wt, '技能', 2);
+  const skills = neBuildSkills(skillBody);
+  const awakenBody = neFindSection(wt, '觉醒', 1);
+  const constellations = neParseCons(awakenBody);
+  const resonance = neParseResonance(awakenBody);
+  const stories = neArchive(wt);
+  const updatedAt = (page.revisions && page.revisions[0] && page.revisions[0].timestamp) || '';
+
+  const facts = [];
+  if (rarityLabel) facts.push(['稀有度', rarityLabel + ' 级']);
+  if (element) facts.push(['属性', element]);
+  if (weaponType) facts.push(['弧盘', weaponType]);
+  if (className) facts.push(['定位', className]);
+  if (version) facts.push(['实装版本', version]);
+  if (honor) facts.push([info['契约'] && !info['能力'] ? '契约' : '能力', honor]);
+  if (birthday) facts.push(['生日', birthday]);
+  if (gender) facts.push(['性别', gender]);
+  if (native) facts.push(['所属', native]);
+  if (cv) facts.push(['中文配音', cv]);
+
+  return {
+    key: 'neverness:' + page.pageid, id: String(page.pageid), name: name,
+    title: '', appellation: nm.en || '', native: native, cv: cv,
+    desc: desc, intro: intro,
+    rarity: rarity, rarityLabel: rarityLabel, element: element, elementRaw: element,
+    weaponType: weaponType, className: className, honor: honor, version: version, release: release,
+    gender: gender, birthday: birthday,
+    icon: splash, splash: splash,
+    facts: facts, skills: skills, constellations: constellations, resonance: resonance, stories: stories,
+    hasSkills: skills.length > 0, hasCons: constellations.length > 0, hasStories: stories.length > 0,
+    gapNote: skills.length ? '' : '这份资料暂时还没有收录技能数据',
+    updatedAt: updatedAt,
+  };
+}
+
+function neExtractVar(src, name) {
+  const re = new RegExp('var\\s+' + name + '\\s*=\\s*');
+  const m = re.exec(src);
+  if (!m) return null;
+  let i = m.index + m[0].length;
+  const first = src[i];
+  if (first !== '[' && first !== '{') {
+    const end = src.indexOf(';', i);
+    try { return neLit(src.slice(i, end < 0 ? undefined : end).trim()); } catch (e) { return null; }
+  }
+  let depth = 0;
+  let quote = '';
+  let j = i;
+  for (; j < src.length; j++) {
+    const ch = src[j];
+    if (quote) { if (ch === '\\') { j++; continue; } if (ch === quote) quote = ''; continue; }
+    if (ch === "'" || ch === '"' || ch === '`') { quote = ch; continue; }
+    if (ch === '[' || ch === '{') depth++;
+    else if (ch === ']' || ch === '}') { depth--; if (depth === 0) { j++; break; } }
+  }
+  try { return neLit(src.slice(i, j)); } catch (e) { return null; }
+}
+
+function neLit(src) {
+  let i = 0;
+  const n = src.length;
+  function ws() {
+    for (;;) {
+      while (i < n && /\s/.test(src[i])) i++;
+      if (src[i] === '/' && src[i + 1] === '/') { while (i < n && src[i] !== '\n') i++; continue; }
+      if (src[i] === '/' && src[i + 1] === '*') { i += 2; while (i < n && !(src[i] === '*' && src[i + 1] === '/')) i++; i += 2; continue; }
+      break;
+    }
+  }
+  function str() {
+    const q = src[i++];
+    let s = '';
+    while (i < n) {
+      const ch = src[i++];
+      if (ch === '\\') {
+        const e = src[i++];
+        if (e === 'n') s += '\n'; else if (e === 't') s += '\t'; else if (e === 'r') s += '\r';
+        else if (e === 'u') { s += String.fromCharCode(parseInt(src.slice(i, i + 4), 16)); i += 4; }
+        else s += e;
+      } else if (ch === q) break; else s += ch;
+    }
+    return s;
+  }
+  function val() {
+    ws();
+    const c = src[i];
+    if (c === '[') {
+      i++; const a = [];
+      for (;;) { ws(); if (src[i] === ']') { i++; break; } a.push(val()); ws(); if (src[i] === ',') { i++; continue; } if (src[i] === ']') { i++; break; } throw new Error('neLit array @' + i); }
+      return a;
+    }
+    if (c === '{') {
+      i++; const o = {};
+      for (;;) {
+        ws(); if (src[i] === '}') { i++; break; }
+        let k;
+        if (src[i] === "'" || src[i] === '"') k = str(); else { const st = i; while (i < n && /[A-Za-z0-9_$]/.test(src[i])) i++; k = src.slice(st, i); }
+        ws(); if (src[i] !== ':') throw new Error('neLit key @' + i); i++;
+        o[k] = val(); ws();
+        if (src[i] === ',') { i++; continue; } if (src[i] === '}') { i++; break; } throw new Error('neLit obj @' + i);
+      }
+      return o;
+    }
+    if (c === "'" || c === '"') return str();
+    if (c === '-' || c === '+' || (c >= '0' && c <= '9') || c === '.') {
+      const m = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?/.exec(src.slice(i));
+      if (!m) throw new Error('neLit number @' + i);
+      i += m[0].length; return Number(m[0]);
+    }
+    if (src.startsWith('true', i)) { i += 4; return true; }
+    if (src.startsWith('false', i)) { i += 5; return false; }
+    if (src.startsWith('null', i)) { i += 4; return null; }
+    if (src.startsWith('undefined', i)) { i += 9; return null; }
+    throw new Error('neLit value @' + i + ' ' + JSON.stringify(src.slice(i, i + 20)));
+  }
+  return val();
+}
+
+function neFmtPercent(v) {
+  return (v * 100).toFixed(12).replace(/\.?0+$/, '') + '%';
+}
+function neParseWidget(wt) {
+  const src = String(wt || '');
+  const headers = neExtractVar(src, 'HEADERS');
+  const raw = neExtractVar(src, 'ROWS');
+  if (!Array.isArray(headers) || !headers.length || !Array.isArray(raw) || !raw.length) return null;
+  let levels = neExtractVar(src, 'LEVELS');
+  if (!Array.isArray(levels) || levels.length !== raw.length) levels = raw.map(function (_, i) { return i + 1; });
+  const multi = neExtractVar(src, 'MULTI_HIT') || {};
+  const cfmt = neExtractVar(src, 'COLUMN_FORMAT') || {};
+  const merges = neExtractVar(src, 'DEFAULT_MERGE_GROUPS') || [];
+  const gmap = new Map();
+  (Array.isArray(merges) ? merges : []).forEach(function (g) {
+    if (!g || !g.newHeader || !Array.isArray(g.sources)) return;
+    g.sources.forEach(function (s) { gmap.set(s, g); });
+  });
+  const cols = [];
+  const seen = new Set();
+  headers.forEach(function (h) {
+    const g = gmap.get(h);
+    if (g) {
+      if (seen.has(g.newHeader)) return; seen.add(g.newHeader);
+      cols.push({ header: String(g.newHeader), type: 'merge', sources: g.sources.slice() });
+    } else cols.push({ header: String(h), type: 'normal', index: headers.indexOf(h) });
+  });
+  function fmt(name, v) {
+    if (v === null || v === undefined || v === '') return '—';
+    const f = cfmt[name] || {};
+    const isInt = f.type === 'integer';
+    let s = isInt ? String(Math.round(Number(v))) : neFmtPercent(Number(v));
+    if (!isInt && Number(multi[name]) > 1) s += '*' + Number(multi[name]);
+    if (f.suffix) s += String(f.suffix);
+    return s;
+  }
+  const rows = raw.map(function (line) {
+    return cols.map(function (c) {
+      if (c.type === 'merge') {
+        return c.sources.map(function (srcName) {
+          const idx = headers.indexOf(srcName);
+          return idx < 0 ? '?' : fmt(srcName, Array.isArray(line) ? line[idx] : null);
+        }).join(' + ');
+      }
+      return fmt(String(headers[c.index]), Array.isArray(line) ? line[c.index] : null);
+    });
+  });
+  return { headers: cols.map(function (c) { return c.header; }), levels: levels, rows: rows };
+}
+
+async function neFetchWidgets(names) {
+  const out = {};
+  const uniq = Array.from(new Set(names.filter(Boolean)));
+  for (let i = 0; i < uniq.length; i += 40) {
+    const chunk = uniq.slice(i, i + 40);
+    const titles = chunk.map(function (n) { return '微件:' + String(n).replace(/^微件\s*[:：]\s*/, ''); }).join('|');
+    const json = await neApi({ action: 'query', prop: 'revisions', rvslots: 'main', rvprop: 'content', titles: titles });
+    const pages = (json.query && json.query.pages) || [];
+    for (const p of pages) {
+      if (p.missing !== undefined) continue;
+      const content = p.revisions && p.revisions[0] && p.revisions[0].slots && p.revisions[0].slots.main && p.revisions[0].slots.main.content;
+      if (!content) continue;
+      const short = String(p.title || '').replace(/^微件\s*[:：]\s*/, '');
+      out[short] = content;
+    }
+  }
+  return out;
+}
+
+async function neIndex() {
+  const pages = await nePages();
+  const chars = pages.map(function (p, pos) {
+    let detail;
+    try { detail = neParsePage(p); } catch (e) { return null; }
+    return {
+      key: detail.key, id: detail.id, name: detail.name, rarity: detail.rarity, rarityLabel: detail.rarityLabel,
+      element: detail.element, elementRaw: detail.element, weaponType: detail.weaponType, className: detail.className,
+      honor: detail.honor, icon: detail.icon, splash: '', release: detail.release, sortIndex: pos,
+      tags: [detail.rarityLabel + '级', detail.element, detail.weaponType].filter(Boolean),
+    };
+  }).filter(Boolean);
+  if (!chars.length) throw new Error('异环社区 WIKI 没有返回可用的角色资料');
+  return chars;
+}
+
+async function neDetail(id) {
+  const key = String(id);
+  const hit = neDetailMemo.get(key);
+  if (hit && Date.now() - hit.at < NE_MEMO_TTL) return hit.value;
+  const pages = await nePages();
+  const page = pages.find(function (p) { return String(p.pageid) === key || p.title === key; });
+  if (!page) throw new Error('异环社区 WIKI 没有找到这个角色：' + key);
+  const detail = neParsePage(page);
+  const names = [];
+  detail.skills.forEach(function (s) { (s.widgets || []).forEach(function (w) { names.push(w.name); }); });
+  let wmap = {};
+  if (names.length) {
+    try { wmap = await neFetchWidgets(names); } catch (e) { wmap = {}; }
+  }
+  detail.skills.forEach(function (s) {
+    const tables = [];
+    (s.widgets || []).forEach(function (w) {
+      const content = wmap[w.name];
+      if (!content) return;
+      try {
+        const t = neParseWidget(content);
+        if (t && t.headers.length && t.rows.length) { t.title = w.title; tables.push(t); }
+      } catch (e) {}
+    });
+    delete s.widgets;
+    if (tables.length) s.tables = tables;
+  });
+  neDetailMemo.set(key, { at: Date.now(), value: detail });
+  return detail;
+}
+
+
+/* ------------------------------------------------------------------ */
+
+/* ------------------------------------------------------------------ */
+/* 绝区零：BWIKI 静态资料（2026-12-24 round23，图鉴只读资料页）        */
+/* ------------------------------------------------------------------ */
+const ZZZ_WIKI_API = 'https://wiki.biligame.com/zzz/api.php';
+const ZZZ_WIKI_TTL = 10 * 60 * 1000;
+const zzzDetailMemo = new Map();
+/* 绝区零 BWIKI 静态资料修正表（2026-12-24 抓取自 wiki.biligame.com/zzz 65 个角色页）：id → {页名, 稀有度, 属性, 特性} */
+const ZZZ_WIKI_ART = {"1011":"https://patchwiki.biligame.com/images/zzz/thumb/2/2c/b2nsjfpzj7zunvpzhd6elagevtv5rw3.png/480px-%E8%A7%92%E8%89%B2%E7%AB%8B%E7%BB%98-%E5%AE%89%E6%AF%94.png","1021":"https://patchwiki.biligame.com/images/zzz/thumb/5/5d/iujgf90ks7g6grel632bkl72b2ko8ml.png/480px-%E8%A7%92%E8%89%B2%E7%AB%8B%E7%BB%98-%E7%8C%AB%E5%8F%88.png","1031":"https://patchwiki.biligame.com/images/zzz/thumb/d/d2/8i2skjn9mqhk2dcdh5sk832518xbsv3.png/480px-%E8%A7%92%E8%89%B2%E7%AB%8B%E7%BB%98-%E5%A6%AE%E5%8F%AF.png","1041":"https://patchwiki.biligame.com/images/zzz/thumb/8/8f/5lni87qdf8kab6tseh5wiiwo1kcffsj.png/480px-%E8%A7%92%E8%89%B2%E7%AB%8B%E7%BB%98-%E3%80%8C11%E5%8F%B7%E3%80%8D.png","1051":"https://patchwiki.biligame.com/images/zzz/thumb/e/e0/a6jeic4zn267ulox6gjdgnu0xjm8bxg.png/480px-%E8%A7%92%E8%89%B2%E7%AB%8B%E7%BB%98-%E4%BC%8A%E5%BE%B7%E6%B5%B7%E8%8E%89.png","1061":"https://patchwiki.biligame.com/images/zzz/thumb/c/c3/g2jka2mr2rway0ou0fnf6jtfqflq4t3.png/480px-%E8%A7%92%E8%89%B2%E7%AB%8B%E7%BB%98-%E5%8F%AF%E7%90%B3.png","1071":"https://patchwiki.biligame.com/images/zzz/thumb/3/3c/7ukg0ynp8mf3zevo86bn7b6c1jkwj7d.png/480px-%E8%A7%92%E8%89%B2%E7%AB%8B%E7%BB%98-%E5%87%AF%E6%92%92.png","1081":"https://patchwiki.biligame.com/images/zzz/thumb/b/b9/hcc2tnfb926ra2j01rmghh6t10s2o2o.png/480px-%E8%A7%92%E8%89%B2%E7%AB%8B%E7%BB%98-%E6%AF%94%E5%88%A9.png","1091":"https://patchwiki.biligame.com/images/zzz/thumb/3/37/2lasbws34i96v3801bsg8bpy8hygj0r.png/480px-%E8%A7%92%E8%89%B2%E7%AB%8B%E7%BB%98-%E9%9B%85.png","1101":"https://patchwiki.biligame.com/images/zzz/thumb/9/9c/80dhqm3q31lf5e0d2zjrtclxqkexu7x.png/480px-%E8%A7%92%E8%89%B2%E7%AB%8B%E7%BB%98-%E7%8F%82%E8%95%BE%E5%A6%B2.png","1111":"https://patchwiki.biligame.com/images/zzz/thumb/e/e3/2bvs3y37ivhywje3zdagua0ll7knlpo.png/480px-%E8%A7%92%E8%89%B2%E7%AB%8B%E7%BB%98-%E5%AE%89%E4%B8%9C.png","1121":"https://patchwiki.biligame.com/images/zzz/thumb/1/1d/oerl3gkvy6y2t2favc73yhdpitemcli.png/480px-%E8%A7%92%E8%89%B2%E7%AB%8B%E7%BB%98-%E6%9C%AC.png","1131":"https://patchwiki.biligame.com/images/zzz/thumb/c/c2/35z21svpnq3js7fivtpmgw77pml4ig4.png/480px-%E8%A7%92%E8%89%B2%E7%AB%8B%E7%BB%98-%E8%8B%8D%E8%A7%92.png","1141":"https://patchwiki.biligame.com/images/zzz/thumb/2/23/5ghjducgfuc5ljl3f0y13r74xqhvfwz.png/480px-%E8%A7%92%E8%89%B2%E7%AB%8B%E7%BB%98-%E8%8E%B1%E5%8D%A1%E6%81%A9.png","1151":"https://patchwiki.biligame.com/images/zzz/thumb/7/76/cnfmxoptahhqtt62zipexkorf7ksi4d.png/480px-%E8%A7%92%E8%89%B2%E7%AB%8B%E7%BB%98-%E9%9C%B2%E8%A5%BF.png","1161":"https://patchwiki.biligame.com/images/zzz/thumb/b/bc/pli5v76ka8j9kf047g43vkxtuqvs990.png/480px-%E8%A7%92%E8%89%B2%E7%AB%8B%E7%BB%98-%E8%8E%B1%E7%89%B9.png","1171":"https://patchwiki.biligame.com/images/zzz/thumb/0/05/7g0be9d0ssmcqk8cjmf2co8rugonj3a.png/480px-%E8%A7%92%E8%89%B2%E7%AB%8B%E7%BB%98-%E6%9F%8F%E5%A6%AE%E6%80%9D.png","1181":"https://patchwiki.biligame.com/images/zzz/thumb/5/58/nw5y9tvrqvyl8lxhux266pdguvh9l0g.png/480px-%E8%A7%92%E8%89%B2%E7%AB%8B%E7%BB%98-%E6%A0%BC%E8%8E%89%E4%B8%9D.png","1191":"https://patchwiki.biligame.com/images/zzz/thumb/b/b1/0zf0pp4ougzv7n6rnvimn1bckp9ywdx.png/480px-%E8%A7%92%E8%89%B2%E7%AB%8B%E7%BB%98-%E8%89%BE%E8%8E%B2.png","1201":"https://patchwiki.biligame.com/images/zzz/thumb/a/a4/5kd0kdc9wkl65u7187klio3ifk5zzth.png/480px-%E8%A7%92%E8%89%B2%E7%AB%8B%E7%BB%98-%E6%82%A0%E7%9C%9F.png","1211":"https://patchwiki.biligame.com/images/zzz/thumb/8/83/a9cxm4j8i1gcm16w7auxft1lz0dq4u9.png/480px-%E8%A7%92%E8%89%B2%E7%AB%8B%E7%BB%98-%E4%B8%BD%E5%A8%9C.png","1221":"https://patchwiki.biligame.com/images/zzz/thumb/9/93/i44ddbmqtt61j4agovwj99ymd7rarij.png/480px-%E8%A7%92%E8%89%B2%E7%AB%8B%E7%BB%98-%E6%9F%B3.png","1241":"https://patchwiki.biligame.com/images/zzz/thumb/4/42/gkirfsh1cg7uj2mvhzgqsftlgzpxv1q.png/480px-%E8%A7%92%E8%89%B2%E7%AB%8B%E7%BB%98-%E6%9C%B1%E9%B8%A2.png","1251":"https://patchwiki.biligame.com/images/zzz/thumb/6/67/tj6elwsb4f8gw4ir24f1ap5tq5d37vv.png/480px-%E8%A7%92%E8%89%B2%E7%AB%8B%E7%BB%98-%E9%9D%92%E8%A1%A3.png","1261":"https://patchwiki.biligame.com/images/zzz/thumb/d/dd/9ddhs5t2kksc1m93rsk3xv5efkjussm.png/480px-%E8%A7%92%E8%89%B2%E7%AB%8B%E7%BB%98-%E7%AE%80.png","1271":"https://patchwiki.biligame.com/images/zzz/thumb/4/4e/1l2qbnps1ape41rdafc33beheu4yba2.png/480px-%E8%A7%92%E8%89%B2%E7%AB%8B%E7%BB%98-%E8%B5%9B%E6%96%AF.png","1281":"https://patchwiki.biligame.com/images/zzz/thumb/2/25/go56f0wjnd8ajdu29xwgl1fqmntbmnp.png/480px-%E8%A7%92%E8%89%B2%E7%AB%8B%E7%BB%98-%E6%B4%BE%E6%B4%BE.png","1291":"https://patchwiki.biligame.com/images/zzz/thumb/1/15/8u6hmyvloam4ufk15ptvrl809xqiof7.png/480px-%E8%A7%92%E8%89%B2%E7%AB%8B%E7%BB%98-%E9%9B%A8%E6%9E%9C.png","1301":"https://patchwiki.biligame.com/images/zzz/thumb/9/98/lvmbpxr6mz179z0b9v256scijv2431k.png/480px-%E8%A7%92%E8%89%B2%E7%AB%8B%E7%BB%98-%E5%A5%A5%E8%8F%B2%E4%B8%9D%26%E3%80%8C%E9%AC%BC%E7%81%AB%E3%80%8D.png","1311":"https://patchwiki.biligame.com/images/zzz/thumb/f/f7/5iz1l0q3ajhw4coc0pdr2xv69vk2hme.png/480px-%E8%A7%92%E8%89%B2%E7%AB%8B%E7%BB%98-%E8%80%80%E5%98%89%E9%9F%B3.png","1321":"https://patchwiki.biligame.com/images/zzz/thumb/e/ee/4jv78wqmht43m29qfw8rnj5pm087j2v.png/480px-%E8%A7%92%E8%89%B2%E7%AB%8B%E7%BB%98-%E4%BC%8A%E8%8A%99%E7%90%B3.png","1331":"https://patchwiki.biligame.com/images/zzz/thumb/b/b1/qhhhhw3d0yb32zu5p5pt3s4wwb6050n.png/480px-%E8%A7%92%E8%89%B2%E7%AB%8B%E7%BB%98-%E8%96%87%E8%96%87%E5%AE%89.png","1341":"https://patchwiki.biligame.com/images/zzz/thumb/d/d5/cffchcbcrmg1o8kus46i233p6tm0l7n.png/480px-%E8%A7%92%E8%89%B2%E7%AB%8B%E7%BB%98-%E7%85%A7.png","1351":"https://patchwiki.biligame.com/images/zzz/thumb/8/8e/ria6ygadj7eqwdti9m632ieyztdfsjb.png/480px-%E8%A7%92%E8%89%B2%E7%AB%8B%E7%BB%98-%E6%B3%A2%E5%8F%AF%E5%A8%9C.png","1361":"https://patchwiki.biligame.com/images/zzz/thumb/9/9d/hw3wflfhwge31k90nn33w1emctjndzc.png/480px-%E8%A7%92%E8%89%B2%E7%AB%8B%E7%BB%98-%E3%80%8C%E6%89%B3%E6%9C%BA%E3%80%8D.png","1371":"https://patchwiki.biligame.com/images/zzz/thumb/2/2a/0lh8c3trm6f6n522r884xfghpg1nwf9.png/480px-%E8%A7%92%E8%89%B2%E7%AB%8B%E7%BB%98-%E4%BB%AA%E7%8E%84.png","1381":"https://patchwiki.biligame.com/images/zzz/thumb/0/01/ocx5yjr5vpk55yyegu7wihtrsi7wb95.png/480px-%E8%A7%92%E8%89%B2%E7%AB%8B%E7%BB%98-%E9%9B%B6%E5%8F%B7%C2%B7%E5%AE%89%E6%AF%94.png","1391":"https://patchwiki.biligame.com/images/zzz/thumb/c/cd/by3lki3hkf5ogvessaxihvqno7v0yog.png/480px-%E8%A7%92%E8%89%B2%E7%AB%8B%E7%BB%98-%E6%A9%98%E7%A6%8F%E7%A6%8F.png","1401":"https://patchwiki.biligame.com/images/zzz/thumb/0/00/7l3dugantojf0q7ox56w1egxcts727z.png/480px-%E8%A7%92%E8%89%B2%E7%AB%8B%E7%BB%98-%E7%88%B1%E4%B8%BD%E4%B8%9D.png","1411":"https://patchwiki.biligame.com/images/zzz/thumb/a/a6/55mbt9v0atbyklz4xp3v4znxl5k9bug.png/480px-%E8%A7%92%E8%89%B2%E7%AB%8B%E7%BB%98-%E6%9F%9A%E5%8F%B6.png","1421":"https://patchwiki.biligame.com/images/zzz/thumb/b/bb/9u71434d8hqi1nrpl9z70lu9pwesoqh.png/480px-%E8%A7%92%E8%89%B2%E7%AB%8B%E7%BB%98-%E6%BD%98%E5%BC%95%E5%A3%B6.png","1431":"https://patchwiki.biligame.com/images/zzz/thumb/b/bb/r9bbu7d0xedka8y881eagyhpyxgv9pg.png/480px-%E8%A7%92%E8%89%B2%E7%AB%8B%E7%BB%98-%E5%8F%B6%E7%9E%AC%E5%85%89.png","1441":"https://patchwiki.biligame.com/images/zzz/thumb/c/c3/serh9tdxqbg50mhbmz1xnh7c1jk6dnh.png/480px-%E8%A7%92%E8%89%B2%E7%AB%8B%E7%BB%98-%E7%9C%9F%E6%96%97.png","1451":"https://patchwiki.biligame.com/images/zzz/thumb/9/9f/spehczpjrwbpju3h0uqq5sc7ey8m7l5.png/480px-%E8%A7%92%E8%89%B2%E7%AB%8B%E7%BB%98-%E5%8D%A2%E8%A5%BF%E5%A8%85.png","1461":"https://patchwiki.biligame.com/images/zzz/thumb/0/01/6wsilyiinersjg4emxn19edbgozj00d.png/480px-%E8%A7%92%E8%89%B2%E7%AB%8B%E7%BB%98-%E3%80%8C%E5%B8%AD%E5%BE%B7%E3%80%8D.png","1471":"https://patchwiki.biligame.com/images/zzz/thumb/2/25/5s8gwjddeied7s4ax8dcjrb8pzj9apg.png/480px-%E8%A7%92%E8%89%B2%E7%AB%8B%E7%BB%98-%E8%88%AC%E5%B2%B3.png","1481":"https://patchwiki.biligame.com/images/zzz/thumb/2/25/2komc66canwbm3vo5r7tr4eua07a9yl.png/480px-%E8%A7%92%E8%89%B2%E7%AB%8B%E7%BB%98-%E7%90%89%E9%9F%B3.png","1491":"https://patchwiki.biligame.com/images/zzz/thumb/e/e4/oc7hltup2n476uixkoz845itve6g8xh.png/480px-%E8%A7%92%E8%89%B2%E7%AB%8B%E7%BB%98-%E5%8D%83%E5%A4%8F.png","1501":"https://patchwiki.biligame.com/images/zzz/thumb/b/ba/g8yqjs7y0uuzque1nur7lcxsa1bha18.png/480px-%E8%A7%92%E8%89%B2%E7%AB%8B%E7%BB%98-%E7%88%B1%E8%8A%AE.png","1511":"https://patchwiki.biligame.com/images/zzz/thumb/d/dd/nnk6peea14blkoljs2zas0junmslyqk.png/480px-%E8%A7%92%E8%89%B2%E7%AB%8B%E7%BB%98-%E5%8D%97%E5%AE%AB%E7%BE%BD.png","1521":"https://patchwiki.biligame.com/images/zzz/thumb/8/8a/s3d6ccd77nhqaw0xdkabl4ejeh96qb2.png/480px-%E8%A7%92%E8%89%B2%E7%AB%8B%E7%BB%98-%E5%B8%8C%E5%B8%8C%E8%8A%99.png","1531":"https://patchwiki.biligame.com/images/zzz/thumb/d/da/66qfw3won0my9zrnlnmhu881v7dkbkx.png/480px-%E8%A7%92%E8%89%B2%E7%AB%8B%E7%BB%98-%E6%98%9F%E5%BE%BD%C2%B7%E6%AF%94%E5%88%A9.png","1541":"https://patchwiki.biligame.com/images/zzz/thumb/7/7c/trf3hcwy4s8ox87dtwkr86j2rebvnls.png/480px-%E8%A7%92%E8%89%B2%E7%AB%8B%E7%BB%98-%E6%99%AE%E7%BD%97%E7%B1%B3%E5%A8%85.png","1551":"https://patchwiki.biligame.com/images/zzz/thumb/6/65/je3jbd0lb434x6tj121tpemix70hyok.png/480px-%E8%A7%92%E8%89%B2%E7%AB%8B%E7%BB%98-%E4%BD%A9%E6%B4%9B%E4%BC%8A%E6%96%AF.png","1561":"https://patchwiki.biligame.com/images/zzz/thumb/2/28/7ig6ktymorss8fl0zu9muzsxhdkin46.png/480px-%E8%A7%92%E8%89%B2%E7%AB%8B%E7%BB%98-%E7%BB%B4%E7%90%B3%E5%A8%9C.png","1571":"https://patchwiki.biligame.com/images/zzz/thumb/a/a4/6b32c3ngkhpl0882k67zjb3kw9ybgex.png/480px-%E8%A7%92%E8%89%B2%E7%AB%8B%E7%BB%98-%E8%AF%BA%E5%A7%86.png","1581":"https://patchwiki.biligame.com/images/zzz/thumb/3/3d/kw4epcm7p28h7zyy907i08sgm3n5l11.png/480px-%E8%A7%92%E8%89%B2%E7%AB%8B%E7%BB%98-%E8%95%BE%E7%B1%B3%E5%9F%83%E5%B0%94.png","1591":"https://patchwiki.biligame.com/images/zzz/thumb/6/60/t8ia7xc3moufv5hvst72ngn7dwtgvj8.png/480px-%E8%A7%92%E8%89%B2%E7%AB%8B%E7%BB%98-%E5%B8%8C%E6%A0%BC%E8%8E%89%E5%BE%B7.png","1601":"https://patchwiki.biligame.com/images/zzz/thumb/8/82/16bbpt8v0iozbbd5q140ejxnz7d7rdv.png/480px-%E8%A7%92%E8%89%B2%E7%AB%8B%E7%BB%98-%E6%8C%BD%E6%98%BC.png","1611":"https://patchwiki.biligame.com/images/zzz/thumb/a/a3/oxcqfsq6hurenx36hregm81cfq7sg29.png/480px-%E8%A7%92%E8%89%B2%E7%AB%8B%E7%BB%98-%E5%85%8B%E6%8B%89%E8%95%BE.png","1621":"https://patchwiki.biligame.com/images/zzz/thumb/6/6e/pbjjctdqpm1tfp4jtyv8bjt8a40ls9t.png/480px-%E8%A7%92%E8%89%B2%E7%AB%8B%E7%BB%98-%E6%B4%9B%E5%85%8B%E8%8C%9C.png","1631":"https://patchwiki.biligame.com/images/zzz/thumb/a/af/1g4ysooydwx5bspjxnvmnh07705xe6h.png/480px-%E8%A7%92%E8%89%B2%E7%AB%8B%E7%BB%98-%E8%B5%9B%E7%BB%B4%E9%87%8C%E5%AE%89.png","1641":"https://patchwiki.biligame.com/images/zzz/c/ce/bz8bhj86s2ogk73z47vm0orbqgk00gm.png","1651":"https://patchwiki.biligame.com/images/zzz/thumb/f/f5/hdqwpc37gfux1f861ym4gd9plmexmov.png/480px-%E8%A7%92%E8%89%B2%E7%AB%8B%E7%BB%98-%E5%8D%A1%E8%8A%99%E5%8D%A1.png","1661":"https://patchwiki.biligame.com/images/zzz/thumb/d/dd/pplm6nd13n8et58czduo7k9cnp5c5l9.png/480px-%E8%A7%92%E8%89%B2%E7%AB%8B%E7%BB%98-%E7%9F%A5%E6%9B%B4%E9%B8%9F.png"};
+/* BWIKI 的「角色立绘-<名>.png」480px 缩略图：详情页的官方立绘。Enka 的 /ui/zzz/IconRole21.png 只有头像大小（实测 1644px 宽但只是头部图标），所以详情立绘改用它。 */
+const ZZZ_WIKI_PAGE = {"1011":"安比","1021":"猫又","1031":"妮可","1041":"「11号」","1051":"伊德海莉","1061":"可琳","1071":"凯撒","1081":"比利","1091":"雅","1101":"珂蕾妲","1111":"安东","1121":"本","1131":"苍角","1141":"莱卡恩","1151":"露西","1161":"莱特","1171":"柏妮思","1181":"格莉丝","1191":"艾莲","1201":"悠真","1211":"丽娜","1221":"柳","1241":"朱鸢","1251":"青衣","1261":"简","1271":"赛斯","1281":"派派","1291":"雨果","1301":"奥菲丝&「鬼火」","1311":"耀嘉音","1321":"伊芙琳","1331":"薇薇安","1341":"照","1351":"波可娜","1361":"「扳机」","1371":"仪玄","1381":"零号·安比","1391":"橘福福","1401":"爱丽丝","1411":"柚叶","1421":"潘引壶","1431":"叶瞬光","1441":"真斗","1451":"卢西娅","1461":"「席德」","1471":"般岳","1481":"琉音","1491":"千夏","1501":"爱芮","1511":"南宫羽","1521":"希希芙","1531":"星徽·比利","1541":"普罗米娅","1551":"佩洛伊斯","1561":"维琳娜","1571":"诺姆","1581":"蕾米埃尔","1591":"希格莉德","1601":"挽昼","1611":"克拉蕾","1621":"洛克茜","1631":"赛维里安","1641":"菲欧妮","1651":"卡芙卡","1661":"知更鸟"};
+const ZZZ_WIKI_FIX = {"1011":{"r":4,"e":"电","w":"击破"},"1021":{"r":5,"e":"物理","w":"强攻"},"1031":{"r":4,"e":"以太","w":"支援"},"1041":{"r":5,"e":"火","w":"强攻"},"1051":{"r":5,"e":"冰","w":"命破"},"1061":{"r":4,"e":"物理","w":"强攻"},"1071":{"r":5,"e":"物理","w":"防护"},"1081":{"r":4,"e":"物理","w":"强攻"},"1091":{"r":5,"e":"烈霜","w":"异常"},"1101":{"r":5,"e":"火","w":"击破"},"1111":{"r":4,"e":"电","w":"强攻"},"1121":{"r":4,"e":"火","w":"防护"},"1131":{"r":4,"e":"冰","w":"支援"},"1141":{"r":5,"e":"冰","w":"击破"},"1151":{"r":4,"e":"火","w":"支援"},"1161":{"r":5,"e":"火","w":"击破"},"1171":{"r":5,"e":"火","w":"异常"},"1181":{"r":5,"e":"电","w":"异常"},"1191":{"r":5,"e":"冰","w":"强攻"},"1201":{"r":5,"e":"电","w":"强攻"},"1211":{"r":5,"e":"电","w":"支援"},"1221":{"r":5,"e":"电","w":"异常"},"1241":{"r":5,"e":"以太","w":"强攻"},"1251":{"r":5,"e":"电","w":"击破"},"1261":{"r":5,"e":"物理","w":"异常"},"1271":{"r":4,"e":"电","w":"防护"},"1281":{"r":4,"e":"物理","w":"异常"},"1291":{"r":5,"e":"冰","w":"强攻"},"1301":{"r":5,"e":"火","w":"强攻"},"1311":{"r":5,"e":"以太","w":"支援"},"1321":{"r":5,"e":"火","w":"强攻"},"1331":{"r":5,"e":"以太","w":"异常"},"1341":{"r":5,"e":"冰","w":"防护"},"1351":{"r":4,"e":"物理","w":"击破"},"1361":{"r":5,"e":"电","w":"击破"},"1371":{"r":5,"e":"玄墨","w":"命破"},"1381":{"r":5,"e":"电","w":"强攻"},"1391":{"r":5,"e":"火","w":"击破"},"1401":{"r":5,"e":"物理","w":"异常"},"1411":{"r":5,"e":"物理","w":"支援"},"1421":{"r":4,"e":"物理","w":"防护"},"1431":{"r":5,"e":"凛刃","w":"强攻"},"1441":{"r":4,"e":"火","w":"命破"},"1451":{"r":5,"e":"以太","w":"支援"},"1461":{"r":5,"e":"电","w":"强攻"},"1471":{"r":5,"e":"火","w":"命破"},"1481":{"r":5,"e":"物理","w":"击破"},"1491":{"r":5,"e":"物理","w":"支援"},"1501":{"r":5,"e":"以太","w":"异常"},"1511":{"r":5,"e":"以太","w":"击破"},"1521":{"r":5,"e":"电","w":"强攻"},"1531":{"r":5,"e":"物理","w":"命破"},"1541":{"r":5,"e":"冰","w":"异常"},"1551":{"r":5,"e":"以太","w":"强攻"},"1561":{"r":5,"e":"风","w":"异常"},"1571":{"r":5,"e":"火","w":"击破"},"1581":{"r":5,"e":"流明","w":"异常"},"1591":{"r":5,"e":"冰","w":"强攻"},"1601":{"r":5,"e":"燎源","w":"锋御"},"1611":{"r":5,"e":"电","w":"锋御"},"1621":{"r":5,"e":"风","w":"击破"},"1631":{"r":5,"e":"风","w":"强攻"},"1641":{"r":5,"e":"火","w":"异常"},"1651":{"r":5,"e":"电","w":"异常"},"1661":{"r":5,"e":"以太","w":"防护"}};
+
+'use strict';
+/* round23 绝区零 BWIKI 静态资料解析（独立可测试版；随后并入 electron/codex-sources.js） */
+
+function zzzEntities(s) {
+  const map = { nbsp: ' ', amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", hellip: '…', mdash: '—', ndash: '–', middot: '·', ldquo: '“', rdquo: '”', lsquo: '‘', rsquo: '’', times: '×', bull: '•', laquo: '«', raquo: '»', copy: '©', reg: '®', trade: '™', deg: '°', ensp: ' ', emsp: ' ' };
+  return String(s == null ? '' : s).replace(/&(#x[0-9a-f]+|#\d+|[a-z][a-z0-9]*);/gi, function (m, e) {
+    if (e[0] === '#') {
+      const n = e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
+      return isFinite(n) && n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : m;
+    }
+    return Object.prototype.hasOwnProperty.call(map, e.toLowerCase()) ? map[e.toLowerCase()] : m;
+  });
+}
+
+/* 在顶层按单个字符切分（跳过 {{…}} 与 [[…]] 内部） */
+function zzzSplitTop(s, sep) {
+  const out = []; let depth = 0, buf = '';
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (ch === '{' && s[i + 1] === '{') { depth++; buf += '{{'; i++; continue; }
+    if (ch === '}' && s[i + 1] === '}') { depth = Math.max(0, depth - 1); buf += '}}'; i++; continue; }
+    if (ch === '[' && s[i + 1] === '[') { depth++; buf += '[['; i++; continue; }
+    if (ch === ']' && s[i + 1] === ']') { depth = Math.max(0, depth - 1); buf += ']]'; i++; continue; }
+    if (ch === sep && depth === 0) { out.push(buf); buf = ''; continue; }
+    buf += ch;
+  }
+  out.push(buf);
+  return out;
+}
+
+/* start 指向 '{{'，返回配对 '}}' 之后的下标（失败 -1） */
+function zzzBraceEnd(s, start) {
+  let depth = 0;
+  for (let i = start; i < s.length - 1; i++) {
+    if (s[i] === '{' && s[i + 1] === '{') { depth++; i++; continue; }
+    if (s[i] === '}' && s[i + 1] === '}') { depth--; if (depth <= 0) return i + 2; i++; }
+  }
+  return -1;
+}
+
+function zzzTemplates(s) {
+  const out = []; let i = 0;
+  while (i < s.length) {
+    const st = s.indexOf('{{', i);
+    if (st < 0) break;
+    const end = zzzBraceEnd(s, st);
+    if (end < 0) break;
+    out.push({ start: st, end: end, inner: s.slice(st + 2, end - 2) });
+    i = end;
+  }
+  return out;
+}
+
+function zzzParseTemplate(inner) {
+  const parts = zzzSplitTop(String(inner || ''), '|');
+  let name = String(parts.shift() || '').trim();
+  if (name.indexOf('\n') >= 0) name = name.split('\n')[0].trim();
+  const named = {}; const order = [];
+  for (const raw of parts) {
+    const p = String(raw);
+    const eq = p.indexOf('=');
+    if (eq > 0) {
+      const k = p.slice(0, eq).trim();
+      if (k && !/[\n{}\[\]|=]/.test(k)) { named[k] = p.slice(eq + 1).trim(); order.push({ key: k, value: named[k] }); continue; }
+    }
+    order.push({ key: '', value: p.trim() });
+  }
+  return { name: name, named: named, order: order };
+}
+
+function zzzTplName(inner) {
+  let n = String(inner || '').trim();
+  if (n.indexOf('\n') >= 0) n = n.split('\n')[0].trim();
+  const bar = n.indexOf('|');
+  if (bar >= 0) n = n.slice(0, bar).trim();
+  return n;
+}
+
+/* 文本里单个 {{…}} 的展开（内部不再有嵌套） */
+function zzzInlineTpl(inner, charName) {
+  const s = String(inner || '').trim();
+  if (s.startsWith('#')) return '';
+  if (/^PAGENAME$/i.test(s.trim())) return charName || '';
+  const segs = zzzSplitTop(s, '|').map(function (x) { return x.trim(); });
+  const name = segs.shift() || '';
+  if (/^(颜色|color)$/i.test(name)) return segs.length >= 2 ? segs[segs.length - 1] : '';
+  if (/^(图标|icon)$/i.test(name)) return segs.length ? segs[segs.length - 1] : '';
+  if (/^(效果说明|黑幕|heimu)$/i.test(name)) return segs.join('');
+  if (/^等号$/.test(name)) return '=';
+  return '';
+}
+
+function zzzPlain(wt, charName) {
+  let s = String(wt == null ? '' : wt).replace(/\r\n?/g, '\n');
+  s = s.replace(/<!--[\s\S]*?-->/g, '');
+  s = s.replace(/<ref[^>]*\/>/gi, '').replace(/<ref[^>]*>[\s\S]*?<\/ref>/gi, '');
+  s = s.replace(/<br\s*\/?>/gi, '\n');
+  for (let k = 0; k < 80; k++) {
+    const m = /\{\{([^{}]*)\}\}/.exec(s);
+    if (!m) break;
+    s = s.slice(0, m.index) + zzzInlineTpl(m[1], charName) + s.slice(m.index + m[0].length);
+  }
+  /* 模板嵌套超过预算（或病态未闭合）时，残余的 {{ }} 一律丢弃，绝不把原始模板语法露给玩家 */
+  s = s.replace(/\{\{[^{}]*\}\}/g, '').replace(/[{}]{2,}/g, '');
+  s = s.replace(/\[\[\s*(?:File|文件|Image|Category|分类)\s*:[^\]]*\]\]/gi, '');
+  s = s.replace(/\[\[([^\]|]+)\|([^\]]*)\]\]/g, '$2').replace(/\[\[([^\]]*)\]\]/g, '$1');
+  s = s.replace(/'''?/g, '');
+  s = s.replace(/<\/?[a-zA-Z][^>]*>/g, '');
+  s = zzzEntities(s);
+  s = s.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+  return s;
+}
+
+/* ---------- 安全算术求值（绝不用 eval / new Function） ---------- */
+function zzzExpr(src, lv) {
+  const s = String(src == null ? '' : src).toLowerCase().replace(/\s+/g, '');
+  let i = 0;
+  function primary() {
+    const c = s[i];
+    if (c === '(') { i++; const v = addsub(); if (s[i] !== ')') throw new Error('paren'); i++; return v; }
+    if (c && c >= 'a' && c <= 'z') {
+      let st = i; while (i < s.length && s[i] >= 'a' && s[i] <= 'z') i++;
+      const w = s.slice(st, i);
+      if (w === 'lv') return lv;
+      if (s[i] === '(') {
+        i++; const v = addsub(); if (s[i] !== ')') throw new Error('fn'); i++;
+        if (w === 'floor') return Math.floor(v);
+        if (w === 'ceil') return Math.ceil(v);
+        if (w === 'round') return Math.round(v);
+        throw new Error('fnname');
+      }
+      throw new Error('word');
+    }
+    let st = i; while (i < s.length && ((s[i] >= '0' && s[i] <= '9') || s[i] === '.')) i++;
+    if (st === i) throw new Error('num');
+    const n = Number(s.slice(st, i));
+    if (!isFinite(n)) throw new Error('nan');
+    return n;
+  }
+  function muldiv() {
+    let v = primary();
+    while (s[i] === '*' || s[i] === '/') { const op = s[i++]; const r = primary(); v = op === '*' ? v * r : v / r; }
+    return v;
+  }
+  function addsub() {
+    let v = muldiv();
+    while (s[i] === '+' || s[i] === '-') { const op = s[i++]; const r = muldiv(); v = op === '+' ? v + r : v - r; }
+    return v;
+  }
+  try { const v = addsub(); if (i !== s.length) return NaN; return isFinite(v) ? v : NaN; } catch (e) { return NaN; }
+}
+
+function zzzFmt(v, digits) {
+  if (!isFinite(v)) return '';
+  if (digits != null) {
+    const p = Math.pow(10, digits);
+    return (Math.round((v + (v >= 0 ? 1 : -1) * 1e-9) * p) / p).toFixed(digits);
+  }
+  const r = Math.round(v * 1e6) / 1e6;
+  let s = String(r);
+  if (/e/i.test(s)) s = r.toFixed(6).replace(/0+$/, '').replace(/\.$/, '');
+  return s;
+}
+
+/* 返回长度 maxLevel 的字符串数组，或 null（无数据 / 算不出来） */
+function zzzFormulaValue(rawVal, maxLevel, unit) {
+  const raw = String(rawVal == null ? '' : rawVal).trim();
+  if (!raw || raw.startsWith('*')) return null;
+  const u = String(unit == null ? '' : unit).trim();
+  const withUnit = function (v) { return u && !String(v).endsWith(u) ? String(v) + u : String(v); };
+  const out = [];
+  if (raw.indexOf('、') >= 0) {
+    const parts = raw.split('、').map(function (x) { return x.trim(); });
+    for (let l = 1; l <= maxLevel; l++) out.push(parts[l - 1] ? withUnit(parts[l - 1]) : '');
+    return out;
+  }
+  if (raw.indexOf('；') >= 0) {
+    const segs = raw.split('；').map(function (x) { return x.trim(); });
+    for (let l = 1; l <= maxLevel; l++) {
+      const chunks = [];
+      for (let j = 0; j + 1 < segs.length; j += 2) {
+        const v = zzzExpr(segs[j], l);
+        if (!isFinite(v)) return null;
+        let piece = withUnit(zzzFmt(v));
+        const cnt = Number(segs[j + 1]);
+        if (isFinite(cnt) && cnt > 1) piece += '*' + zzzFmt(cnt);
+        chunks.push(piece);
+      }
+      out.push(chunks.join(' + '));
+    }
+    return out;
+  }
+  let digits = null; let body = raw;
+  const m = /^(.*?)\s*round\s*(\d+)\s*$/i.exec(raw);
+  if (m) { digits = Math.min(6, Math.max(0, Number(m[2]) || 0)); body = m[1].trim(); }
+  for (let l = 1; l <= maxLevel; l++) {
+    const v = zzzExpr(body, l);
+    if (!isFinite(v)) return null;
+    out.push(withUnit(zzzFmt(v, digits)));
+  }
+  return out;
+}
+
+function zzzInt(v, d) { const n = Number(v); return isFinite(n) ? n : d; }
+
+/* 从 named 参数里按前缀取 属性N / 属性NLV / 属性N单位，返回 {headers, cols} */
+function zzzAttrs(named, prefix, maxLevel) {
+  const headers = []; const cols = [];
+  for (let n = 1; n <= 32; n++) {
+    /* 属性名里也带模板：{{颜色|…}}、<br> —— 走同一个清洗，否则表头会露出原始标记 */
+    const nm = zzzPlain(String(named[prefix + '属性' + n] || ''), '').replace(/\s+/g, ' ').trim();
+    if (!nm) continue;
+    const f = named[prefix + '属性' + n + 'LV'];
+    if (f == null || String(f).trim() === '') continue;
+    let unit = named[prefix + '属性' + n + '单位'];
+    if (unit == null) unit = /倍率/.test(nm) ? '%' : '';
+    const vals = zzzFormulaValue(f, maxLevel, unit);
+    if (!vals || !vals.some(function (x) { return x !== ''; })) continue;
+    headers.push(nm); cols.push(vals);
+  }
+  return { headers: headers, cols: cols };
+}
+
+function zzzTable(title, headers, cols) {
+  if (!headers.length || !cols.length) return null;
+  const n = cols[0].length;
+  const levels = []; const rows = [];
+  for (let l = 1; l <= n; l++) {
+    levels.push(l);
+    rows.push(cols.map(function (c) { const v = c[l - 1]; return v == null || v === '' ? '—' : v; }));
+  }
+  return { title: title, headers: headers, levels: levels, rows: rows };
+}
+
+function zzzKindLabel(key) {
+  if (key === '普攻') return '普通攻击';
+  return String(key || '');
+}
+
+function zzzNewSkills(block, charName, add) {
+  const t = zzzParseTemplate(block);
+  for (const param of t.order) {
+    if (!param.key) continue;
+    const label = zzzKindLabel(param.key);
+    const subs = zzzTemplates(param.value);
+    for (const sub of subs) {
+      const nm = zzzTplName(sub.inner);
+      const sp = zzzParseTemplate(sub.inner);
+      if (nm === '角色/技能/项' && sp.name === '角色/技能/项') {
+        const maxL = Math.min(60, Math.max(1, zzzInt(sp.named['等级上限'], 16)));
+        const name = zzzPlain(sp.named['名称'] || '', charName).replace(/\s+/g, ' ').trim();
+        const desc = zzzPlain(sp.named['描述'] || '', charName);
+        const at = zzzAttrs(sp.named, '', maxL);
+        const tbl = zzzTable(name, at.headers, at.cols);
+        if (!desc && !tbl) continue;
+        if (!name && !desc) continue;
+        add({ name: name || label, kindLabel: label, desc: desc, tables: tbl ? [tbl] : [] });
+      } else if (nm === '角色/技能/核心技强化' || sp.name === '角色/技能/核心技强化') {
+        const txt = ['强化1', '强化2'].map(function (k) { return zzzPlain(sp.named[k] || '', charName); }).filter(Boolean).join('\n');
+        if (txt) add({ kindLabel: '', boost: txt });
+      }
+    }
+  }
+}
+
+const ZZZ_OLD_SUFFIX = /^(.*?)(描述|GIF\d*|属性\d+(?:LV|单位)?|强化\d+|材料[A-Z]?)$/;
+
+function zzzOldSkills(block, charName, add) {
+  const t = zzzParseTemplate(block);
+  const named = t.named;
+  const entries = []; const byBase = new Map();
+  for (const param of t.order) {
+    if (!param.key) continue;
+    const k = param.key;
+    const sm = ZZZ_OLD_SUFFIX.exec(k);
+    if (!sm) {
+      if (byBase.has(k)) continue;
+      const e = { key: k, name: param.value, desc: '', boosts: [] };
+      byBase.set(k, e); entries.push(e);
+      continue;
+    }
+    const base = sm[1]; const suf = sm[2];
+    const e = byBase.get(base);
+    if (!e) continue;
+    if (suf === '描述') e.desc = param.value;
+    else if (/^强化\d+$/.test(suf)) e.boosts.push(param.value);
+    /* GIF / 材料 / 属性 都在 named 里按前缀直接取，这里不用存 */
+  }
+  for (const e of entries) {
+    const name = zzzPlain(e.name || '', charName).replace(/\s+/g, ' ').trim();
+    let desc = zzzPlain(e.desc || '', charName);
+    if (e.boosts.length) {
+      const b = e.boosts.map(function (x) { return zzzPlain(x, charName); }).filter(Boolean).join('\n');
+      if (b) desc = desc ? desc + '\n\n' + b : b;
+    }
+    const at = zzzAttrs(named, e.key, 16);
+    const tbl = zzzTable(name, at.headers, at.cols);
+    if (!desc && !tbl) continue;
+    if (!name && !desc) continue;
+    add({ name: name || zzzKindLabel(e.key), kindLabel: zzzKindLabel(e.key), desc: desc, tables: tbl ? [tbl] : [] });
+  }
+}
+
+function zzzParseSkills(wt, charName) {
+  const start = wt.indexOf('==技能==');
+  if (start < 0) return [];
+  let rest = wt.slice(start + 6);
+  const m = /\n==[^=\n][^\n]*==\s*\n/.exec(rest);
+  const endM = /\n==(?!=)/.exec(rest);
+  if (endM) rest = rest.slice(0, endM.index);
+  const out = [];
+  const add = function (item) {
+    if (item.boost) {
+      if (out.length) out[out.length - 1].desc = (out[out.length - 1].desc ? out[out.length - 1].desc + '\n\n' : '') + item.boost;
+      return;
+    }
+    out.push(item);
+  };
+  for (const t of zzzTemplates(rest)) {
+    const name = zzzTplName(t.inner);
+    let block = null; let kind = '';
+    if (name === '角色/加强') {
+      const p = zzzParseTemplate(t.inner);
+      block = p.named['未加强'] || p.named['加强'] || '';
+      const inner = zzzTemplates(block)[0];
+      if (!inner) continue;
+      const nm = zzzTplName(inner.inner);
+      if (nm === '角色/技能') zzzNewSkills(inner.inner, charName, add);
+      else if (nm === '角色技能') zzzOldSkills(inner.inner, charName, add);
+    } else if (name === '角色/技能') {
+      zzzNewSkills(t.inner, charName, add);
+    } else if (name === '角色技能') {
+      zzzOldSkills(t.inner, charName, add);
+    }
+  }
+  /* 未整理完的模板占位项（只有「点按普通攻击发动：」这类通用说明、没有倍率）：不展示，避免把模板当攻略 */
+  const kept = out.filter(function (s) {
+    if (s.tables && s.tables.length) return true;
+    const nm = String(s.name || '').trim();
+    const label = String(s.kindLabel || '').trim();
+    if (nm && nm !== label && nm !== label + '：' && !/[：:]$/.test(nm)) return true;
+    const d = String(s.desc || '').replace(/\s+/g, '');
+    return d.length > 80;
+  });
+  return kept.map(function (s, i) { return Object.assign({ id: 'zzz-' + i }, s); });
+}
+
+function zzzParseCons(wt, charName) {
+  const tpl = zzzTemplates(wt).filter(function (t) { return zzzTplName(t.inner) === '天赋'; })[0];
+  if (!tpl) return [];
+  const p = zzzParseTemplate(tpl.inner);
+  const out = [];
+  for (let n = 1; n <= 12; n++) {
+    const name = zzzPlain(p.named['天赋' + n] || '', charName).replace(/\s+/g, ' ').trim();
+    const effect = zzzPlain(p.named['天赋' + n + '效果'] || '', charName);
+    const quote = zzzPlain(p.named['天赋' + n + '描述'] || '', charName);
+    if (!name && !effect) continue;
+    out.push({ level: n, name: name, desc: effect, quote: quote });
+  }
+  return out;
+}
+
+function zzzParsePage(wt, pageTitle) {
+  const text = String(wt || '').replace(/\r\n?/g, '\n');
+  const headTpl = zzzTemplates(text).filter(function (t) { return zzzTplName(t.inner) === '角色图鉴'; })[0];
+  const p = headTpl ? zzzParseTemplate(headTpl.inner).named : {};
+  const charName = String(pageTitle || '').trim();
+  const g = function (k) { return zzzPlain(p[k] || '', charName); };
+  const rarityLabel = String(p['稀有度'] || '').trim().toUpperCase();
+  const rarity = rarityLabel === 'S' ? 5 : rarityLabel === 'A' ? 4 : 0;
+  const facts = [];
+  const add = function (k, v) { if (v != null && String(v).trim() !== '') facts.push([k, String(v).trim()]); };
+  add('全名', g('全名'));
+  add('英文名', g('英文名称'));
+  add('阵营', g('阵营'));
+  add('种族', g('种族'));
+  add('性别', g('性别'));
+  add('实装版本', g('实装版本'));
+  add('实装日期', g('实装日期'));
+  add('伤害类型', g('伤害类型'));
+  add('中文CV', g('中文CV'));
+  add('日文CV', g('日文CV'));
+  add('生日', g('生日'));
+  add('身高', g('身高'));
+  const skills = zzzParseSkills(text, charName);
+  const constellations = zzzParseCons(text, charName);
+  const out = {
+    name: charName,
+    title: '',
+    appellation: g('英文名称'),
+    native: g('阵营'),
+    cv: g('中文CV'),
+    desc: g('角色定位'),
+    element: g('属性'),
+    weaponType: g('特性'),
+    rarity: rarity,
+    rarityLabel: rarityLabel,
+    facts: facts,
+    skills: skills,
+    constellations: constellations,
+    hasSkills: skills.length > 0,
+    hasCons: constellations.length > 0,
+    hasMaterials: false,
+    hasStats: false,
+    materials: [],
+    stats: [],
+  };
+  out.gapNote = skills.length || constellations.length ? '' : '绝区零 BWIKI 的这个词条目前还没有整理好的技能资料。';
+  return out;
+}
+
+/** 取一个 BWIKI 角色页的 wikitext。 */
+async function zzzWikiText(title) {
+  const name = String(title || '').trim();
+  if (!name) throw new Error('缺少绝区零角色页名');
+  const url = ZZZ_WIKI_API + '?action=query&prop=revisions&rvslots=main&rvprop=content&format=json&formatversion=2&redirects=1&titles=' + encodeURIComponent(name);
+  const json = await fetchJson(url, { timeout: 15000 });
+  const page = json && json.query && Array.isArray(json.query.pages) ? json.query.pages[0] : null;
+  if (!page || page.missing) throw new Error('绝区零 BWIKI 没有这个角色页：' + name);
+  const rev = Array.isArray(page.revisions) ? page.revisions[0] : null;
+  const content = rev && rev.slots && rev.slots.main ? rev.slots.main.content : '';
+  if (!content) throw new Error('绝区零 BWIKI 角色页是空的：' + name);
+  return String(content);
+}
+
+let zzzSkillIconMemo = null;
+async function zzzSkillIcons() {
+  if (zzzSkillIconMemo) return zzzSkillIconMemo;
+  const files = [
+    ['basic', 'File:技能-普通攻击图标.png'],
+    ['dodge', 'File:技能-闪避图标.png'],
+    ['assist', 'File:技能-支援技图标.png'],
+    ['special', 'File:技能-特殊技图标.png'],
+    ['ex', 'File:技能-强化特殊技图标.png'],
+    ['chain', 'File:技能-连携技图标.png'],
+    ['core', 'File:技能-核心技图标.png'],
+  ];
+  const map = {};
+  try {
+    const titles = files.map((x) => x[1]).join('|');
+    const url = ZZZ_WIKI_API + '?action=query&prop=imageinfo&iiprop=url&format=json&formatversion=2&titles=' + encodeURIComponent(titles);
+    const json = await fetchJson(url, { timeout: 8000 });
+    const pages = (json && json.query && Array.isArray(json.query.pages)) ? json.query.pages : [];
+    for (const p of pages) {
+      const u = p && Array.isArray(p.imageinfo) && p.imageinfo[0] ? String(p.imageinfo[0].url || '') : '';
+      const t = String((p && p.title) || '');
+      if (!u) continue;
+      if (t.includes('普通攻击')) map.basic = u;
+      else if (t.includes('闪避')) map.dodge = u;
+      else if (t.includes('支援')) map.assist = u;
+      else if (t.includes('强化特殊')) map.ex = u;
+      else if (t.includes('特殊')) map.special = u;
+      else if (t.includes('连携')) map.chain = u;
+      else if (t.includes('核心')) map.core = u;
+    }
+    if (Object.keys(map).length) zzzSkillIconMemo = map;
+  } catch { /* ignore */ }
+  return map;
+}
+
+function pickZzzSkillIcon(icons, label, name) {
+  if (!icons) return '';
+  const t = `${label || ''} ${name || ''}`;
+  if (/强化特殊/.test(t)) return icons.ex || icons.special || '';
+  if (/特殊/.test(t)) return icons.special || icons.ex || '';
+  if (/闪避|冲刺/.test(t)) return icons.dodge || '';
+  if (/支援|招架|回避/.test(t)) return icons.assist || '';
+  if (/连携|终结/.test(t)) return icons.chain || '';
+  if (/核心|额外/.test(t)) return icons.core || '';
+  return icons.basic || '';
+}
+
+let zzzGrowthIconsMemo = null;
+async function zzzGrowthIcons() {
+  if (zzzGrowthIconsMemo) return zzzGrowthIconsMemo;
+  const fetchMysChannel = async (cid) => {
+    try {
+      const url = OBC_LIST_URL.replace(/ys_obc/g, 'zzz_wiki').replace(/channel_id=\d+/, `channel_id=${cid}`);
+      const json = await fetchJson(url, { timeout: 12000 });
+      const out = {};
+      const walk = (node) => {
+        if (Array.isArray(node)) { for (const it of node) walk(it); return; }
+        if (!node || typeof node !== 'object') return;
+        if (typeof node.title === 'string' && typeof node.icon === 'string' && node.icon) {
+          const nm = node.title.replace(/【[^】]*】/g, '').trim();
+          if (nm && !out[nm]) out[nm] = node.icon;
+        }
+        if (Array.isArray(node.list)) walk(node.list);
+        if (Array.isArray(node.children)) walk(node.children);
+      };
+      if (json && json.retcode === 0 && json.data) walk(json.data.list);
+      return out;
+    } catch { return {}; }
+  };
+  const allImg = async (prefix, limit = 500) => {
+    try {
+      const url = `${ZZZ_WIKI_API}?action=query&list=allimages&aiprefix=${encodeURIComponent(prefix)}&ailimit=${limit}&format=json&formatversion=2`;
+      const json = await fetchJson(url, { timeout: 10000 });
+      return (json && json.query && Array.isArray(json.query.allimages)) ? json.query.allimages : [];
+    } catch { return []; }
+  };
+  const singleImg = async (fileTitle) => {
+    try {
+      const url = `${ZZZ_WIKI_API}?action=query&prop=imageinfo&iiprop=url&format=json&formatversion=2&titles=${encodeURIComponent(fileTitle)}`;
+      const json = await fetchJson(url, { timeout: 8000 });
+      const page = json && json.query && Array.isArray(json.query.pages) ? json.query.pages[0] : null;
+      return page && Array.isArray(page.imageinfo) && page.imageinfo[0] ? String(page.imageinfo[0].url || '') : '';
+    } catch { return ''; }
+  };
+  const [skillIcons, mysEngines, mysDiscs, matImgs, dennyUrl] = await Promise.all([
+    zzzSkillIcons(),
+    fetchMysChannel(45),
+    fetchMysChannel(46),
+    allImg('养成材料-', 200),
+    singleImg('File:消耗品-丁尼.png'),
+  ]);
+  const engineIcons = { ...mysEngines };
+  const discIcons = { ...mysDiscs };
+  if (!Object.keys(engineIcons).length) {
+    for (const img of await allImg('武器图标-', 500)) {
+      const nm = String(img && img.name || '').replace(/^武器图标-/, '').replace(/\.[^.]+$/, '').trim();
+      if (nm && img.url && !engineIcons[nm]) engineIcons[nm] = String(img.url);
+    }
+  }
+  if (!Object.keys(discIcons).length) {
+    for (const img of await allImg('驱动盘-', 500)) {
+      const raw = String(img && img.name || '');
+      if (!raw || /-(S|A|B)\.[^.]+$/i.test(raw) || raw.includes('立绘')) continue;
+      const nm = raw.replace(/^驱动盘-/, '').replace(/\.[^.]+$/, '').trim();
+      if (nm && img.url && !discIcons[nm]) discIcons[nm] = String(img.url);
+    }
+  }
+  const matIcons = {};
+  for (const img of matImgs) {
+    const nm = String(img && img.name || '').replace(/^养成材料-/, '').replace(/\.[^.]+$/, '').trim();
+    if (nm && img.url && !matIcons[nm]) matIcons[nm] = String(img.url);
+  }
+  if (dennyUrl) matIcons['丁尼'] = dennyUrl;
+  const out = { skillIcons: skillIcons || {}, engineIcons, discIcons, matIcons };
+  if (Object.keys(engineIcons).length || Object.keys(discIcons).length) zzzGrowthIconsMemo = out;
+  return out;
+}
+
+/** 单个角色静态资料：索引底子（立绘等）+ BWIKI 解析结果。 */
+async function zzzDetail(id) {
+  const sid = String(id);
+  const hit = zzzDetailMemo.get(sid);
+  if (hit && Date.now() - hit.at < ZZZ_WIKI_TTL) return hit.value;
+  const base = (await zzzIndex()).find(function (c) { return String(c.id) === sid; }) || {};
+  const pageTitle = ZZZ_WIKI_PAGE[sid] || base.name || '';
+  const fix = ZZZ_WIKI_FIX[sid] || null;
+  let parsed = { skills: [], constellations: [], facts: [], desc: '', title: '', native: '', cv: '' };
+  let wikiFailed = false;
+  const [wtRes, skillIcons] = await Promise.all([
+    zzzWikiText(pageTitle).catch(() => null),
+    zzzSkillIcons().catch(() => ({})),
+  ]);
+  if (wtRes) {
+    parsed = zzzParsePage(wtRes, pageTitle);
+    if (Array.isArray(parsed.skills)) {
+      parsed.skills = parsed.skills.map((s) => (s && !s.icon ? { ...s, icon: pickZzzSkillIcon(skillIcons, s.kindLabel, s.name) } : s));
+    }
+  } else {
+    wikiFailed = true;
+  }
+  const value = Object.assign({}, base, parsed, {
+    key: base.key || ('zzz:' + sid),
+    id: sid,
+    name: parsed.name || pageTitle || base.name,
+    nameIsInternal: false,
+    icon: base.icon || '',
+    image: base.image || base.splash || '',
+    splash: ZZZ_WIKI_ART[sid] || base.splash || base.image || '',
+    codeName: base.codeName || '',
+    element: (fix && fix.e) || parsed.element || base.element || '',
+    weaponType: (fix && fix.w) || parsed.weaponType || base.weaponType || '',
+    rarity: (fix && fix.r) || parsed.rarity || base.rarity || 0,
+    portrait: ZZZ_WIKI_ART[sid] || '',
+  });
+  delete value.gapNote;
+  if (!value.skills.length && !value.constellations.length) {
+    value.gapNote = wikiFailed
+      ? '绝区零 BWIKI 暂时限流，当前显示本地官方中文档案与立绘；完整配装与配队请点击右上角「去养成计算」。'
+      : '绝区零 BWIKI 的这个词条目前还没有整理好的技能资料。';
+  }
+  zzzDetailMemo.set(sid, { at: Date.now(), value: value });
+  return value;
+}
+
 /* 统一的对外接口                                                      */
 /* ------------------------------------------------------------------ */
 
@@ -1794,29 +4523,23 @@ const INDEXERS = {
   genshin: giIndex,
   starrail: hsrIndex,
   zzz: zzzIndex,
+  arknights: akIndex,
+  endfield: efIndex,
+  azurpromilia: azIndex,
+  wutheringwaves: wwIndex,
+  neverness: neIndex,
 };
 
 /** 支持图鉴的游戏 → 详情函数。 */
 const DETAILERS = {
   genshin: giDetail,
   starrail: hsrDetail,
-  // 绝区零：Enka store 只有列表级数据，没有技能/命座文案
-  zzz: async (id) => {
-    const base = (await zzzIndex()).find((c) => c.id === String(id)) || {};
-    return {
-      ...base,
-      skills: [],
-      constellations: [],
-      materials: [],
-      stats: [],
-      hasSkills: false,
-      hasCons: false,
-      hasMaterials: false,
-      hasStats: false,
-      // 如实说明，不画空框（§6.2 第 2 种表达）
-      gapNote: '绝区零的公开数据源只有角色列表，没有技能与命座文案',
-    };
-  },
+  arknights: akDetail,
+  endfield: efDetail,
+  azurpromilia: azDetail,
+  wutheringwaves: wwDetail,
+  neverness: neDetail,
+  zzz: zzzDetail,
 };
 
 /** 这款游戏有没有图鉴。 */
@@ -2180,11 +4903,15 @@ module.exports = {
   supportsPlayer,
   playerData,
   applySnapMeta,
+  akSkin,
   /** 按 avatarId 取名片名（NameCard.PicturePrefix），供 roster 的 owned 补字段。 */
   nameCardOf: (id) => String((SNAP_BY_ID.get(String(id)) || {}).nameCard || ''),
-  /* 养成（光锥/遗器/加点推荐） */
+  /** 按绝区零代理人 ID 取 BWIKI 全身立绘 URL，供索引缓存与 roster 回填。 */
+  zzzArtOf: (id) => String(ZZZ_WIKI_ART[String(id)] || ''),
+  /* 养成（光锥/遗器/音擎/驱动盘/加点推荐） */
   hsrGrowth,
+  zzzGrowthIcons,
   KNOWN_GAPS,
   // 供测试与上层复用
-  _internal: { giIndex, giDetail, hsrIndex, hsrDetail, zzzIndex, stripRichText, giPanelRows, applySnapMeta },
+  _internal: { giIndex, giDetail, hsrIndex, hsrDetail, zzzIndex, akIndex, akDetail, efIndex, efDetail, efBuildDetail, efQuoteText, efParseTalents, efParsePotentials, efParseSkillValues, azIndex, azDetail, azBuildDetail, azAbsUrl, wwIndex, wwDetail, wwBuildDetail, wwSafeHtml, wwText, wwParseSkillHtml: wwParseSkills, wwParseCons, wwParseStats, wwParseMaterials, wwParseFacts, neIndex, neDetail, neParsePage, neParseWidget, neLit, neRich, stripRichText, giPanelRows, applySnapMeta, akRenderDesc, zzzParsePage, zzzDetail, zzzWikiText, zzzExpr, zzzFormulaValue },
 };

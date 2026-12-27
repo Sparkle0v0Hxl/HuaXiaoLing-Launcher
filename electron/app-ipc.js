@@ -274,14 +274,20 @@ function installAppIpc(ctx) {
       const target =
         portableTarget && fs.existsSync(portableTarget) ? portableTarget : process.execPath;
       const existed = fs.existsSync(shortcutPath);
+      const packagedIcon = path.join(process.resourcesPath || '', 'app-icon.ico');
+      const rootIcon = path.join(path.dirname(target), 'app-icon.ico');
+      const devIcon = path.join(app.getAppPath(), 'build', 'icon.ico');
+      const iconPath = app.isPackaged
+        ? (fs.existsSync(packagedIcon) ? packagedIcon : (fs.existsSync(rootIcon) ? rootIcon : target))
+        : (fs.existsSync(devIcon) ? devIcon : target);
       const options = {
         target,
         cwd: app.isPackaged ? path.dirname(target) : app.getAppPath(),
         args: app.isPackaged ? '' : `"${app.getAppPath()}"`,
         description: '花筱灵启动器',
-        icon: target,
+        icon: iconPath,
         iconIndex: 0,
-        appUserModelId: 'com.huaxiaoling.launcher',
+        appUserModelId: 'com.huaxiaoling.launcher.x2',
       };
       const ok = shell.writeShortcutLink(shortcutPath, existed ? 'replace' : 'create', options);
       if (!ok) throw new Error('系统未能创建桌面快捷方式');

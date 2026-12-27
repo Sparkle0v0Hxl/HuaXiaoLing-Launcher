@@ -1702,6 +1702,13 @@ function installGamesIpc(ctx) {
          * 不要在这里恢复直启——缺少官方共享内存 payload 时游戏会主动退出。
          */
 
+        const antiInject = require('./anti-inject');
+        const guardRes = antiInject.guardGameLaunch({ target, args, cwd });
+        if (!guardRes.ok) {
+          writeLaunchLog(`launch ${id}: blocked (${guardRes.code}) ${guardRes.error}`);
+          return guardRes;
+        }
+
         getLaunching().set(id, Date.now());
         writeLaunchLog(`launch ${id}: target=${target} args=${args.join(' ')} cwd=${cwd}`);
 
@@ -1726,6 +1733,7 @@ function installGamesIpc(ctx) {
           try {
             const child = spawn(target, args, {
               cwd,
+              env: antiInject.sanitizeLaunchEnv(process.env),
               detached: true,
               stdio: 'ignore',
               windowsHide: false,

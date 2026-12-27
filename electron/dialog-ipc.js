@@ -39,6 +39,19 @@ function installDialogIpc(ctx) {
       return result.canceled ? null : result.filePaths[0];
     });
 
+    ipcMain.handle('dialog:pick-background', async () => {
+      const result = await dialog.showOpenDialog(win, {
+        title: '选择背景图片或动态视频',
+        properties: ['openFile'],
+        filters: [
+          { name: '图片与动态视频', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'mp4', 'webm'] },
+          { name: '动态视频 (MP4 / WebM)', extensions: ['mp4', 'webm'] },
+          { name: '图片 (PNG / JPG / WebP / GIF)', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif'] },
+        ],
+      });
+      return result.canceled ? null : result.filePaths[0];
+    });
+
     ipcMain.handle('dialog:pick-audio', async () => {
       const result = await dialog.showOpenDialog(win, {
         title: '选择歌曲',

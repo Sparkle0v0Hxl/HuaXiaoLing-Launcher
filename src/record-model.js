@@ -516,6 +516,25 @@
     return view;
   }
 
+  /*
+   * 绝区零每日便笺里有两个字段直接给英文枚举（2026-12-23）：
+   *   card_sign = CardSignDone / CardSignNo（今天刮刮卡签了没）
+   *   vhs_sale.sale_state = SaleStateNo / SaleStateDoing / SaleStateDone（录像店营业状态）
+   * 以前原样显示成 CardSignNo、SaleStateDone，这里按社区资料里通行过的中文口径翻译：
+   * Starward（开源星铁/绝区零战绩工具）的 ZZZDailyNote.cs / VhsSale.cs 注释与 zh-CN 文案。
+   * 遇到没见过的新枚举不把英文原样甩给用户，兜底成「未知状态」。
+   */
+  const ZZZ_CARD_SIGN_TEXT = { CardSignDone: '已完成', CardSignNo: '未完成' };
+  const ZZZ_VHS_SALE_TEXT = { SaleStateNo: '等待营业', SaleStateDoing: '正在经营', SaleStateDone: '待结算' };
+
+  function zzzEnumText(map, value) {
+    const raw = text(value).trim();
+    if (!raw) return '';
+    if (Object.prototype.hasOwnProperty.call(map, raw)) return map[raw];
+    if (/^[A-Za-z][A-Za-z0-9_]*$/.test(raw)) return '未知状态';
+    return raw;
+  }
+
   function parseZzzNote(data) {
     const d = dict(data);
     const view = baseResult('zzz', 'daily-note');
@@ -570,12 +589,14 @@
     }
 
     if (d.card_sign) {
-      view.metrics.push({ key: 'card', label: '刮刮卡', value: text(d.card_sign) });
+      const cardText = zzzEnumText(ZZZ_CARD_SIGN_TEXT, d.card_sign);
+      if (cardText) view.metrics.push({ key: 'card', label: '刮刮卡', value: cardText });
     }
 
     const vhs = dict(d.vhs_sale);
     if (vhs.sale_state) {
-      view.metrics.push({ key: 'vhs', label: '录像店', value: text(vhs.sale_state) });
+      const vhsText = zzzEnumText(ZZZ_VHS_SALE_TEXT, vhs.sale_state);
+      if (vhsText) view.metrics.push({ key: 'vhs', label: '录像店', value: vhsText });
     }
 
     const member = dict(d.member_card);
