@@ -1,6 +1,6 @@
 {
   "name": "huaxiaoling-launcher",
-  "version": "2.17.0",
+  "version": "2.17.1",
   "private": true,
   "description": "花筱灵启动器 - 一个原创的桌面游戏启动器",
   "author": "HuaXiaoLing Studio",
@@ -13,7 +13,8 @@
     "build:win": "electron-builder --win nsis",
     "screenshot": "electron scripts/screenshot.js",
     "minify:css": "node scripts/minify-esm-css.js",
-    "check": "node scripts/dev/check-load-order.cjs"
+    "check": "node scripts/dev/check-load-order.cjs",
+    "preflight": "node scripts/dev/preflight.cjs"
   },
   "devDependencies": {
     "electron": "45.0.0",
@@ -29,8 +30,13 @@
     },
     "files": [
       "electron/**/*",
-      "src/**/*",
       "src-esm/**/*",
+      "src/splash.html",
+      "src/__migrate.html",
+      "src/uninstall.html",
+      "src/uninstall.js",
+      "src/uninstall.css",
+      "src/ocr-scanner.html",
       "!**/*.bak",
       "!**/*.bak-*",
       "!**/test-sig.cmd",

@@ -77,6 +77,24 @@ contextBridge.exposeInMainWorld('launcher', {
     sign: (input) => ipcRenderer.invoke('skland:sign', input),
   },
 
+  // 库街区（鸣潮的官方数据源）
+  kuro: {
+    login: (input) => ipcRenderer.invoke('kuro:login', input),
+    loginToken: (input) => ipcRenderer.invoke('kuro:login-token', input),
+    status: (input) => ipcRenderer.invoke('kuro:status', input),
+    roles: (input) => ipcRenderer.invoke('kuro:roles', input),
+    logout: (input) => ipcRenderer.invoke('kuro:logout', input),
+    useAccount: (input) => ipcRenderer.invoke('kuro:use-account', input),
+    note: (input) => ipcRenderer.invoke('kuro:note', input),
+    record: (input) => ipcRenderer.invoke('kuro:record', input),
+    sign: (input) => ipcRenderer.invoke('kuro:sign', input),
+  },
+
+  // 崩坏3 渠道扫码器
+  bh3Scanner: {
+    open: () => ipcRenderer.invoke('bh3-scanner:open'),
+  },
+
   // 截图管理
   screenshots: {
     list: () => ipcRenderer.invoke('screenshots:list'),
@@ -316,6 +334,8 @@ contextBridge.exposeInMainWorld('launcher', {
     clearPlayers: (input) => ipcRenderer.invoke('codex:clear-players', input),
     // 玩家账号数据（角色面板 + 我拥有哪些角色），2026-12-08 加
     player: (input) => ipcRenderer.invoke('codex:player', input),
+    // 鸣潮单共鸣者详细面板（武器 / 5 声骸 / 属性 / 共鸣链 / 技能），按需读取
+    wuwaDetail: (input) => ipcRenderer.invoke('codex:wuwa-detail', input),
   },
 
   /* 原神成就自动读取（YaeAchievement.exe → UIAF v1.1），2026-12-18 */
@@ -558,4 +578,8 @@ contextBridge.exposeInMainWorld('launcher', {
       return () => ipcRenderer.removeListener('achv:ocr-imported', handler);
     },
   },
+
+  /* 托盘右键菜单与 Windows 任务栏跳转列表桥接 */
+  onTrayMusicCmd: (cb) => subscribe('tray:music-cmd', cb),
+  onQuickLaunchGame: (cb) => subscribe('tray:quick-launch', cb),
 });

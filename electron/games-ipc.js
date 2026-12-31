@@ -599,8 +599,8 @@ function installGamesIpc(ctx) {
         game.lastOfficialSync = Date.now();
         await getStore().saveNow();
         pushState(true);
-        // 修复换了本体文件，链接运行时若有标记也应失效（非终末地当前为 no-op）
-        await invalidateRuntimesAfterUpdate(game);
+        // 修复换了本体文件，链接运行时若有标记也应失效（排除刚刚修完的当前服）
+        await invalidateRuntimesAfterUpdate(game, { excludeServerId: server.id, excludeRoot: server.root });
         /* 米哈游三款有内建版本自愈（archive:false），这里调用是安全的空操作；
            将来若要接管它们的热更层，只需改 HEAT_PROFILES 一处 */
         await gameHeat.healAfterUpdate({ gameKey: key, root: server.root, onLog: writeLaunchLog });
@@ -999,6 +999,7 @@ function installGamesIpc(ctx) {
       }
 
       let target = String(game.target || '').trim();
+      let launchWorkDir = String(game.workDir || '').trim();
       const activeServer = (game.servers || []).find(
         (server) =>
           server.id === game.activeServerId &&
@@ -1009,12 +1010,6 @@ function installGamesIpc(ctx) {
           !isEndfieldLegacyWorkRoot(path.dirname(server.path))
       );
       const selectedServer = (game.servers || []).find(server => server.id === game.activeServerId);
-      /*
-       * B服启动路径校验。名单和 MIHOYO_CHANNEL_KEYS 保持一致（含 hyg）。
-       * 星布谷地当前没有 B服（game-channels.js 的 link 只放行 official / global），
-       * 所以这一支对它是死路；但只要将来官方开 B服、渠道表加一行，
-       * 这里就必须能接住，否则会静默跳过「B服路径不可用」的拦截。
-       */
       const mihoyoB = selectedServer?.channel === 'bilibili' &&
         MIHOYO_CHANNEL_KEYS.includes(game.builtinKey);
       if (mihoyoB && !activeServer) {
@@ -1023,8 +1018,7 @@ function installGamesIpc(ctx) {
       }
       if (activeServer) {
         target = activeServer.path;
-        game.target = activeServer.path;
-        game.workDir = mihoyoB ? path.dirname(target) : activeServer.root || path.dirname(target);
+        launchWorkDir = mihoyoB ? path.dirname(target) : activeServer.root || path.dirname(target);
       }
       /*
        * stale 标记闭环（审计 B3）：更新本体后被自动同步标记的运行时，
@@ -1249,8 +1243,7 @@ function installGamesIpc(ctx) {
               }
             }
             target = prepared.launchPath;
-            game.target = prepared.launchPath;
-            game.workDir = prepared.runtimeRoot;
+            launchWorkDir = prepared.runtimeRoot;
           }
         }
       }
@@ -1263,7 +1256,7 @@ function installGamesIpc(ctx) {
         try { launchPreflightNotice(game, activeServer); } catch {}
       }
       if (!target) {
-        return { ok: false, error: '还没有配置启动程序，先编辑这个游戏吧' };
+        return { ok: false, error: '尚未配置启动程序，请先在「编辑游戏」中选择游戏主程序' };
       }
 
       try {
@@ -1274,15 +1267,15 @@ function installGamesIpc(ctx) {
         }
 
         if (!path.isAbsolute(target)) {
-          return { ok: false, error: '启动程序需要使用完整路径，请重新选择一次' };
+          return { ok: false, error: '启动程序路径不完整，请在「编辑游戏」中重新选择' };
         }
 
         if (!fs.existsSync(target)) {
-          return { ok: false, error: '启动程序不存在，请编辑游戏重新选择' };
+          return { ok: false, error: '找不到已配置的启动程序（可能被移动或卸载），请在「编辑游戏」中重新选择' };
         }
 
         const stat = fs.statSync(target);
-        if (!stat.isFile()) return { ok: false, error: '启动路径不是一个文件' };
+        if (!stat.isFile()) return { ok: false, error: '所选启动路径不是可执行文件，请在「编辑游戏」中重新选择游戏主程序' };
 
         let nteDirectArgs = [];
         if (game.builtinKey === 'neverness' && getStore().data.settings.nevernessUseOfficialLauncher !== false) {
@@ -1322,10 +1315,10 @@ function installGamesIpc(ctx) {
             }
             const nteClear = await clearNteLingeringLauncher(id);
             if (nteClear.code === 'game-running') {
-              return { ok: false, error: '异环已经在运行了（HTGame.exe）。先玩着，或退出游戏再启动。' };
+              return { ok: false, error: '异环已经在运行中，如需重启请先退出当前游戏。' };
             }
             if (nteClear.code === 'updater-running') {
-              return { ok: false, error: '异环官方更新器正在自更新，等十几秒再点一次。' };
+              return { ok: false, error: '异环官方更新器正在自更新，请稍等十几秒后再试。' };
             }
           }
         }
@@ -1342,8 +1335,8 @@ function installGamesIpc(ctx) {
           const baseName = path.basename(target).toLowerCase();
           if (baseName !== 'endfield.exe') {
             const rootDir =
-              game.workDir && fs.existsSync(path.join(game.workDir, 'Endfield.exe'))
-                ? game.workDir
+              launchWorkDir && fs.existsSync(path.join(launchWorkDir, 'Endfield.exe'))
+                ? launchWorkDir
                 : path.dirname(target);
             const gameExe = [
               path.join(path.dirname(target), 'Endfield.exe'),
@@ -1354,7 +1347,7 @@ function installGamesIpc(ctx) {
             if (gameExe) {
               writeLaunchLog(`launch ${id}: 终末地启动路径被修正 ${target} -> ${gameExe}`);
               target = gameExe;
-              game.workDir = path.dirname(gameExe);
+              launchWorkDir = path.dirname(gameExe);
             } else if (/platformprocess|hypergryphlauncher/i.test(baseName)) {
               writeLaunchLog(`launch ${id}: 终末地路径指向平台进程且找不到游戏本体：${target}`);
               return {
@@ -1378,8 +1371,8 @@ function installGamesIpc(ctx) {
           const baseName = path.basename(target).toLowerCase();
           if (baseName !== 'arknights.exe') {
             const rootDir =
-              game.workDir && fs.existsSync(path.join(game.workDir, 'Arknights.exe'))
-                ? game.workDir
+              launchWorkDir && fs.existsSync(path.join(launchWorkDir, 'Arknights.exe'))
+                ? launchWorkDir
                 : path.dirname(target);
             const gameExe = [
               path.join(path.dirname(target), 'Arknights.exe'),
@@ -1390,7 +1383,7 @@ function installGamesIpc(ctx) {
             if (gameExe) {
               writeLaunchLog(`launch ${id}: 明日方舟启动路径被修正 ${target} -> ${gameExe}`);
               target = gameExe;
-              game.workDir = path.dirname(gameExe);
+              launchWorkDir = path.dirname(gameExe);
             } else if (/platformprocess|hypergryphlauncher/i.test(baseName)) {
               writeLaunchLog(`launch ${id}: 明日方舟路径指向平台进程且找不到游戏本体：${target}`);
               return {
@@ -1404,7 +1397,7 @@ function installGamesIpc(ctx) {
         }
 
         const lower = target.toLowerCase();
-        let cwd = game.workDir && fs.existsSync(game.workDir) ? game.workDir : path.dirname(target);
+        let cwd = launchWorkDir && fs.existsSync(launchWorkDir) ? launchWorkDir : path.dirname(target);
         if (
           game.builtinKey === 'neverness' &&
           ['ntelauncher.exe', 'ntegame.exe'].includes(path.basename(target).toLowerCase())
@@ -1451,6 +1444,15 @@ function installGamesIpc(ctx) {
          * 画质档位取自本体根的 launcherDownloadConfig.json 的 bundles 键（官服/B服都是 HD）。
          */
         if (game.builtinKey === 'wutheringwaves' && !/^wegame:/i.test(target)) {
+          // 如果用户误选了根目录转发器 Wuthering Waves.exe，自动切到真正的 UE4 主程序，确保 -krqlv= 参数直接生效
+          if (path.basename(target).toLowerCase() === 'wuthering waves.exe') {
+            const realExe = path.join(path.dirname(target), 'Client', 'Binaries', 'Win64', 'Client-Win64-Shipping.exe');
+            if (fs.existsSync(realExe)) {
+              writeLaunchLog(`launch ${id}: 鸣潮目标为根目录转发器，自动切换至主程序 ${realExe}`);
+              target = realExe;
+              if (!launchWorkDir || !fs.existsSync(launchWorkDir)) cwd = path.dirname(realExe);
+            }
+          }
           try {
             const wuwa = wuwaLaunch.resolveLaunchArgs(target, args);
             if (wuwa.args.length) {
@@ -1640,60 +1642,76 @@ function installGamesIpc(ctx) {
             /* 设置读不到就自动发现 */
           }
 
-          getLaunching().set(id, Date.now());
-
-          /*
-           * 启动前再补一次安装绑定。
-           *
-           * 生成运行时那条链路（main.js prepareSilverRuntimeJob）已经写过一遍，
-           * 但**老用户的运行时是这次改动之前生成的** —— 他们不重建就永远没有
-           * 那三份 conf，官方启动器一直显示「获取」。这一步只补「空/失效」的，
-           * 已经有有效路径时是空操作，所以每次启动都跑一遍是安全的。
-           *
-           * 顺带把启动器 exe 传进去：官方启动器可能装在非默认盘符，
-           * 靠它反推启动器根比硬编码盘符可靠。
-           */
-          try {
-            const silverBinding = require('./silver-binding');
-            const runtimeRoot = String((activeServer && (activeServer.root || activeServer.rootDir)) || '');
-            if (runtimeRoot) {
-              const bound = silverBinding.ensureSilverInstallBinding(chosenChannel, runtimeRoot, {
-                launcherExe: customExe,
-                onLog: (line) => writeLaunchLog(`launch ${id}: ${line}`),
-              });
-              if (bound.touched) {
-                writeLaunchLog(`launch ${id}: 已补写白银安装绑定 ${bound.written.length} 份`);
-              }
-            }
-          } catch (error) {
-            writeLaunchLog(`launch ${id}: 补写白银安装绑定失败（继续启动）：${error.message}`);
-          }
-
-          const hosted = await silverOfficialHost.launch({
-            channel: chosenChannel,
-            customExe,
-            elevated: typeof currentElevation === 'function' ? Boolean(currentElevation()) : false,
-            onLog: (line) => writeLaunchLog(`launch ${id}: ${line}`),
-            onProgress: (message) => {
-              try { send('launch-progress', { id, message }); } catch { /* ignore */ }
-            },
+          const runtimeRoot = String((activeServer && (activeServer.root || activeServer.rootDir)) || launchWorkDir || '');
+          const resolvedLauncher = silverOfficialHost.findLauncher(chosenChannel, customExe, {
+            gameRoot: runtimeRoot,
+            bypassCache: true,
           });
-
-          if (!hosted.ok) {
-            getLaunching().delete(id);
-            writeLaunchLog(`launch ${id}: silver host blocked -> ${hosted.error}`);
-            return { ok: false, code: hosted.code, error: hosted.error, manual: Boolean(hosted.manual) };
+          if (!resolvedLauncher.ok) {
+            writeLaunchLog(`launch ${id}: silver launcher unavailable -> ${resolvedLauncher.error}`);
+            return {
+              ok: false,
+              code: resolvedLauncher.code || 'LAUNCHER_NOT_FOUND',
+              error: resolvedLauncher.error,
+            };
           }
 
-          await markLaunched(game);
-          // 让 trackGameProcess 自己写入 running；提前 set 会让它直接 return，导致游戏退出后不结束计时。
-          trackGameProcess(
-            id,
-            hosted.processName || silverOfficialHost.GAME_SHIPPING,
-            Date.now(),
-            150
-          ).catch(() => {});
-          return { ok: true, pid: hosted.pid, hosted: true };
+          getLaunching().set(id, Date.now());
+          try {
+            /*
+             * 启动前再补一次安装绑定。
+             *
+             * 传入已经解析出的 resolvedLauncher.exe（而不是可能为空的 customExe），
+             * 这样走自动发现或自定义子目录（如 D:\Games\SilverPalaceLauncherBilibili）时，
+             * 也能准确补写对应的 app.conf.dat 和 Game 目录 junction。
+             */
+            try {
+              const silverBinding = require('./silver-binding');
+              if (runtimeRoot) {
+                const bound = silverBinding.ensureSilverInstallBinding(chosenChannel, runtimeRoot, {
+                  launcherExe: resolvedLauncher.exe || customExe,
+                  onLog: (line) => writeLaunchLog(`launch ${id}: ${line}`),
+                });
+                if (bound.touched) {
+                  writeLaunchLog(`launch ${id}: 已补写白银安装绑定 ${bound.written.length} 份`);
+                }
+              }
+            } catch (error) {
+              writeLaunchLog(`launch ${id}: 补写白银安装绑定失败（继续启动）：${error.message}`);
+            }
+
+            const hosted = await silverOfficialHost.launch({
+              channel: chosenChannel,
+              customExe: resolvedLauncher.exe || customExe,
+              gameRoot: runtimeRoot,
+              elevated: typeof currentElevation === 'function' ? Boolean(currentElevation()) : false,
+              onLog: (line) => writeLaunchLog(`launch ${id}: ${line}`),
+              onProgress: (message) => {
+                try { send('launch-progress', { id, message }); } catch { /* ignore */ }
+              },
+            });
+
+            if (!hosted.ok) {
+              getLaunching().delete(id);
+              writeLaunchLog(`launch ${id}: silver host blocked -> ${hosted.error}`);
+              return { ok: false, code: hosted.code, error: hosted.error, manual: Boolean(hosted.manual) };
+            }
+
+            await markLaunched(game);
+            // 始终追踪真正的游戏主进程（Shipping.exe），不要盯短命的 UE 引导器（SilverPalaceClient.exe），
+            // 否则引导器交接完自行退出会导致启动器误判游戏已关闭、提前停止计时。
+            trackGameProcess(
+              id,
+              silverOfficialHost.GAME_SHIPPING,
+              Date.now(),
+              150
+            ).catch(() => {});
+            return { ok: true, pid: hosted.pid, hosted: true };
+          } catch (error) {
+            getLaunching().delete(id);
+            writeLaunchLog(`launch ${id}: silver host exception -> ${error && error.message ? error.message : String(error)}`);
+            return { ok: false, error: (error && error.message) || '白银之城托管启动失败' };
+          }
         }
 
         /*
@@ -1714,7 +1732,7 @@ function installGamesIpc(ctx) {
 
         let pid = null;
         let shellError = '';
-        const needExplicitArgs = args.length > 0 || (game.workDir && fs.existsSync(game.workDir));
+        const needExplicitArgs = args.length > 0 || (launchWorkDir && fs.existsSync(launchWorkDir));
         if (needExplicitArgs) {
           const result = await startWithShellExecute(target, args, cwd);
           if (result.ok) pid = result.pid;
@@ -1755,6 +1773,11 @@ function installGamesIpc(ctx) {
           }
         }
 
+        // 确认拉起成功后再回写内存里的目标路径，避免前置失败污染 store 状态
+        if (activeServer && !/^[a-z][a-z0-9+.-]*:\/\//i.test(target)) {
+          game.target = activeServer.path;
+          game.workDir = launchWorkDir || path.dirname(activeServer.path);
+        }
         // 预下载 / 本体更新都只是去官方页面下资源，不算「玩过这个游戏」——别去动最近游玩时间
         if (purpose !== 'predownload' && purpose !== 'update') await markLaunched(game);
 
@@ -1765,7 +1788,7 @@ function installGamesIpc(ctx) {
             id,
             trackExe,
             isNeverness ? null : Date.now(),
-            isNeverness ? 150 : 8
+            isNeverness ? 150 : 25
           ).catch(() => {});
           /*
            * 请求了渲染后端就核对一次结果。

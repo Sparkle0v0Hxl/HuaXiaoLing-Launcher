@@ -157,6 +157,7 @@ class DownloadManager {
         const part = `${item.filePath}.part`;
         let stream;
         try {
+          fs.mkdirSync(require('node:path').dirname(part), { recursive: true });
           stream = fs.createWriteStream(part, { flags: resumed ? 'a' : 'w' });
         } catch (error) {
           res.resume();

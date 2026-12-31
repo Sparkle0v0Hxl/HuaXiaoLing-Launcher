@@ -73,6 +73,24 @@ const FEATURES = [
     site: 'skland',
   },
   {
+    key: 'wuwa-tower',
+    name: '逆境深塔',
+    eyebrow: 'TOWER OF ADVERSITY',
+    desc: '本期逆境深塔各境域星数进度与出战共鸣者',
+    category: 'record',
+    needsLogin: true,
+    site: 'kuro',
+  },
+  {
+    key: 'wuwa-slash',
+    name: '冥歌海墟',
+    eyebrow: 'WHIMPERING WASTES',
+    desc: '本期冥歌海墟各难度积分、评级与上下半场配队',
+    category: 'record',
+    needsLogin: true,
+    site: 'kuro',
+  },
+  {
     key: 'theater',
     name: '幻想真境剧诗',
     eyebrow: 'IMAGINARIUM',
@@ -643,20 +661,17 @@ const TRAITS = {
     achievements: { kind: 'surface', state: 'partial' },
   },
   wutheringwaves: {
-    /*
-     * 鸣潮目前只有本机数据 + 抽卡。
-     *
-     * 抽卡记录来自 kuro-gacha.js 写入的 imports 文件（game: 'wutheringwaves'），
-     * gacha.js 的 GAME_DEFS 里也有它，抽卡页能直接读到。
-     * 没有 daily-note：库街区没有对外战绩接口。
-     * 没有 graphics：库洛的配置不在注册表里，画质页靠 graphics-detect 按安装路径自动探测。
-     */
+    'daily-note': { kind: 'kuro', api: 'gamer/widget/game3/getData' },
+    'wuwa-tower': { kind: 'kuro', api: 'aki/roleBox/akiBox/towerDataDetail' },
+    'wuwa-slash': { kind: 'kuro', api: 'aki/roleBox/akiBox/slashDetail' },
     gacha: { kind: 'db', table: 'GachaImport' },
     'play-time': { kind: 'local' },
     screenshot: { kind: 'local' },
     'install-manager': { kind: 'pack', id: 'wutheringwaves' },
     notice: { kind: 'notice', api: 'wutheringwaves' },
     codex: { kind: 'surface', state: 'ok', provider: '公开资料 · 库街区 WIKI（社区）' },
+    mine: { kind: 'surface', state: 'ok', provider: '库街区官方共鸣者档案' },
+    bench: { kind: 'surface', state: 'ok', provider: '角色养成攻略与材料计算' },
     achievements: { kind: 'surface', state: 'partial' },
   },
   azurpromilia: {

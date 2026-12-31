@@ -290,7 +290,7 @@ function fetchAccountToken(cookie) {
       if (res.status === 200 && /^\s*\{/.test(res.text)) {
         try {
           const parsed = JSON.parse(res.text);
-          const token = parsed.token || parsed.data?.token || '';
+          const token = parsed.data?.content || parsed.content || parsed.data?.token || parsed.token || '';
           if (token) return { ok: true, token: String(token), channel };
         } catch {
           /* 不是 JSON，忽略 */
@@ -472,8 +472,22 @@ async function authenticate(accountToken) {
   });
   const entry = entries.find((item) => item.appCode === GAME);
   const bound = entry && Array.isArray(entry.bindingList) ? entry.bindingList[0] : null;
+  const fallbackEntry = entries.find((item) => /终末地|endfield/i.test(String(item.appName || '') + ' ' + String(item.appCode || '')) && Array.isArray(item.bindingList) && item.bindingList[0])
+    || entries.find((item) => Array.isArray(item.bindingList) && item.bindingList[0]);
+  const fallbackBound = fallbackEntry && Array.isArray(fallbackEntry.bindingList) ? fallbackEntry.bindingList[0] : null;
+
   if (!bound || !bound.uid) {
-    throw new Error('这个鹰角账号下没有查到《明日方舟》的角色，先在游戏里登录一次再试');
+    if (!fallbackBound) {
+      throw new Error('这个鹰角账号下还没有查到任何游戏角色绑定，请先登录游戏创建角色后再试');
+    }
+    const role0 = Array.isArray(fallbackBound.roles) && fallbackBound.roles[0] ? fallbackBound.roles[0] : null;
+    const uid = String((role0 && role0.roleId) || fallbackBound.uid || basic.json.data?.hgId || '');
+    const nickname = String((role0 && role0.nickName) || fallbackBound.nickName || basic.json.data?.nickName || '鹰角账号');
+    const channel = String(fallbackBound.channelName || '官服');
+    const liveBindings = await hypergryphSkland
+      .enrichBindings(token, bindings)
+      .catch(() => bindings);
+    return { token, uid, nickname, channel, u8Token: '', jar, bindings: liveBindings, hasArknights: false };
   }
   const uid = String(bound.uid);
   const nickname = String(bound.nickName || '');
@@ -781,6 +795,9 @@ async function syncAccount(userData, options = {}) {
   const beforeCount = before ? (before.records || []).length : 0;
 
   const session = await authenticate(account.token);
+  if (!session.u8Token) {
+    throw new Error('这个鹰角账号下没有《明日方舟》角色，无法同步方舟寻访记录（终末地不受影响）');
+  }
   const categories = await fetchCategories(session);
   if (!categories.length) throw new Error('这个账号下没有查到任何寻访类别');
 

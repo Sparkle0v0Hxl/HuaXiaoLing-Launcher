@@ -92,6 +92,7 @@ function miyousheLauncherCandidates() {
     'HKLM\\Software\\miHoYo\\HYP',
     'HKLM\\Software\\WOW6432Node\\miHoYo\\HYP',
   ];
+  const { decodeWindowsOutput } = require('./path-probe');
   for (const key of regKeys) {
     try {
       const out = execFileSync('reg.exe', ['query', key, '/v', 'InstallPath'], {
@@ -99,7 +100,7 @@ function miyousheLauncherCandidates() {
         windowsHide: true,
         timeout: 5000,
       });
-      const text = out.toString('latin1');
+      const text = decodeWindowsOutput(out);
       const match = text.match(/InstallPath\s+REG_\w+\s+(\S.*?)\s*$/m);
       if (match) fromReg.push(match[1].trim());
     } catch {

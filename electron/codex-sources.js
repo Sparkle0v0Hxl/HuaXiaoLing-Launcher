@@ -2460,6 +2460,8 @@ const EF_MEMO_TTL = 10 * 60 * 1000;
 
 async function efFetchText(pathname) {
   const urls = [
+    'https://gh-proxy.com/https://raw.githubusercontent.com/' + EF_REPO + '/main/' + pathname,
+    'https://ghproxy.net/https://raw.githubusercontent.com/' + EF_REPO + '/main/' + pathname,
     'https://raw.githubusercontent.com/' + EF_REPO + '/main/' + pathname,
     'https://cdn.jsdelivr.net/gh/' + EF_REPO + '@main/' + pathname,
     'https://api.github.com/repos/' + EF_REPO + '/contents/' + pathname,
@@ -3190,6 +3192,7 @@ function wwLite(rec, pos, tagMap) {
     icon: /^https?:\/\//i.test(rawIcon) ? rawIcon : '',
     splash: '',
     release: versionTag ? Number(versionTag.replace(/^V/i, '')) || 0 : 0,
+    upcoming: Boolean(!versionTag && (c.showTeaserIcon || pos < 5)),
     sortIndex: pos,
     tags,
   };

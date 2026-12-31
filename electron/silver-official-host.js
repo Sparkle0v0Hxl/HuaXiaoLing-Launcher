@@ -145,25 +145,100 @@ function drives() {
   return result;
 }
 
-/** 从卸载注册表的 InstallLocation / DisplayIcon 里找自定义安装位置。 */
+/** 把注册表里的 DisplayIcon / UninstallString 还原成干净路径（去掉引号、,0 图标索引和尾部参数）。 */
+function cleanRegistryPath(value) {
+  let clean = String(value || '').trim();
+  if (!clean) return '';
+  if (clean.startsWith('"')) {
+    const end = clean.indexOf('"', 1);
+    if (end > 1) clean = clean.slice(1, end);
+  }
+  clean = clean.replace(/^"|"$/g, '').replace(/,\s*-?\d+$/, '').trim();
+  const exeIdx = clean.toLowerCase().indexOf('.exe');
+  if (exeIdx > 0) clean = clean.slice(0, exeIdx + 4);
+  return clean;
+}
+
+/** 解析 Windows 快捷方式（.lnk）的目标路径：优先用 Electron 原生 shell.readShortcutLink，纯 Node 再退回 WScript.Shell。 */
+function resolveShortcutTarget(lnkPath) {
+  const full = String(lnkPath || '').trim();
+  if (!full || !/\.lnk$/i.test(full)) return '';
+  try {
+    const { shell } = require('electron');
+    if (shell && typeof shell.readShortcutLink === 'function') {
+      const info = shell.readShortcutLink(full);
+      if (info && info.target) return String(info.target).trim();
+    }
+  } catch {
+    /* pure node 或快捷方式损坏 */
+  }
+  try {
+    const escaped = full.replace(/'/g, "''");
+    const script = `[Console]::OutputEncoding=[Text.Encoding]::UTF8; $s=(New-Object -ComObject WScript.Shell).CreateShortcut('${escaped}'); if($s -and $s.TargetPath){Write-Output $s.TargetPath}`;
+    const out = execFileSync(powershellExe(), ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script], {
+      encoding: 'utf8',
+      windowsHide: true,
+      timeout: 5000,
+    });
+    return String(out || '').trim();
+  } catch {
+    return '';
+  }
+}
+
+/** 扫描桌面与开始菜单里的白银之城快捷方式，覆盖安装到自定义中文/非默认目录的情况。 */
+function shortcutLauncherHints() {
+  const hints = [];
+  const dirs = [
+    process.env.USERPROFILE ? path.join(process.env.USERPROFILE, 'Desktop') : '',
+    process.env.PUBLIC ? path.join(process.env.PUBLIC, 'Desktop') : '',
+    process.env.APPDATA ? path.join(process.env.APPDATA, 'Microsoft', 'Windows', 'Start Menu', 'Programs') : '',
+    process.env.PROGRAMDATA ? path.join(process.env.PROGRAMDATA, 'Microsoft', 'Windows', 'Start Menu', 'Programs') : '',
+  ].filter(Boolean);
+  const pattern = /白银之城|白銀之城|silver\s*palace/i;
+  const scanDir = (dir, depth) => {
+    let entries = [];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      const full = path.join(dir, entry.name);
+      if (entry.isFile() && /\.lnk$/i.test(entry.name) && pattern.test(entry.name)) {
+        const target = resolveShortcutTarget(full);
+        if (target && /^[A-Za-z]:\\/.test(target)) hints.push(target);
+      } else if (depth < 1 && entry.isDirectory() && pattern.test(entry.name)) {
+        scanDir(full, depth + 1);
+      }
+    }
+  };
+  for (const dir of dirs) scanDir(dir, 0);
+  return [...new Set(hints)];
+}
+
+/** 从卸载注册表的 InstallLocation / DisplayIcon / UninstallString 里找自定义安装位置。 */
 function registryLauncherHints() {
   const hints = [];
-  const accept = (value) => {
-    const clean = String(value || '').replace(/^"|"$/g, '').trim();
-    if (/^[A-Za-z]:\\/.test(clean) && /SilverPalaceLauncher/i.test(clean)) hints.push(clean);
+  const accept = (value, requireKeyword = false) => {
+    const clean = cleanRegistryPath(value);
+    if (!/^[A-Za-z]:\\/.test(clean)) return;
+    if (requireKeyword && !/SilverPalaceLauncher/i.test(clean)) return;
+    hints.push(clean);
   };
   /*
    * ① 首选 PowerShell 读注册表：.NET 读的是 Unicode 字符串，中文用户名 / 中文安装目录不会乱码。
-   *    以前用 reg.exe 输出按 latin1 解码再正则 —— 非 ASCII 路径会变成「?」，自定义目录直接找不到
-   *    （别的用户拉不起来官方启动器的一个真实场景）。
+   *    除三个已知子键名外，也按 DisplayName / DisplayIcon / InstallLocation 扫白银之城条目，
+   *    避免不同渠道安装器用 GUID 或自定义目录名导致漏扫。
    */
+  let psSucceeded = false;
   try {
     const script = [
       "$ErrorActionPreference='SilentlyContinue'",
       '[Console]::OutputEncoding=[Text.Encoding]::UTF8',
-      "$names=@('SilverPalaceLauncherCN','SilverPalaceLauncherBilibili','SilverPalaceLauncherGlobal')",
+      "$pat='SilverPalaceLauncher|Silver\s*Palace|白银之城|白銀之城'",
       "$roots=@('HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall','HKLM:\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall','HKCU:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall')",
-      'foreach($r in $roots){foreach($n in $names){$p=Join-Path $r $n;$i=Get-ItemProperty -Path $p -ErrorAction SilentlyContinue;if($i){if($i.InstallLocation){Write-Output ([string]$i.InstallLocation)};if($i.DisplayIcon){Write-Output ([string]$i.DisplayIcon)}}}}',
+      'foreach($r in $roots){Get-ChildItem -Path $r -ErrorAction SilentlyContinue | ForEach-Object {$i=Get-ItemProperty -Path $_.PSPath -ErrorAction SilentlyContinue; if($i){$joined="$($_.PSChildName)|$($i.DisplayName)|$($i.DisplayIcon)|$($i.InstallLocation)"; if($joined -match $pat){if($i.InstallLocation){Write-Output ([string]$i.InstallLocation)}; if($i.DisplayIcon){Write-Output ([string]$i.DisplayIcon)}; if($i.UninstallString){Write-Output ([string]$i.UninstallString)}}}}}',
     ].join('; ');
     const out = execFileSync(powershellExe(), ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script], {
       encoding: 'utf8',
@@ -171,11 +246,12 @@ function registryLauncherHints() {
       timeout: 12000,
       maxBuffer: 8 * 1024 * 1024,
     });
-    for (const line of String(out).split(/\r?\n/)) accept(line);
+    psSucceeded = true;
+    for (const line of String(out).split(/\r?\n/)) accept(line, false);
   } catch {
-    /* PowerShell 不可用时走下面的 reg.exe 兜底 */
+    /* PowerShell 不可用时才走下面的 reg.exe 兜底；正常跑完但 0 条结果说明确实没装 */
   }
-  if (!hints.length) {
+  if (!psSucceeded && !hints.length) {
     const roots = [
       'HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall',
       'HKLM\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall',
@@ -190,7 +266,7 @@ function registryLauncherHints() {
           maxBuffer: 8 * 1024 * 1024,
         });
         const matches = String(out).match(/[A-Za-z]:\\[^\r\n]*?SilverPalaceLauncher[^\r\n]*/gi) || [];
-        for (const match of matches) accept(match);
+        for (const match of matches) accept(match, true);
       } catch {
         /* 某个根查不到就跳过 */
       }
@@ -276,38 +352,153 @@ function looksLikeChannel(fullPath, channel) {
   return !hasBili && !hasGlobal;
 }
 
-/** 记录最近一次「文件名对上了、但渠道不对」的手填路径，用于给出准确报错 */
-let lastChannelMismatch = null;
+/** 从启动器 exe 路径反推启动器根目录（若在版本号子目录里则再往上一层）。 */
+function launcherRootOfExe(exePath) {
+  const dir = path.dirname(String(exePath || ''));
+  if (!dir) return '';
+  return versionScore(path.basename(dir)) ? path.dirname(dir) : dir;
+}
+
+/**
+ * 智能解析用户手动选择的白银之城官方启动器路径。
+ *
+ * 解决普通用户最常踩的三个坑：
+ *   1. 选了桌面快捷方式（.lnk）→ 自动解出真实目标；
+ *   2. 选了启动器根目录下的其它 exe / 目录本身 / Game 目录 → 自动在同根找最新版本子目录里的 SilverPalaceLauncher*.exe；
+ *   3. 之前存的旧版本子目录（如 1.2.8.2416）被官方自更新删掉或覆盖 → 自动切到同根里最高版本的新 exe。
+ */
+function resolveCustomLauncherPath(channel, rawInput) {
+  const want = String(channel || 'official').toLowerCase();
+  const cfg = channelConfig(want);
+  let raw = String(rawInput || '').replace(/^"|"$/g, '').trim();
+  if (!raw) return { ok: false, code: 'EMPTY', error: '没有选择文件' };
+
+  let fromShortcut = false;
+  if (/\.lnk$/i.test(raw)) {
+    const target = resolveShortcutTarget(raw);
+    if (!target) {
+      return { ok: false, code: 'SHORTCUT_UNRESOLVED', error: '无法解析这个快捷方式，请直接选择白银之城官方启动器目录里的 .exe 文件。' };
+    }
+    raw = target;
+    fromShortcut = true;
+  }
+
+  if (!/^[A-Za-z]:[\\/]/.test(raw)) {
+    return { ok: false, code: 'INVALID_PATH', error: `请选择有效的本地路径（${cfg.exe}）` };
+  }
+
+  const resolved = path.resolve(raw);
+  let stat = null;
+  try { stat = fs.statSync(resolved); } catch { /* 旧版本目录可能已被官方自更新删掉，继续按上层根找新版 */ }
+
+  const candidateRoots = [];
+  const pushRoot = (dir) => {
+    if (!dir) return;
+    const norm = path.resolve(dir);
+    // 不把整块盘根（如 C:\）当启动器根，避免误扫
+    if (/^[A-Za-z]:\\?$/.test(norm)) return;
+    if (!candidateRoots.some((x) => x.toLowerCase() === norm.toLowerCase())) candidateRoots.push(norm);
+  };
+
+  if (stat && stat.isDirectory()) {
+    pushRoot(resolved);
+    pushRoot(path.dirname(resolved));
+    pushRoot(path.dirname(path.dirname(resolved)));
+  } else {
+    const dir = path.dirname(resolved);
+    pushRoot(launcherRootOfExe(resolved));
+    pushRoot(dir);
+    pushRoot(path.dirname(dir));
+    // 若用户误选了 <launcherRoot>\Game\<GameDir>\SilverPalaceClient.exe，往上两层就是 launcherRoot
+    pushRoot(path.dirname(path.dirname(dir)));
+  }
+
+  let mismatch = null;
+  for (const root of candidateRoots) {
+    const latest = findLatestExe(root, cfg.exe);
+    if (!latest) continue;
+    const actual = channelOfExe(latest);
+    if (!actual || actual === want) {
+      return {
+        ok: true,
+        exe: latest,
+        root: launcherRootOfExe(latest),
+        actual: actual || want,
+        upgraded: latest.toLowerCase() !== resolved.toLowerCase(),
+        fromShortcut,
+      };
+    }
+    if (!mismatch) mismatch = { exe: latest, actual, want };
+  }
+
+  // 兜底：若用户直接指了一个合法但不在上述扫描规则里的目标 exe
+  if (stat && stat.isFile() && path.basename(resolved).toLowerCase() === cfg.exe.toLowerCase()) {
+    const actual = channelOfExe(resolved);
+    if (!actual || actual === want) {
+      return {
+        ok: true,
+        exe: resolved,
+        root: launcherRootOfExe(resolved),
+        actual: actual || want,
+        upgraded: false,
+        fromShortcut,
+      };
+    }
+    if (!mismatch) mismatch = { exe: resolved, actual, want };
+  }
+
+  if (mismatch) {
+    const actualCfg = channelConfig(mismatch.actual);
+    return {
+      ok: false,
+      code: 'LAUNCHER_CHANNEL_MISMATCH',
+      actual: mismatch.actual,
+      exe: mismatch.exe,
+      error:
+        `这个启动器是${actualCfg.label}的，不是${cfg.label}。` +
+        '两个渠道的主程序同名，不能用错渠道的启动器代替。',
+    };
+  }
+
+  const baseLower = path.basename(resolved).toLowerCase();
+  if (baseLower === GAME_BOOT.toLowerCase() || baseLower === GAME_SHIPPING.toLowerCase()) {
+    return {
+      ok: false,
+      code: 'LAUNCHER_NOT_FOUND',
+      error: `你选的是游戏客户端（${path.basename(resolved)}），不是官方启动器。请选择白银之城${cfg.label}官方启动器目录或桌面快捷方式（${cfg.exe}）。`,
+    };
+  }
+
+  return {
+    ok: false,
+    code: 'LAUNCHER_NOT_FOUND',
+    error: `在这个位置找不到 ${cfg.exe}（白银之城${cfg.label}官方启动器）。请选择官方启动器桌面快捷方式，或安装目录里的 ${cfg.exe}。`,
+  };
+}
 
 /**
  * 定位某渠道官方启动器主程序。
  * @param {string} channel official / bilibili / global
- * @param {string} [customExe] 用户手填的主程序路径（必须是对应 exe 名）
+ * @param {string} [customExe] 用户手填的主程序路径（支持 .exe / .lnk / 启动器目录，且自动升级到最新版本子目录）
+ * @param {object} [options]
+ * @param {string} [options.gameRoot] 当前渠道游戏根目录（可用于反推 <launcherRoot>\Game\<GameDir>）
  */
-function findLauncherUncached(channel, customExe) {
-  const cfg = channelConfig(channel);
-  lastChannelMismatch = null;
+function findLauncherUncached(channel, customExe, options = {}) {
+  const want = String(channel || 'official').toLowerCase();
+  const cfg = channelConfig(want);
+  /** 记录本次「文件名对上了、但渠道不对」的手填路径，用于给出准确报错 */
+  let lastChannelMismatch = null;
   if (customExe) {
-    const resolved = path.resolve(String(customExe).trim());
-    try {
-      if (path.basename(resolved).toLowerCase() === cfg.exe.toLowerCase() && fs.statSync(resolved).isFile()) {
-        /*
-         * 手填的路径也要验渠道：官服/B服 主程序同名，用户完全可能把 B服
-         * 的 exe 填进官服那一栏。认出是别的渠道就**不认这条手填**，
-         * 继续走自动发现，免得用错渠道的启动器把运行时接管掉。
-         */
-        const actual = channelOfExe(resolved);
-        if (!actual || actual === String(channel || 'official').toLowerCase()) {
-          return { ok: true, exe: resolved, root: path.dirname(resolved), manual: true };
-        }
-        lastChannelMismatch = {
-          exe: resolved,
-          actual,
-          want: String(channel || 'official').toLowerCase(),
-        };
-      }
-    } catch {
-      /* 手填无效，继续自动发现 */
+    const resolved = resolveCustomLauncherPath(want, customExe);
+    if (resolved.ok) {
+      return { ok: true, exe: resolved.exe, root: resolved.root, manual: true, upgraded: resolved.upgraded };
+    }
+    if (resolved.code === 'LAUNCHER_CHANNEL_MISMATCH') {
+      lastChannelMismatch = {
+        exe: resolved.exe,
+        actual: resolved.actual,
+        want,
+      };
     }
   }
 
@@ -316,10 +507,20 @@ function findLauncherUncached(channel, customExe) {
     if (!value) return;
     let text = String(value).replace(/^"|"$/g, '').trim();
     if (!/^[A-Za-z]:\\/.test(text)) return;
-    // 注册表可能直接给到 exe；统一提升到“包含版本目录的根”候选
+    // 注册表/快捷方式可能直接给到 exe；统一提升到“包含版本目录的根”候选
     if (/\.exe$/i.test(text)) text = path.dirname(text);
+    if (/^[A-Za-z]:\\?$/.test(path.resolve(text))) return;
     roots.push(text);
   };
+
+  // 如果已有游戏目录，先检查它的上两级（官方默认布局：<launcherRoot>\Game\<GameDir>）
+  if (options && options.gameRoot) {
+    const gr = String(options.gameRoot).trim();
+    if (/^[A-Za-z]:[\\/]/.test(gr)) {
+      addRoot(path.dirname(path.dirname(gr)));
+      addRoot(path.dirname(gr));
+    }
+  }
 
   for (const drive of drives()) {
     addRoot(path.join(drive, cfg.folder));
@@ -327,9 +528,16 @@ function findLauncherUncached(channel, customExe) {
     addRoot(path.join(drive, 'Program Files (x86)', cfg.folder));
     addRoot(path.join(drive, 'Games', cfg.folder));
   }
+  if (process.env.LOCALAPPDATA) addRoot(path.join(process.env.LOCALAPPDATA, cfg.folder));
+  if (process.env.PROGRAMDATA) addRoot(path.join(process.env.PROGRAMDATA, cfg.folder));
+
   for (const hint of registryLauncherHints()) {
     addRoot(hint);
     // DisplayIcon 常见为 <root>\<version>\launcher.exe，再向上一级加入根
+    addRoot(path.dirname(path.dirname(hint)));
+  }
+  for (const hint of shortcutLauncherHints()) {
+    addRoot(hint);
     addRoot(path.dirname(path.dirname(hint)));
   }
 
@@ -340,7 +548,7 @@ function findLauncherUncached(channel, customExe) {
     if (seen.has(norm)) continue;
     seen.add(norm);
     const exe = findLatestExe(root, cfg.exe);
-    if (exe) found.push({ exe, root, channelMatch: looksLikeChannel(exe, channel) });
+    if (exe) found.push({ exe, root: launcherRootOfExe(exe), channelMatch: looksLikeChannel(exe, want) });
   }
   /*
    * 只认**渠道校验通过**的候选。
@@ -355,39 +563,45 @@ function findLauncherUncached(channel, customExe) {
 
   // 找到了同名的 exe，但渠道不对 —— 把这件事说清楚，别只说「没找到」
   const mismatch = lastChannelMismatch
-    || (found[0] ? { exe: found[0].exe, actual: channelOfExe(found[0].exe), want: channel } : null);
-  if (mismatch && mismatch.actual && mismatch.actual !== channel) {
+    || (found[0] ? { exe: found[0].exe, actual: channelOfExe(found[0].exe), want } : null);
+  if (mismatch && mismatch.actual && mismatch.actual !== want) {
     const actualCfg = channelConfig(mismatch.actual);
     return {
       ok: false,
       code: 'LAUNCHER_CHANNEL_MISMATCH',
       error:
-        `找到的启动器是${actualCfg.label}的（${mismatch.exe}），不是${cfg.label}。` +
-        `两个渠道的主程序同名，不能用它代替。请安装并打开一次${cfg.label}的官方启动器，` +
-        '或在设置里手动指定正确渠道的主程序。',
+        `检测到的官方启动器属于${actualCfg.label}，不是${cfg.label}，无法互相代替。` +
+        `请安装白银之城${cfg.label}官方启动器，或重新指定正确渠道的启动器。`,
     };
   }
   return {
     ok: false,
     code: 'LAUNCHER_NOT_FOUND',
     error:
-      `没有找到${cfg.label}的官方启动器（${cfg.exe}）。` +
-      '请先安装并至少打开一次对应渠道的官方启动器，或在设置里手动指定它的位置。' +
-      (channel === 'official' ? '' : '不能用其它渠道的启动器代替。'),
+      `本机暂未检测到白银之城${cfg.label}官方启动器。` +
+      (want === 'official' ? '' : '该渠道需要独立启动器，不能用其它渠道代替。'),
   };
 }
 
 const launcherCache = new Map();
 const LAUNCHER_CACHE_MS = 15000;
+const LAUNCHER_MISS_CACHE_MS = 60000;
 
-/** 界面状态轮询会频繁调用；15 秒缓存，避免每次都查注册表和扫盘。 */
-function findLauncher(channel, customExe) {
-  const key = String(channel || 'official').toLowerCase() + '|' + String(customExe || '');
-  const hit = launcherCache.get(key);
-  /* 失败结果（没找到/渠道不符）只缓存 1.2 秒：用户刚装好启动器或刚填了路径，立刻点重试不能还吃旧结论 */
-  const ttl = hit && hit.value && hit.value.ok === false ? 1200 : LAUNCHER_CACHE_MS;
-  if (hit && Date.now() - hit.at < ttl) return hit.value;
-  const value = findLauncherUncached(channel, customExe);
+/**
+ * 界面状态轮询会频繁调用；命中缓存 15 秒，未找到（未装官方启动器）缓存 60 秒，
+ * 避免没装官方启动器时每次 pushState 都同步扫注册表卡主进程。
+ * 主动点「开始游戏」传 options.bypassCache=true，保存路径设置会调 clearLauncherCache()。
+ */
+function findLauncher(channel, customExe, options = {}) {
+  const gameRoot = options && options.gameRoot ? String(options.gameRoot) : '';
+  const bypassCache = Boolean(options && options.bypassCache);
+  const key = `${String(channel || 'official').toLowerCase()}|${String(customExe || '')}|${gameRoot.toLowerCase()}`;
+  if (!bypassCache) {
+    const hit = launcherCache.get(key);
+    const ttl = hit && hit.value && hit.value.ok === false ? LAUNCHER_MISS_CACHE_MS : LAUNCHER_CACHE_MS;
+    if (hit && Date.now() - hit.at < ttl) return hit.value;
+  }
+  const value = findLauncherUncached(channel, customExe, options);
   launcherCache.set(key, { at: Date.now(), value });
   return value;
 }
@@ -468,6 +682,7 @@ public class HxlSilverWin {
   [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr h, uint msg, IntPtr w, IntPtr l);
   [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int nCmdShow);
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
   [DllImport("user32.dll")] public static extern bool ScreenToClient(IntPtr h, ref POINT p);
   [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
   [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X, Y; }
@@ -485,6 +700,7 @@ public class HxlSilverWin {
     return best != IntPtr.Zero ? best : iconic;
   }
   public static void Restore(IntPtr h) { try { if (IsIconic(h)) ShowWindow(h, 9); } catch { } }
+  public static void BringFront(IntPtr h) { try { if (IsIconic(h)) ShowWindow(h, 9); SetForegroundWindow(h); } catch { } }
   public static void ClickStart(IntPtr h) {
     RECT r; GetClientRect(h, out r);
     int w = r.Right - r.Left; int ht = r.Bottom - r.Top;
@@ -516,11 +732,15 @@ $parentName = [System.IO.Path]::GetFileName($exeDir)
 if ($parentName -match '^\d+(\.\d+)+$') { $launcherRoot = [System.IO.Path]::GetDirectoryName($exeDir) } else { $launcherRoot = $exeDir }
 $deadline = (Get-Date).AddSeconds($TimeoutSec)
 $started = $false
+$retriggered = $false
+$noWindowSince = $null
 $launchPid = 0
 $clickCount = 0
 $lastClick = [DateTime]::MinValue
 $clickedOnce = $false
 $busyStarted = $null
+$installSince = $null
+$loginSince = $null
 
 # 官服 / B服主程序同名（SilverPalaceLauncherCN.exe）。只按进程名找窗口会
 # 点到另一个渠道已经开着的启动器；必须核对完整 Exe 路径，或本次启动的 PID。
@@ -579,15 +799,33 @@ while ((Get-Date) -lt $deadline) {
     $h = [HxlSilverWin]::FindLargest([uint32]$p.Id)
     if ($h -ne [IntPtr]::Zero) { $hwnd = $h; $procId = $p.Id; break }
   }
-  if ($hwnd -eq [IntPtr]::Zero) { Start-Sleep -Milliseconds 800; continue }
+  if ($hwnd -eq [IntPtr]::Zero) {
+    # 启动器常驻系统托盘（无可见窗口）时，再次拉起同一 exe 会触发单实例把它呼回前台
+    if ($procs.Count -gt 0) {
+      if ($null -eq $noWindowSince) { $noWindowSince = Get-Date }
+      if (-not $retriggered -and ((Get-Date) - $noWindowSince).TotalSeconds -ge 5) {
+        $retriggered = $true
+        Say 'WAKE_TRAY relaunching single-instance launcher'
+        try { Start-Process -FilePath $Exe -WorkingDirectory ([System.IO.Path]::GetDirectoryName($Exe)) -ErrorAction SilentlyContinue | Out-Null } catch { }
+        Start-Sleep -Seconds 3
+        continue
+      }
+    }
+    Start-Sleep -Milliseconds 800
+    continue
+  }
+  $noWindowSince = $null
   # 启动器被最小化时 UIA 仍能读，但先还原窗口用户也能看到（隐藏启动时曾被最小化）
   try { [HxlSilverWin]::Restore($hwnd); Start-Sleep -Milliseconds 250 } catch { }
 
   # 读 UIA 文本：正在更新/下载/校验时等待它完成（不点开始）；要求手动更新/空间不足才停手
   $blocked = ''
   $busy = ''
+  $installPrompt = ''
+  $loginPrompt = ''
   $hasStart = $false
   $startRect = $null
+  $startEl = $null
   try {
     $root = [System.Windows.Automation.AutomationElement]::FromHandle($hwnd)
     $allCond = [System.Windows.Automation.Condition]::TrueCondition
@@ -599,6 +837,7 @@ while ((Get-Date) -lt $deadline) {
       if (-not $name) { continue }
       if ($name -eq '开始游戏' -or $name -eq '開始遊戲' -or $name -match '^(Start Game|Start game|StartGame)$') {
         $hasStart = $true
+        $startEl = $el
         try { $rr = $el.Current.BoundingRectangle; if ($rr -and $rr.Width -gt 0 -and $rr.Height -gt 0) { $startRect = $rr } } catch { }
       }
       if ($name -match '需更新后方可使用|启动器最新版本|立即更新|磁盘空间不足|磁碟空間不足|空间不足|空間不足|Update Required|update required|Insufficient disk space|Not enough disk space') {
@@ -607,6 +846,12 @@ while ((Get-Date) -lt $deadline) {
       }
       if ($name -match '正在下载|正在下載|正在更新|正在校验|正在校驗|下载中|下載中|更新中|校验中|校驗中|Downloading|Updating|Verifying') {
         if (-not $busy) { $busy = $name }
+      }
+      if (-not $installPrompt -and $name -match '^(获取游戏|獲取遊戲|下载游戏|下載遊戲|安装游戏|安裝遊戲|获取|獲取|Get Game|Download Game|Install Game)$') {
+        $installPrompt = $name
+      }
+      if (-not $loginPrompt -and $name -match '^(扫码登录|掃碼登錄|账号登录|帳號登錄|手机登录|手機登錄|请登录|請登錄|立即登录|立即登錄|Sign In|Log In)$') {
+        $loginPrompt = $name
       }
     }
   } catch { }
@@ -617,6 +862,8 @@ while ((Get-Date) -lt $deadline) {
     exit 3
   }
   if ($busy) {
+    $installSince = $null
+    $loginSince = $null
     if (-not $script:busyLogged) {
       $script:busyLogged = $true
       Say ('BUSY ' + $busy)
@@ -630,19 +877,56 @@ while ((Get-Date) -lt $deadline) {
     continue
   }
 
+  if (-not $hasStart -and $installPrompt) {
+    if ($null -eq $installSince) { $installSince = Get-Date }
+    if (((Get-Date) - $installSince).TotalSeconds -ge 12) {
+      Say ('INSTALL_NEEDED ' + $installPrompt)
+      exit 6
+    }
+  } else {
+    $installSince = $null
+  }
+
+  if (-not $hasStart -and -not $installPrompt -and $loginPrompt) {
+    if ($null -eq $loginSince) { $loginSince = Get-Date }
+    if (((Get-Date) - $loginSince).TotalSeconds -ge 15) {
+      Say ('LOGIN_REQUIRED ' + $loginPrompt)
+      exit 7
+    }
+  } else {
+    $loginSince = $null
+  }
+
   $canRetry = (-not $clickedOnce) -or (((Get-Date) - $lastClick).TotalSeconds -ge 20 -and $clickCount -lt 3)
   if ($hasStart -and $canRetry) {
     $clickCount++
     $clickedOnce = $true
     $lastClick = Get-Date
     $clicked = $false
-    if ($null -ne $startRect) {
+    $via = 'ratio'
+    if ($clickCount -ge 2) {
+      try { [HxlSilverWin]::BringFront($hwnd); Start-Sleep -Milliseconds 200 } catch { }
+    }
+    # 第 2 次尝试优先用 UIA InvokePattern（规避高 DPI / 子渲染窗口对 PostMessage 坐标的偏差）
+    if ($clickCount -eq 2 -and $null -ne $startEl) {
+      try {
+        $patObj = $null
+        if ($startEl.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$patObj) -and $null -ne $patObj) {
+          $patObj.Invoke()
+          $clicked = $true
+          $via = 'uia-invoke'
+        }
+      } catch { }
+    }
+    if (-not $clicked -and $null -ne $startRect) {
       $sx = [int](($startRect.Left + $startRect.Right) / 2)
       $sy = [int](($startRect.Top + $startRect.Bottom) / 2)
-      if ($sx -gt 0 -and $sy -gt 0) { $clicked = [HxlSilverWin]::ClickAtScreen($hwnd, $sx, $sy) }
+      if ($sx -gt 0 -and $sy -gt 0) {
+        $clicked = [HxlSilverWin]::ClickAtScreen($hwnd, $sx, $sy)
+        if ($clicked) { $via = 'uia-rect' }
+      }
     }
-    if (-not $clicked) { [HxlSilverWin]::ClickStart($hwnd) }
-    $via = 'ratio'; if ($clicked) { $via = 'uia-rect' }
+    if (-not $clicked) { [HxlSilverWin]::ClickStart($hwnd); $via = 'ratio' }
     Say ('CLICK start #' + $clickCount + ' pid=' + $procId + ' via=' + $via)
   } elseif ($clickedOnce -and ((Get-Date) - $lastClick).TotalSeconds -ge 20 -and $clickCount -ge 3) {
     Say 'MANUAL_REQUIRED clicked but game did not start'
@@ -679,7 +963,7 @@ function delay(ms) {
 async function launch(options = {}) {
   const onLog = typeof options.onLog === 'function' ? options.onLog : () => {};
   const onProgress = typeof options.onProgress === 'function' ? options.onProgress : () => {};
-  const found = findLauncher(options.channel, options.customExe);
+  const found = findLauncher(options.channel, options.customExe, { gameRoot: options.gameRoot || '' });
   /*
    * 保留 found.code：LAUNCHER_CHANNEL_MISMATCH 和 LAUNCHER_NOT_FOUND 是两回事，
    * 前者说明「装了、但装的是别的渠道」，界面要能据此提示用户换渠道，
@@ -733,7 +1017,7 @@ async function launch(options = {}) {
         ok: false,
         code: 'ELEVATE_MISSING',
         manual: true,
-        error: '找不到提权辅助程序 resources\\elevate.exe（安装不完整或被安全软件隔离）。请重新安装或把安装目录加入杀软排除项后重试，也可以手动打开官方启动器并点击「开始游戏」。',
+        error: '权限辅助组件缺失（可能被安全软件隔离）。请将花筱灵加入白名单或重装后重试，也可以先手动打开官方启动器点「开始游戏」。',
       };
     }
     child = spawn(elevateExe, [powershellExe(), ...args], {
@@ -773,7 +1057,7 @@ async function launch(options = {}) {
           ok: false,
           code: 'HOST_SPAWN_FAILED',
           manual: true,
-          error: `没能启动提权辅助程序（${spawnError.code || spawnError.message}）。可能是安全软件拦截了 resources\\elevate.exe，请允许它后重试，或手动打开官方启动器点「开始游戏」。`,
+          error: '未能启动权限辅助组件，可能被安全软件拦截。请放行后重试，或手动打开官方启动器点「开始游戏」。',
         };
       }
 
@@ -803,20 +1087,20 @@ async function launch(options = {}) {
         };
       }
 
+      const helperDone = /(?:^|\n)\d\d:\d\d:\d\d (?:GAME |LAUNCH_FAIL |UPDATE_REQUIRED|MANUAL_REQUIRED|INSTALL_NEEDED|LOGIN_REQUIRED|TIMEOUT\b)/.test(text);
+
       /*
        * 更新 / 下载 / 校验时不再被 180 秒硬截止：每轮把截止时间顺延 60 秒，
-       * 总时长封顶 30 分钟（期间每 20 秒有进度提示）。以前有用户遇到官方更新中
-       * 被 TIMEOUT 提早判失败（2026-12-18 启动日志：BUSY 下载中 → WAITING_UPDATE → TIMEOUT）。
+       * 总时长封顶 30 分钟（期间每 20 秒有进度提示）。
+       * 注意：非提权状态下 elevate.exe 拉起提权 PowerShell 后立刻返回 0，
+       * 所以不能用 helperExitCode == null 判脚本是否活着，必须以状态日志是否落终态为准。
        */
-      if (/WAITING_UPDATE/.test(text) && helperExitCode == null) {
+      if (/WAITING_UPDATE/.test(text) && !helperDone) {
         if (!busySince) busySince = Date.now();
         if (Date.now() - busySince < 30 * 60 * 1000) {
           deadlineAt = Math.max(deadlineAt, Date.now() + 60000);
         }
       }
-
-      /* helper 已经退出并写下 TIMEOUT / MANUAL_REQUIRED：不用再傻等剩余时间，马上出结果 */
-      if (helperExitCode != null && /(TIMEOUT|MANUAL_REQUIRED)/.test(text)) break;
 
       if (/UPDATE_REQUIRED/.test(text)) {
         return {
@@ -824,6 +1108,24 @@ async function launch(options = {}) {
           error: '官方启动器要求先更新（或空间不足）。请在官方启动器里完成更新后再从花筱灵启动；我没有替你点更新。',
         };
       }
+      if (/INSTALL_NEEDED/.test(text)) {
+        return {
+          ok: false,
+          manual: true,
+          code: 'INSTALL_NEEDED',
+          error: '官方启动器当前显示「获取 / 下载游戏」，尚未识别到游戏目录。请先在官方启动器里点「定位已有游戏」指向白银之城客户端目录，或确认所选启动器渠道与当前服务器一致。',
+        };
+      }
+      if (/LOGIN_REQUIRED/.test(text)) {
+        return {
+          ok: false,
+          manual: true,
+          code: 'LOGIN_REQUIRED',
+          error: '官方启动器尚未登录账号。请先在弹出的官方启动器窗口里完成一次登录，之后再从花筱灵启动即可自动开始游戏。',
+        };
+      }
+      /* helper 已经写下 TIMEOUT / MANUAL_REQUIRED：不用再傻等剩余时间，马上出结果 */
+      if (/(TIMEOUT|MANUAL_REQUIRED)/.test(text)) break;
       if (/WAITING_UPDATE/.test(text) && !lastBusyReport) {
         lastBusyReport = true;
         onProgress('官方启动器正在更新 / 校验，等待它完成后自动进入游戏…');
@@ -843,8 +1145,8 @@ async function launch(options = {}) {
             code: 'ELEVATION_CANCELLED',
             error:
               helperExitCode === 1223
-                ? '管理员授权没有完成（UAC 被取消）。请重新点启动并在 UAC 对话框里选「是」，或手动打开官方启动器点「开始游戏」。'
-                : `管理员授权没有完成（提权工具退出码 ${helperExitCode}）。可能是 UAC 被取消，或被安全软件拦截；请重试并在 UAC 里选「是」，或手动打开官方启动器点「开始游戏」。`,
+                ? '已取消管理员授权。请重新点启动并在系统权限弹窗中选「是」，或手动打开官方启动器。'
+                : '管理员授权未完成（可能被取消或安全软件拦截）。请重试并在权限弹窗中选「是」，或手动打开官方启动器。',
           };
         }
       }
@@ -855,10 +1157,7 @@ async function launch(options = {}) {
             ok: false,
             manual: true,
             code: 'LAUNCHER_NOT_STARTED',
-            error:
-              helperExitCode != null && helperExitCode !== 0
-                ? `管理员授权没有完成（提权工具退出码 ${helperExitCode}，通常是 UAC 被取消）。请重新点启动并在 UAC 里选「是」，或手动打开官方启动器。`
-                : '官方启动器没有被拉起（可能取消了 UAC，或被安全软件拦截）。请手动打开官方启动器并点击「开始游戏」。',
+            error: '官方启动器未能拉起（可能取消了系统权限弹窗或被安全软件拦截）。请重试或手动打开官方启动器点「开始游戏」。',
           };
         }
       }
@@ -870,7 +1169,7 @@ async function launch(options = {}) {
         ok: false,
         manual: true,
         code: 'UPDATE_TIMEOUT',
-        error: '官方启动器一直在更新 / 校验，等了 30 分钟还没结束。请在官方窗口里看它是否卡住，更新完后再点「开始游戏」。',
+        error: '官方启动器更新 / 校验耗时较长，请切到官方窗口查看进度，完成后手动点「开始游戏」。',
       };
     }
     if (/MANUAL_REQUIRED|TIMEOUT/.test(text)) {
@@ -878,19 +1177,20 @@ async function launch(options = {}) {
         ok: false,
         manual: true,
         code: 'CLICK_NOT_WORK',
-        error: '官方启动器已打开，但自动点「开始游戏」没能拉起游戏（可能被更新/登录窗口挡住）。请在官方窗口里手动点一次「开始游戏」，或看启动日志排查。',
+        error: '官方启动器已打开，但自动点击未生效（可能被登录或更新弹窗挡住）。请直接在官方窗口里点一次「开始游戏」。',
       };
     }
     return {
       ok: false,
       manual: true,
       code: 'HOST_TIMEOUT',
-      error: '等待游戏启动超时。请在官方启动器里手动点「开始游戏」，或查看启动日志。',
+      error: '等待游戏拉起超时，请直接在官方启动器窗口中点击「开始游戏」。',
     };
   } finally {
-    // 脚本自身最多再活一小段时间；状态文件保留用于排查，脚本延迟删除
+    // 脚本自身最多再活一小段时间；状态文件保留用于排查，主脚本和包装脚本一并延迟清理
     setTimeout(() => {
       try { fs.rmSync(script, { force: true }); } catch { /* ignore */ }
+      try { fs.rmSync(runner, { force: true }); } catch { /* ignore */ }
     }, 10 * 60 * 1000).unref?.();
   }
 }
@@ -901,6 +1201,10 @@ module.exports = {
   GAME_SHIPPING,
   CHANNEL_PRODUCT_NAMES,
   channelOfExe,
+  resolveCustomLauncherPath,
+  resolveShortcutTarget,
+  registryLauncherHints,
+  launcherRootOfExe,
   findLauncher,
   clearLauncherCache,
   findLatestExe,

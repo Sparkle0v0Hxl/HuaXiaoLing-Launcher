@@ -1,0 +1,1245 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>崩坏3 渠道扫码器 · 花筱灵启动器</title>
+<style>
+  :root {
+    --bg: #161822;
+    --surface: #1f2230;
+    --surface2: #282c3e;
+    --surface3: #31364c;
+    --line: rgba(255, 255, 255, 0.09);
+    --ink: #f3f5fa;
+    --dim: #9aa4b8;
+    --accent: #f48fb1;
+    --accent-ink: #220b14;
+    --bili: #fb7299;
+    --official: #64b5f6;
+    --yyb: #4dd0e1;
+    --wegame: #ffb74d;
+    --custom: #ffd54f;
+    --ok: #6ccb5f;
+    --err: #ef6c6c;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body {
+    margin: 0; padding: 0; height: 100%;
+    background: var(--bg); color: var(--ink);
+    font-family: "Segoe UI Variable Text", "Microsoft YaHei UI", system-ui, sans-serif;
+    font-size: 13px; user-select: none;
+    overflow: hidden;
+  }
+  .app {
+    display: flex; flex-direction: column; height: 100%;
+    padding: 14px 16px; gap: 12px;
+  }
+  .head {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    padding-bottom: 10px; border-bottom: 1px solid var(--line);
+  }
+  .head-title h1 { margin: 0; font-size: 17px; font-weight: 700; display: flex; align-items: center; gap: 8px; }
+  .head-title .sub { font-size: 12px; color: var(--dim); margin-top: 3px; }
+  .active-pill {
+    display: inline-flex; align-items: center; gap: 7px;
+    padding: 5px 11px; border-radius: 999px;
+    background: var(--surface); border: 1px solid var(--line);
+    font-size: 12px; color: var(--ink); white-space: nowrap;
+  }
+  .active-pill .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--dim); }
+  .active-pill.is-ready .dot { background: var(--ok); }
+
+  .main {
+    flex: 1 1 auto; min-height: 0;
+    display: grid; grid-template-columns: 340px 1fr; gap: 12px;
+  }
+  .panel {
+    display: flex; flex-direction: column; min-height: 0;
+    background: var(--surface); border: 1px solid var(--line);
+    border-radius: 12px; padding: 12px; gap: 10px;
+  }
+  .panel-title {
+    display: flex; align-items: center; justify-content: space-between;
+    font-size: 13.5px; font-weight: 700;
+  }
+  .tabs { display: flex; gap: 4px; flex-wrap: wrap; }
+  .tab {
+    height: 26px; padding: 0 9px; border-radius: 7px;
+    border: 1px solid var(--line); background: var(--surface2); color: var(--dim);
+    font-size: 11.5px; font-weight: 600; cursor: pointer;
+  }
+  .tab.is-on { background: var(--accent); color: var(--accent-ink); border-color: transparent; }
+
+  .acc-list {
+    flex: 1 1 auto; overflow-y: auto; display: flex; flex-direction: column; gap: 6px;
+    padding-right: 2px;
+  }
+  .acc-card {
+    display: flex; align-items: center; gap: 8px;
+    padding: 8px 10px; border-radius: 9px;
+    background: var(--surface2); border: 1px solid transparent;
+    cursor: pointer; transition: border-color .15s, background .15s;
+  }
+  .acc-card:hover { background: var(--surface3); }
+  .acc-card.is-active { border-color: var(--accent); background: rgba(244, 143, 177, 0.1); }
+  .ch-tag {
+    font-size: 11px; font-weight: 700; padding: 2px 7px; border-radius: 5px;
+    white-space: nowrap;
+  }
+  .ch-tag.official { background: rgba(100, 181, 246, 0.18); color: var(--official); }
+  .ch-tag.bilibili { background: rgba(251, 114, 153, 0.2); color: var(--bili); }
+  .ch-tag.yyb { background: rgba(77, 208, 225, 0.18); color: var(--yyb); }
+  .ch-tag.wegame { background: rgba(255, 183, 77, 0.2); color: var(--wegame); }
+  .ch-tag.custom { background: rgba(255, 213, 79, 0.18); color: var(--custom); }
+  .acc-info { flex: 1; min-width: 0; }
+  .acc-name { font-weight: 600; font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .acc-uid { font-size: 11px; color: var(--dim); margin-top: 2px; display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+  .oa-badge {
+    font-size: 10px; padding: 1px 5px; border-radius: 4px; font-weight: 600;
+  }
+  .oa-badge.is-ok { background: rgba(108, 203, 95, 0.18); color: var(--ok); }
+  .oa-badge.is-warn { background: rgba(255, 183, 77, 0.2); color: var(--wegame); }
+  .acc-oa-btn {
+    height: 22px; padding: 0 7px; border-radius: 5px; font-size: 11px;
+    background: rgba(255, 255, 255, 0.08); border: 1px solid var(--line); color: var(--ink);
+  }
+  .acc-del {
+    width: 24px; height: 24px; border-radius: 6px; border: none;
+    background: transparent; color: var(--dim); cursor: pointer; font-size: 14px;
+    display: inline-flex; align-items: center; justify-content: center;
+  }
+  .acc-del:hover { background: rgba(239, 108, 108, 0.2); color: var(--err); }
+
+  .acc-actions { display: flex; flex-direction: column; gap: 6px; padding-top: 6px; border-top: 1px solid var(--line); }
+  .btn-row { display: flex; gap: 6px; }
+  button {
+    height: 32px; padding: 0 11px; border-radius: 8px;
+    border: 1px solid var(--line); background: var(--surface2); color: var(--ink);
+    font-size: 12px; font-weight: 600; cursor: pointer;
+    display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+    transition: background .15s, opacity .15s;
+  }
+  button:hover:not(:disabled) { background: var(--surface3); }
+  button:disabled { opacity: 0.45; cursor: not-allowed; }
+  button.primary { background: var(--accent); color: var(--accent-ink); border-color: transparent; }
+  button.primary:hover:not(:disabled) { opacity: 0.92; background: var(--accent); }
+  button.bili { background: rgba(251, 114, 153, 0.18); color: #ff9eb8; border-color: rgba(251, 114, 153, 0.35); }
+  button.bili:hover:not(:disabled) { background: rgba(251, 114, 153, 0.28); }
+  button.qq { background: rgba(77, 208, 225, 0.15); color: #80deea; border-color: rgba(77, 208, 225, 0.34); }
+  button.qq:hover:not(:disabled) { background: rgba(77, 208, 225, 0.24); }
+  button.watching { background: var(--err); color: #fff; border-color: transparent; }
+  .btn-full { width: 100%; }
+
+  /* 其他渠道（安卓外置扫码器扫码下载 + 模拟器教程 + 自定义凭据） */
+  .other-info {
+    flex: 1 1 auto; overflow-y: auto; display: flex; flex-direction: column; gap: 8px;
+    font-size: 12px; color: var(--dim); line-height: 1.55; padding-right: 2px;
+  }
+  .info-box {
+    background: var(--surface2); border: 1px solid var(--line); border-radius: 10px; padding: 10px 11px;
+  }
+  .info-box strong { color: var(--ink); font-size: 12.5px; }
+  .apk-card-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 8px;
+  }
+  .apk-ver {
+    font-size: 10.5px; font-weight: 700; padding: 2px 7px; border-radius: 999px;
+    background: rgba(108, 203, 95, 0.16); color: var(--ok); border: 1px solid rgba(108, 203, 95, 0.3);
+    white-space: nowrap;
+  }
+  .apk-body { display: flex; gap: 10px; align-items: center; }
+  .apk-qr-box {
+    width: 122px; height: 122px; flex: 0 0 122px; border-radius: 9px;
+    background: #fff; padding: 5px; display: flex; align-items: center; justify-content: center;
+  }
+  .apk-qr-box img { width: 100%; height: 100%; object-fit: contain; display: block; }
+  .apk-meta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; font-size: 11.5px; }
+  .apk-qr-switch { display: flex; gap: 4px; }
+  .apk-qr-switch button { height: 23px; padding: 0 7px; font-size: 11px; border-radius: 6px; }
+  .apk-qr-switch button.is-on { background: var(--accent); color: var(--accent-ink); border-color: transparent; }
+  .apk-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 9px; }
+  .apk-actions button { height: 29px; font-size: 11.5px; }
+  .emu-banner {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    background: linear-gradient(135deg, rgba(100, 181, 246, 0.14), rgba(244, 143, 177, 0.12));
+    border: 1px solid rgba(100, 181, 246, 0.3); border-radius: 10px; padding: 9px 11px;
+  }
+  .emu-banner-copy { min-width: 0; }
+  .emu-banner-copy strong { display: block; color: var(--ink); font-size: 12.5px; }
+  .emu-banner-copy span { font-size: 11px; color: var(--dim); }
+  .custom-form { display: flex; flex-direction: column; gap: 6px; margin-top: 7px; }
+
+  .src-row { display: flex; gap: 6px; align-items: center; }
+  select, input[type="text"], input[type="password"], textarea {
+    height: 33px; padding: 0 10px; border-radius: 8px;
+    border: 1px solid var(--line); background: var(--surface2); color: var(--ink);
+    font-size: 12.5px; outline: none; font-family: inherit;
+  }
+  select:focus, input:focus, textarea:focus { border-color: var(--accent); }
+  #src-select { flex: 1; min-width: 0; }
+
+  .scan-cta { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .scan-cta button { height: 40px; font-size: 13px; }
+
+  .watch-opts {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    font-size: 12px; color: var(--dim);
+  }
+  .watch-opts label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+  .watch-opts input[type="checkbox"] { accent-color: var(--accent); }
+
+  .dropzone {
+    border: 1.5px dashed rgba(255, 255, 255, 0.16); border-radius: 10px;
+    padding: 12px; text-align: center; background: rgba(255, 255, 255, 0.02);
+    color: var(--dim); font-size: 12px; line-height: 1.6;
+    transition: border-color .15s, background .15s;
+  }
+  .dropzone.is-drag { border-color: var(--accent); background: rgba(244, 143, 177, 0.08); color: var(--ink); }
+  .dropzone-btns { display: flex; justify-content: center; gap: 8px; margin-top: 8px; }
+
+  .manual-row { display: flex; gap: 6px; }
+  .manual-row input { flex: 1; min-width: 0; }
+
+  .status-bar {
+    padding: 8px 11px; border-radius: 8px; font-size: 12.5px;
+    background: var(--surface2); border: 1px solid var(--line); color: var(--ink);
+  }
+  .status-bar.is-ok { border-color: rgba(108, 203, 95, 0.45); background: rgba(108, 203, 95, 0.12); color: #b8f2ad; }
+  .status-bar.is-err { border-color: rgba(239, 108, 108, 0.45); background: rgba(239, 108, 108, 0.12); color: #ffb4b4; }
+
+  .log-box {
+    flex: 1 1 auto; min-height: 100px; overflow-y: auto;
+    background: #12141d; border: 1px solid var(--line); border-radius: 9px;
+    padding: 8px 10px; font-family: "Cascadia Mono", Consolas, monospace;
+    font-size: 11.5px; line-height: 1.6; user-select: text;
+  }
+  .log-line { color: var(--dim); word-break: break-all; }
+  .log-line.ok { color: var(--ok); }
+  .log-line.err { color: var(--err); }
+  .log-line.info { color: #90caf9; }
+
+  .empty { text-align: center; color: var(--dim); padding: 26px 12px; font-size: 12px; line-height: 1.7; }
+
+  /* 弹窗 */
+  .modal-mask {
+    position: fixed; inset: 0; background: rgba(0, 0, 0, 0.64);
+    display: flex; align-items: center; justify-content: center; z-index: 50;
+  }
+  .modal {
+    width: 410px; max-width: calc(100vw - 32px); max-height: calc(100vh - 36px);
+    overflow-y: auto;
+    background: var(--surface); border: 1px solid var(--line); border-radius: 14px;
+    padding: 16px 18px; display: flex; flex-direction: column; gap: 11px;
+    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55);
+  }
+  .modal.is-wide { width: 580px; }
+  .modal-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .modal-head h3 { margin: 0; font-size: 15px; }
+  .qr-wrap {
+    display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 8px 0;
+  }
+  .qr-img {
+    width: 200px; height: 200px; border-radius: 10px; background: #fff; padding: 8px;
+    object-fit: contain;
+  }
+  .field { display: flex; flex-direction: column; gap: 4px; }
+  .field label { font-size: 12px; color: var(--dim); }
+  .modal-msg { font-size: 12px; color: var(--accent); min-height: 16px; }
+  .modal-msg.err { color: var(--err); }
+
+  /* 模拟器 4 步教程卡片 */
+  .step-list { display: flex; flex-direction: column; gap: 8px; }
+  .step-item {
+    display: flex; gap: 10px; align-items: flex-start;
+    background: var(--surface2); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px;
+  }
+  .step-num {
+    width: 22px; height: 22px; flex: 0 0 22px; border-radius: 50%;
+    background: var(--accent); color: var(--accent-ink);
+    font-size: 12px; font-weight: 800; display: inline-flex; align-items: center; justify-content: center;
+    margin-top: 1px;
+  }
+  .step-body { flex: 1; min-width: 0; font-size: 12px; color: var(--dim); line-height: 1.6; }
+  .step-body strong { display: block; color: var(--ink); font-size: 13px; margin-bottom: 3px; }
+  .step-btns { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+  .step-btns button { height: 27px; font-size: 11.5px; padding: 0 10px; }
+  .tip-box {
+    background: rgba(255, 183, 77, 0.1); border: 1px solid rgba(255, 183, 77, 0.3);
+    border-radius: 9px; padding: 9px 11px; font-size: 11.5px; color: #ffe0b2; line-height: 1.6;
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="head">
+    <div class="head-title">
+      <h1>崩坏3 渠道扫码器</h1>
+      <div class="sub">官服 / B服 / 应用宝·WeGame(QQ) 桌面扫码 · 附安卓全渠道外置扫码器与模拟器教程</div>
+    </div>
+    <div class="active-pill" id="active-pill">
+      <span class="dot"></span>
+      <span id="active-pill-text">未选择账号</span>
+    </div>
+  </div>
+
+  <div class="main">
+    <!-- 左栏：渠道账号管理 -->
+    <section class="panel">
+      <div class="panel-title">
+        <span>渠道账号</span>
+        <span id="acc-count" style="font-size:11.5px;color:var(--dim);font-weight:500">0 个</span>
+      </div>
+
+      <div class="tabs" id="ch-tabs">
+        <button type="button" class="tab is-on" data-tab="all">全部</button>
+        <button type="button" class="tab" data-tab="official">官服</button>
+        <button type="button" class="tab" data-tab="bilibili">B服</button>
+        <button type="button" class="tab" data-tab="qq">QQ渠道</button>
+        <button type="button" class="tab" data-tab="other">其他渠道</button>
+      </div>
+
+      <div class="acc-list" id="acc-list"></div>
+
+      <!-- 其他渠道：安卓扫码器二维码下载 + 模拟器 4 步教程 + 高级自定义凭据 -->
+      <div class="other-info" id="other-info" hidden>
+        <div class="info-box">
+          <div class="apk-card-head">
+            <strong>安卓外置扫码器 (bh3_login_simulation)</strong>
+            <span class="apk-ver" id="apk-ver-badge">加载中…</span>
+          </div>
+          <div class="apk-body">
+            <div class="apk-qr-box">
+              <img id="apk-qr-img" alt="扫码下载安卓外置扫码器" />
+            </div>
+            <div class="apk-meta">
+              <div>支持 <strong>小米 / 华为 / OPPO / VIVO / UC / 魅族 / 360 / 应用宝 / WeGame</strong>，仅需约 78 MB 空壳即可扫桌面端二维码。</div>
+              <div class="apk-qr-switch" id="apk-qr-switch">
+                <button type="button" class="is-on" data-qrmode="apk">APK 下载码</button>
+                <button type="button" data-qrmode="repo">GitHub 项目</button>
+              </div>
+              <div id="apk-qr-hint" style="font-size:11px;color:var(--ok)">手机相机扫码直接下载 APK</div>
+            </div>
+          </div>
+          <div class="apk-actions">
+            <button type="button" class="primary" id="btn-dl-apk">电脑下载 APK</button>
+            <button type="button" id="btn-open-repo">打开 GitHub 项目</button>
+          </div>
+        </div>
+
+        <div class="emu-banner">
+          <div class="emu-banner-copy">
+            <strong>没有安卓手机？用电脑模拟器一样登</strong>
+            <span>MuMu / 雷电装 78MB 扫码器 APK，省下 30G 手游空间</span>
+          </div>
+          <button type="button" class="primary" id="btn-open-emu-guide" style="height:30px;white-space:nowrap">查看 4 步教程</button>
+        </div>
+
+        <details class="info-box">
+          <summary style="cursor:pointer;color:var(--ink);font-weight:600">高级：导入自定义渠道 Combo 凭据</summary>
+          <div class="custom-form">
+            <input type="text" id="cust-name" placeholder="备注名（如：小米服主号）" />
+            <div class="btn-row">
+              <input type="text" id="cust-chid" placeholder="channel_id（如 11）" style="flex:1" />
+              <input type="text" id="cust-atype" placeholder="account_type（如 2）" value="2" style="flex:1" />
+            </div>
+            <input type="text" id="cust-openid" placeholder="open_id" />
+            <input type="text" id="cust-comboid" placeholder="combo_id" />
+            <input type="password" id="cust-combotoken" placeholder="combo_token" />
+            <textarea id="cust-dispatch" rows="2" placeholder="OA dispatch 字符串" style="height:auto;padding:7px 10px;resize:vertical"></textarea>
+            <button type="button" class="primary" id="btn-cust-add">保存自定义凭据</button>
+          </div>
+        </details>
+      </div>
+
+      <div class="acc-actions">
+        <button type="button" class="btn-full" id="btn-import-mys">一键导入启动器米游社账号</button>
+        <div class="btn-row">
+          <button type="button" class="primary" id="btn-add-official" style="flex:1">+ 官服扫码</button>
+          <button type="button" class="bili" id="btn-add-bili" style="flex:1">+ B服登录</button>
+        </div>
+        <button type="button" class="qq btn-full" id="btn-add-qq">+ 应用宝 / WeGame（QQ 网页登录）</button>
+      </div>
+    </section>
+
+    <!-- 右栏：扫码工作台 -->
+    <section class="panel">
+      <div class="panel-title">
+        <span>桌面扫码工作台</span>
+        <span style="font-size:11.5px;color:var(--dim);font-weight:500">官服亦支持原神 / 星铁 / 绝区零</span>
+      </div>
+
+      <div class="src-row">
+        <select id="src-select"><option value="">正在扫描打开的窗口…</option></select>
+        <button type="button" id="btn-refresh-src">刷新窗口</button>
+      </div>
+
+      <div class="scan-cta">
+        <button type="button" class="primary" id="btn-scan-once">单次截屏扫码</button>
+        <button type="button" id="btn-watch-toggle">开启自动监听</button>
+      </div>
+
+      <div class="watch-opts">
+        <label><input type="checkbox" id="chk-auto-stop" checked /> 扫码成功后自动暂停监听</label>
+        <span id="watch-badge" style="color:var(--dim)">未监听</span>
+      </div>
+
+      <div class="dropzone" id="dropzone">
+        打开崩坏3登录界面显示二维码后，点击上方「单次截屏扫码」或「开启自动监听」<br />
+        也可以直接按 <strong>Ctrl + V</strong> 粘贴截图、把二维码图片拖到这里，或手动选择图片
+        <div class="dropzone-btns">
+          <button type="button" id="btn-pick-img" style="height:28px;font-size:12px">选择二维码图片</button>
+          <input type="file" id="file-img" accept="image/*" hidden />
+        </div>
+      </div>
+
+      <div class="manual-row">
+        <input type="text" id="manual-url" placeholder="或直接粘贴游戏二维码链接 / ticket（qr_code_in_game.html?...）" />
+        <button type="button" id="btn-manual-scan">扫码确认</button>
+      </div>
+
+      <div class="status-bar" id="status-bar">就绪：请先在左侧选择或添加账号；小米/华为/OPPO/VIVO/UC 玩家请切到「其他渠道」扫码下 APK 或看模拟器教程。</div>
+
+      <div class="log-box" id="log-box"></div>
+    </section>
+  </div>
+</div>
+
+<!-- 官服扫码添加弹窗 -->
+<div class="modal-mask" id="modal-official" hidden>
+  <div class="modal">
+    <div class="modal-head">
+      <h3>米游社 App 扫码添加官服账号</h3>
+      <button type="button" id="btn-close-official" style="height:26px;padding:0 9px">关闭</button>
+    </div>
+    <div class="qr-wrap">
+      <img class="qr-img" id="off-qr-img" alt="米游社登录二维码" />
+      <div class="modal-msg" id="off-qr-msg">正在申请登录二维码…</div>
+    </div>
+    <div class="btn-row" style="justify-content:flex-end">
+      <button type="button" id="btn-off-refresh">刷新二维码</button>
+    </div>
+  </div>
+</div>
+
+<!-- B服登录弹窗 -->
+<div class="modal-mask" id="modal-bili" hidden>
+  <div class="modal">
+    <div class="modal-head">
+      <h3>添加 B服（哔哩哔哩）账号</h3>
+      <button type="button" id="btn-close-bili" style="height:26px;padding:0 9px">关闭</button>
+    </div>
+    <div class="tabs" id="bili-tabs">
+      <button type="button" class="tab is-on" data-btab="pwd">账号密码登录</button>
+      <button type="button" class="tab" data-btab="token">UID + AccessKey</button>
+    </div>
+    <div id="bili-pane-pwd" style="display:flex;flex-direction:column;gap:9px">
+      <div class="field">
+        <label for="bili-user">B站手机号 / 邮箱 / 用户名</label>
+        <input type="text" id="bili-user" autocomplete="username" placeholder="请输入 B站账号" />
+      </div>
+      <div class="field">
+        <label for="bili-pwd">密码（本地 RSA 加密直连 B站游戏登录接口）</label>
+        <input type="password" id="bili-pwd" autocomplete="current-password" placeholder="请输入密码" />
+      </div>
+      <div style="font-size:11.5px;color:var(--dim);line-height:1.5">
+        若触发安全验证，将自动弹出官方极验滑块窗口，请手动拖动拼图完成验证。密码仅用于本次登录换取 AccessKey，不会明文保存。
+      </div>
+      <button type="button" class="primary" id="btn-bili-submit">登录并校验 B服账号</button>
+    </div>
+    <div id="bili-pane-token" style="display:none;flex-direction:column;gap:9px">
+      <div class="field">
+        <label for="bili-uid">B站 UID</label>
+        <input type="text" id="bili-uid" placeholder="数字 UID" />
+      </div>
+      <div class="field">
+        <label for="bili-ak">AccessKey</label>
+        <input type="password" id="bili-ak" placeholder="B站 Game SDK access_key" />
+      </div>
+      <div class="field">
+        <label for="bili-name">备注名（可选）</label>
+        <input type="text" id="bili-name" placeholder="留空自动读取 B站昵称" />
+      </div>
+      <button type="button" class="primary" id="btn-bili-token-submit">校验并保存</button>
+    </div>
+    <div class="modal-msg" id="bili-msg"></div>
+  </div>
+</div>
+
+<!-- 应用宝 / WeGame（QQ 网页授权）登录弹窗 -->
+<div class="modal-mask" id="modal-qq" hidden>
+  <div class="modal">
+    <div class="modal-head">
+      <h3>应用宝 / WeGame（QQ 网页授权）</h3>
+      <button type="button" id="btn-close-qq" style="height:26px;padding:0 9px">关闭</button>
+    </div>
+    <div class="tabs" id="qq-mode-tabs">
+      <button type="button" class="tab is-on" data-qmode="yyb">应用宝（QQ · channel 13）</button>
+      <button type="button" class="tab" data-qmode="wegame">WeGame（QQ · channel 27）</button>
+    </div>
+    <div style="font-size:11.5px;color:var(--dim);line-height:1.6">
+      将弹出隔离的手机版 QQ 网页授权窗口（支持账号密码或手机 QQ 扫码），授权完成后自动换取崩坏3渠道登录态。<br />
+      注：扫码确认阶段还需当前版本的 <strong>OA dispatch</strong> 字符串（可先登录保存账号，稍后随时点「配置 OA」补充）。
+    </div>
+    <div class="field">
+      <label for="qq-dispatch-in">当版 OA dispatch 字符串（可选，留空可稍后配置）</label>
+      <textarea id="qq-dispatch-in" rows="2" placeholder="可选：粘贴当前版本的 OA dispatch 串" style="height:auto;padding:7px 10px;resize:vertical"></textarea>
+    </div>
+    <button type="button" class="primary" id="btn-qq-submit">打开 QQ 网页授权登录</button>
+    <div class="modal-msg" id="qq-msg"></div>
+  </div>
+</div>
+
+<!-- 配置 OA dispatch 弹窗 -->
+<div class="modal-mask" id="modal-oa" hidden>
+  <div class="modal">
+    <div class="modal-head">
+      <h3>配置渠道 OA dispatch</h3>
+      <button type="button" id="btn-close-oa" style="height:26px;padding:0 9px">关闭</button>
+    </div>
+    <div style="font-size:12px;color:var(--dim);line-height:1.55" id="oa-modal-desc">
+      填入当前游戏版本对应的加密 OA dispatch 字符串，一次保存即可在本版本内反复扫码使用。
+    </div>
+    <div class="field">
+      <label for="oa-dispatch-edit">OA dispatch 字符串</label>
+      <textarea id="oa-dispatch-edit" rows="4" placeholder="粘贴对应渠道的 OA dispatch 字符串" style="height:auto;padding:8px 10px;resize:vertical"></textarea>
+    </div>
+    <div class="btn-row" style="justify-content:flex-end">
+      <button type="button" class="primary" id="btn-oa-save">保存 OA 配置</button>
+    </div>
+    <div class="modal-msg" id="oa-msg"></div>
+  </div>
+</div>
+
+<!-- 电脑模拟器登录渠道服 4 步保姆级教程弹窗 -->
+<div class="modal-mask" id="modal-emu-guide" hidden>
+  <div class="modal is-wide">
+    <div class="modal-head">
+      <h3>电脑模拟器登录渠道服 · 4 步保姆级教程</h3>
+      <button type="button" id="btn-close-emu" style="height:26px;padding:0 9px">关闭</button>
+    </div>
+    <div style="font-size:12px;color:var(--dim);line-height:1.55">
+      适用于 <strong>小米 / 华为 / OPPO / VIVO / UC（九游·豌豆荚）/ 魅族 / 360 / 应用宝</strong> 等所有安卓渠道服，无需在手机或模拟器里下载 30GB 完整手游本体。
+    </div>
+    <div class="step-list">
+      <div class="step-item">
+        <span class="step-num">1</span>
+        <div class="step-body">
+          <strong>安装一款安卓模拟器（推荐 MuMu 12 或雷电模拟器）</strong>
+          任选下面一款官方模拟器装在电脑上即可，后续只需它来运行几十 MB 的外置扫码器。
+          <div class="step-btns">
+            <button type="button" data-ext-url="https://mumu.163.com/">打开 MuMu 模拟器官网</button>
+            <button type="button" data-ext-url="https://www.ldmnq.com/">打开雷电模拟器官网</button>
+          </div>
+        </div>
+      </div>
+      <div class="step-item">
+        <span class="step-num">2</span>
+        <div class="step-body">
+          <strong>下载轻量外置扫码器 APK 并直接拖进模拟器安装</strong>
+          点击下方按钮把最新版 <code>bh3_login_simulation</code> APK（约 78MB）下到电脑，然后直接把 APK 文件拖到模拟器窗口里就会自动安装，省下 30GB 空间。
+          <div class="step-btns">
+            <button type="button" class="primary" id="btn-emu-dl-apk">立即下载最新扫码器 APK</button>
+            <button type="button" id="btn-emu-open-repo">查看 GitHub 开源项目</button>
+          </div>
+        </div>
+      </div>
+      <div class="step-item">
+        <span class="step-num">3</span>
+        <div class="step-body">
+          <strong>将模拟器设为「手机竖屏分辨率」，登录你的渠道账号</strong>
+          在模拟器设置 → 显示 → 切换为 <strong>竖屏 720×1280</strong>（横屏容易导致扫码取景框错位）；打开扫码器，选择你账号对应的渠道（如小米 / 华为 / OPPO / VIVO / UC），完成一次渠道账号登录。
+        </div>
+      </div>
+      <div class="step-item">
+        <span class="step-num">4</span>
+        <div class="step-body">
+          <strong>扫描电脑上崩坏3 PC 端的登录二维码（两种方法）</strong>
+          · <strong>方法 A（最稳，推荐）</strong>：PC 端打开崩坏3登录二维码 → 用截图快捷键截下二维码图片 → 直接拖进模拟器相册/共享文件夹 → 在外置扫码器里点「从相册选图识别」，一秒确认进游戏。<br />
+          · <strong>方法 B（实时扫描）</strong>：在模拟器右侧工具栏开启「虚拟摄像头 / 屏幕映射」，把取景框对准电脑桌面上的崩坏3二维码即可自动识别。
+        </div>
+      </div>
+    </div>
+    <div class="tip-box">
+      <strong>常见避坑提示：</strong>① 渠道必须与账号严格对应（例如华为账号必须选华为渠道，选错会提示账号不存在）；② 华为渠道首次使用需要在模拟器里装一个 HMS Core 服务组件；③ 每次崩坏3大版本更新后，若提示版本过旧，在扫码器内点更新或回来重新下载最新 APK 即可。
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const api = window.bh3Scanner;
+  const $ = (id) => document.getElementById(id);
+
+  let accounts = [];
+  let activeId = '';
+  let currentTab = 'all';
+  let watching = false;
+  let watchTimer = null;
+  let busyScan = false;
+  const recentTickets = new Map();
+
+  let offPollTimer = null;
+  let offTicket = '';
+  let qqMode = 'yyb';
+  let editingOaAccountId = '';
+  let androidRel = null;
+  let apkQrMode = 'apk';
+
+  const esc = (s) => String(s || '').replace(/[&<>"']/g, (m) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  }[m]));
+
+  function nowTime() {
+    const d = new Date();
+    const p = (n) => String(n).padStart(2, '0');
+    return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+  }
+
+  function appendLog(msg, kind = '') {
+    const line = document.createElement('div');
+    line.className = 'log-line' + (kind ? ' ' + kind : '');
+    line.textContent = `[${nowTime()}] ${msg}`;
+    const box = $('log-box');
+    box.appendChild(line);
+    while (box.children.length > 80) box.removeChild(box.firstChild);
+    box.scrollTop = box.scrollHeight;
+  }
+
+  function setStatus(msg, kind = '') {
+    const bar = $('status-bar');
+    bar.textContent = msg;
+    bar.className = 'status-bar' + (kind ? ' is-' + kind : '');
+  }
+
+  function renderAndroidRelease() {
+    if (!androidRel) return;
+    const badge = $('apk-ver-badge');
+    badge.textContent = androidRel.isDomesticCdn
+      ? `v${androidRel.version} · 国内直连`
+      : `v${androidRel.version} · 镜像加速`;
+    const isApk = apkQrMode === 'apk';
+    $('apk-qr-img').src = isApk ? androidRel.apkQrDataUrl : androidRel.repoQrDataUrl;
+    $('apk-qr-hint').textContent = isApk
+      ? '手机相机扫码直接下载 APK'
+      : '手机扫码打开 GitHub 项目主页';
+    $('apk-qr-switch').querySelectorAll('button').forEach((b) => {
+      b.classList.toggle('is-on', b.dataset.qrmode === apkQrMode);
+    });
+  }
+
+  async function loadAndroidRelease() {
+    try {
+      const res = await api.androidRelease();
+      if (res && res.ok) {
+        androidRel = res;
+        renderAndroidRelease();
+      }
+    } catch {
+      $('apk-ver-badge').textContent = '获取失败';
+    }
+  }
+
+  function renderAccounts() {
+    const pill = $('active-pill');
+    const pillText = $('active-pill-text');
+    const active = accounts.find((a) => a.id === activeId) || accounts[0] || null;
+    if (active) {
+      pill.classList.add('is-ready');
+      pillText.textContent = `当前：${active.channelLabel} · ${active.name || active.uidMasked}`;
+    } else {
+      pill.classList.remove('is-ready');
+      pillText.textContent = '未选择账号';
+    }
+    $('acc-count').textContent = `${accounts.length} 个`;
+
+    const isOther = currentTab === 'other';
+    $('acc-list').hidden = isOther;
+    $('other-info').hidden = !isOther;
+    if (isOther) {
+      if (!androidRel) loadAndroidRelease();
+      return;
+    }
+
+    const filtered = currentTab === 'all'
+      ? accounts
+      : currentTab === 'qq'
+        ? accounts.filter((a) => a.channel === 'yyb' || a.channel === 'wegame')
+        : accounts.filter((a) => a.channel === currentTab);
+
+    if (!filtered.length) {
+      $('acc-list').innerHTML = `<div class="empty">当前分类下还没有账号<br />点下方按钮导入米游社账号，或添加官服 / B服 / QQ渠道账号<br />小米·华为·OPPO·VIVO·UC 请点上方「其他渠道」</div>`;
+      return;
+    }
+
+    $('acc-list').innerHTML = filtered.map((a) => {
+      const isQq = a.channel === 'yyb' || a.channel === 'wegame';
+      const oaTag = isQq
+        ? `<span class="oa-badge ${a.hasDispatch ? 'is-ok' : 'is-warn'}">${a.hasDispatch ? 'OA 就绪' : '需填 OA'}</span>`
+        : '';
+      const oaBtn = isQq
+        ? `<button type="button" class="acc-oa-btn" data-oa-id="${esc(a.id)}" title="配置该渠道当前版本的 OA dispatch">配置 OA</button>`
+        : '';
+      return `
+        <div class="acc-card${a.id === activeId ? ' is-active' : ''}" data-acc-id="${esc(a.id)}">
+          <span class="ch-tag ${esc(a.channel)}">${esc(a.channelLabel)}</span>
+          <div class="acc-info">
+            <div class="acc-name">${esc(a.name || '未命名账号')}</div>
+            <div class="acc-uid"><span>ID: ${esc(a.uidMasked)}</span>${oaTag}</div>
+          </div>
+          ${oaBtn}
+          <button type="button" class="acc-del" data-del-id="${esc(a.id)}" title="移除此账号">×</button>
+        </div>
+      `;
+    }).join('');
+  }
+
+  async function refreshAccounts() {
+    const res = await api.list();
+    if (!res || !res.ok) return;
+    accounts = res.accounts || [];
+    activeId = res.activeId || '';
+    const cnt = Number(res.importableMiyousheCount) || 0;
+    $('btn-import-mys').textContent = cnt > 0
+      ? `一键导入启动器米游社账号 (${cnt} 个可用)`
+      : '一键导入启动器米游社账号';
+    renderAccounts();
+  }
+
+  async function refreshSources() {
+    const sel = $('src-select');
+    const prev = sel.value;
+    const res = await api.sources();
+    if (!res || !res.ok) {
+      sel.innerHTML = '<option value="">获取窗口列表失败</option>';
+      return;
+    }
+    const list = res.sources || [];
+    if (!list.length) {
+      sel.innerHTML = '<option value="">未检测到可用窗口或屏幕</option>';
+      return;
+    }
+    sel.innerHTML = list.map((s) => {
+      const prefix = s.isBh3 ? '[崩坏3] ' : s.isGame ? '[游戏] ' : s.isScreen ? '[屏幕] ' : '[窗口] ';
+      return `<option value="${esc(s.id)}">${esc(prefix + s.name)}</option>`;
+    }).join('');
+    if (prev && list.some((s) => s.id === prev)) {
+      sel.value = prev;
+    }
+  }
+
+  function decodeImageElement(img) {
+    const w = img.naturalWidth || img.width;
+    const h = img.naturalHeight || img.height;
+    if (!w || !h) return '';
+
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+
+    const tryRegion = (sx, sy, sw, sh, scale = 1) => {
+      const dw = Math.max(1, Math.round(sw * scale));
+      const dh = Math.max(1, Math.round(sh * scale));
+      canvas.width = dw;
+      canvas.height = dh;
+      ctx.imageSmoothingEnabled = scale < 1;
+      ctx.drawImage(img, sx, sy, sw, sh, 0, 0, dw, dh);
+      const imgData = ctx.getImageData(0, 0, dw, dh);
+      return api.decodeQrRgba(imgData.data, dw, dh);
+    };
+
+    const fullScale = w > 1600 ? 1600 / w : 1;
+    let found = tryRegion(0, 0, w, h, fullScale);
+    if (found) return found;
+
+    const cw = Math.round(w * 0.65);
+    const ch = Math.round(h * 0.65);
+    found = tryRegion(Math.round((w - cw) / 2), Math.round((h - ch) / 2), cw, ch, 1);
+    if (found) return found;
+
+    const sw2 = Math.round(w * 0.45);
+    const sh2 = Math.round(h * 0.45);
+    found = tryRegion(Math.round((w - sw2) / 2), Math.round((h - sh2) / 2), sw2, sh2, 1.5);
+    return found || '';
+  }
+
+  function decodeDataUrl(dataUrl) {
+    return new Promise((resolve) => {
+      const img = new Image();
+      img.onload = () => resolve(decodeImageElement(img));
+      img.onerror = () => resolve('');
+      img.src = dataUrl;
+    });
+  }
+
+  async function submitQrText(qrText, fromWatch = false) {
+    const clean = String(qrText || '').trim();
+    if (!clean) return;
+    if (!accounts.length) {
+      setStatus('请先在左侧添加或导入账号', 'err');
+      if (fromWatch) stopWatching();
+      return;
+    }
+
+    const now = Date.now();
+    for (const [k, t] of recentTickets.entries()) {
+      if (now - t > 30000) recentTickets.delete(k);
+    }
+    if (fromWatch && recentTickets.has(clean)) return;
+
+    busyScan = true;
+    try {
+      setStatus('识别到登录二维码，正在向米哈游服务器发送扫码确认…');
+      appendLog('识别到二维码，正在确认登录…', 'info');
+      const res = await api.scan({ text: clean, accountId: activeId });
+      if (res && res.ok) {
+        recentTickets.set(clean, Date.now());
+        const msg = `扫码登录成功！《${res.gameName}》 · ${res.channelLabel}（${res.accountName}）`;
+        setStatus(msg, 'ok');
+        appendLog(msg, 'ok');
+        if (fromWatch && $('chk-auto-stop').checked) stopWatching();
+      } else {
+        const errMsg = (res && res.error) || '扫码确认失败';
+        setStatus(errMsg, 'err');
+        appendLog(`扫码失败：${errMsg}`, 'err');
+        if (fromWatch) recentTickets.set(clean, Date.now() - 24000);
+      }
+    } finally {
+      busyScan = false;
+    }
+  }
+
+  async function scanScreenOnce(fromWatch = false) {
+    if (busyScan) return;
+    const sourceId = $('src-select').value || '';
+    if (!fromWatch) setStatus('正在截取画面并识别二维码…');
+    const cap = await api.capture(sourceId);
+    if (!cap || !cap.ok || !cap.dataUrl) {
+      if (!fromWatch) {
+        const msg = (cap && cap.error) || '截屏失败';
+        setStatus(msg, 'err');
+        appendLog(msg, 'err');
+      }
+      return;
+    }
+    const decoded = await decodeDataUrl(cap.dataUrl);
+    if (!decoded) {
+      if (!fromWatch) {
+        setStatus(`未在「${cap.sourceName || '所选窗口'}」中检测到二维码，请确保崩坏3登录二维码完整可见`, 'err');
+        appendLog(`截屏完成（${cap.sourceName}），未检测到二维码`);
+      }
+      return;
+    }
+    await submitQrText(decoded, fromWatch);
+  }
+
+  function startWatching() {
+    if (watching) return;
+    if (!accounts.length) {
+      setStatus('请先在左侧添加或导入账号，再开启自动监听', 'err');
+      return;
+    }
+    watching = true;
+    $('btn-watch-toggle').textContent = '停止自动监听';
+    $('btn-watch-toggle').classList.add('watching');
+    $('watch-badge').textContent = '监听中（每 1.2s）';
+    $('watch-badge').style.color = 'var(--ok)';
+    setStatus('自动监听已开启：打开崩坏3登录二维码界面后将自动扫码确认…');
+    appendLog('已开启自动监听模式', 'info');
+    scanScreenOnce(true);
+    watchTimer = setInterval(() => {
+      if (watching) scanScreenOnce(true);
+    }, 1200);
+  }
+
+  function stopWatching() {
+    watching = false;
+    if (watchTimer) {
+      clearInterval(watchTimer);
+      watchTimer = null;
+    }
+    $('btn-watch-toggle').textContent = '开启自动监听';
+    $('btn-watch-toggle').classList.remove('watching');
+    $('watch-badge').textContent = '未监听';
+    $('watch-badge').style.color = 'var(--dim)';
+  }
+
+  async function handleImageFile(file) {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = async () => {
+      const decoded = await decodeDataUrl(String(reader.result || ''));
+      if (!decoded) {
+        setStatus('未能从该图片中识别出二维码，请换一张清晰截图', 'err');
+        appendLog('图片识别失败：未检测到二维码', 'err');
+        return;
+      }
+      await submitQrText(decoded, false);
+    };
+    reader.readAsDataURL(file);
+  }
+
+  function stopOfficialPoll() {
+    if (offPollTimer) {
+      clearInterval(offPollTimer);
+      offPollTimer = null;
+    }
+    offTicket = '';
+  }
+
+  async function startOfficialQrModal() {
+    stopOfficialPoll();
+    $('modal-official').hidden = false;
+    $('off-qr-img').src = '';
+    $('off-qr-msg').className = 'modal-msg';
+    $('off-qr-msg').textContent = '正在申请米游社登录二维码…';
+
+    const res = await api.officialQrStart();
+    if (!res || !res.ok) {
+      $('off-qr-msg').className = 'modal-msg err';
+      $('off-qr-msg').textContent = (res && res.error) || '申请二维码失败';
+      return;
+    }
+    offTicket = res.ticket;
+    $('off-qr-img').src = res.qrSvgDataUrl;
+    $('off-qr-msg').textContent = '请用手机「米游社 App」扫码并确认登录';
+
+    offPollTimer = setInterval(async () => {
+      if (!offTicket) return;
+      const poll = await api.officialQrPoll(offTicket);
+      if (!poll) return;
+      if (poll.status === 'Scanned') {
+        $('off-qr-msg').textContent = '已扫码，请在手机米游社 App 上点击确认…';
+      } else if (poll.status === 'Confirmed' && poll.ok) {
+        stopOfficialPoll();
+        $('modal-official').hidden = true;
+        accounts = poll.accounts || accounts;
+        activeId = poll.activeId || activeId;
+        renderAccounts();
+        setStatus('官服账号添加成功！', 'ok');
+        appendLog('已通过米游社 App 扫码添加官服账号', 'ok');
+      } else if (poll.status === 'Expired') {
+        stopOfficialPoll();
+        $('off-qr-msg').className = 'modal-msg err';
+        $('off-qr-msg').textContent = '二维码已过期，请点击下方「刷新二维码」';
+      }
+    }, 2500);
+  }
+
+  /* ---------- 事件绑定 ---------- */
+  $('ch-tabs').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-tab]');
+    if (!btn) return;
+    currentTab = btn.dataset.tab;
+    $('ch-tabs').querySelectorAll('.tab').forEach((t) => t.classList.toggle('is-on', t === btn));
+    renderAccounts();
+  });
+
+  $('apk-qr-switch').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-qrmode]');
+    if (!btn) return;
+    apkQrMode = btn.dataset.qrmode;
+    renderAndroidRelease();
+  });
+
+  const openApkDownload = async () => {
+    if (!androidRel) await loadAndroidRelease();
+    if (androidRel && androidRel.apkUrl) {
+      await api.openExternal(androidRel.apkUrl);
+      appendLog(`已在默认浏览器触发下载安卓扫码器 v${androidRel.version}`, 'info');
+    }
+  };
+  const openRepoPage = async () => {
+    if (!androidRel) await loadAndroidRelease();
+    const url = (androidRel && androidRel.githubUrl) || 'https://github.com/HonkaiScanner/bh3_login_simulation-memories';
+    await api.openExternal(url);
+  };
+
+  $('btn-dl-apk').addEventListener('click', openApkDownload);
+  $('btn-open-repo').addEventListener('click', openRepoPage);
+  $('btn-emu-dl-apk').addEventListener('click', openApkDownload);
+  $('btn-emu-open-repo').addEventListener('click', openRepoPage);
+
+  $('btn-open-emu-guide').addEventListener('click', () => {
+    $('modal-emu-guide').hidden = false;
+  });
+  $('btn-close-emu').addEventListener('click', () => {
+    $('modal-emu-guide').hidden = true;
+  });
+  $('modal-emu-guide').addEventListener('click', (e) => {
+    const ext = e.target.closest('[data-ext-url]');
+    if (ext) api.openExternal(ext.dataset.extUrl);
+  });
+
+  $('acc-list').addEventListener('click', async (e) => {
+    const oaBtn = e.target.closest('[data-oa-id]');
+    if (oaBtn) {
+      e.stopPropagation();
+      editingOaAccountId = oaBtn.dataset.oaId;
+      $('oa-dispatch-edit').value = '';
+      $('oa-msg').textContent = '';
+      $('modal-oa').hidden = false;
+      return;
+    }
+    const del = e.target.closest('[data-del-id]');
+    if (del) {
+      e.stopPropagation();
+      const res = await api.remove(del.dataset.delId);
+      if (res && res.ok) {
+        accounts = res.accounts || [];
+        activeId = res.activeId || '';
+        renderAccounts();
+        appendLog('已移除指定渠道账号');
+      }
+      return;
+    }
+    const card = e.target.closest('[data-acc-id]');
+    if (!card) return;
+    const res = await api.setActive(card.dataset.accId);
+    if (res && res.ok) {
+      accounts = res.accounts || [];
+      activeId = res.activeId || '';
+      renderAccounts();
+    }
+  });
+
+  $('btn-close-oa').addEventListener('click', () => {
+    $('modal-oa').hidden = true;
+  });
+  $('btn-oa-save').addEventListener('click', async () => {
+    const dispatch = $('oa-dispatch-edit').value.trim();
+    if (!editingOaAccountId) return;
+    const res = await api.updateDispatch({ accountId: editingOaAccountId, dispatch });
+    if (res && res.ok) {
+      accounts = res.accounts || [];
+      activeId = res.activeId || '';
+      $('modal-oa').hidden = true;
+      renderAccounts();
+      setStatus(dispatch ? 'OA dispatch 配置已保存！' : '已清空该账号的 OA 配置', 'ok');
+      appendLog('已更新渠道账号 OA dispatch', 'ok');
+    } else {
+      $('oa-msg').className = 'modal-msg err';
+      $('oa-msg').textContent = (res && res.error) || '保存失败';
+    }
+  });
+
+  $('btn-import-mys').addEventListener('click', async () => {
+    const res = await api.importMiyoushe();
+    if (res && res.ok) {
+      accounts = res.accounts || [];
+      activeId = res.activeId || '';
+      renderAccounts();
+      const msg = `已导入 ${res.imported} 个米游社官服账号`;
+      setStatus(msg, 'ok');
+      appendLog(msg, 'ok');
+    } else {
+      setStatus((res && res.error) || '导入失败', 'err');
+    }
+  });
+
+  $('btn-add-official').addEventListener('click', () => startOfficialQrModal());
+  $('btn-off-refresh').addEventListener('click', () => startOfficialQrModal());
+  $('btn-close-official').addEventListener('click', () => {
+    stopOfficialPoll();
+    $('modal-official').hidden = true;
+  });
+
+  $('btn-add-bili').addEventListener('click', () => {
+    $('bili-msg').textContent = '';
+    $('bili-msg').className = 'modal-msg';
+    $('modal-bili').hidden = false;
+  });
+  $('btn-close-bili').addEventListener('click', () => {
+    $('modal-bili').hidden = true;
+  });
+
+  $('bili-tabs').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-btab]');
+    if (!btn) return;
+    const tab = btn.dataset.btab;
+    $('bili-tabs').querySelectorAll('.tab').forEach((t) => t.classList.toggle('is-on', t === btn));
+    $('bili-pane-pwd').style.display = tab === 'pwd' ? 'flex' : 'none';
+    $('bili-pane-token').style.display = tab === 'token' ? 'flex' : 'none';
+    $('bili-msg').textContent = '';
+  });
+
+  $('btn-bili-submit').addEventListener('click', async () => {
+    const account = $('bili-user').value.trim();
+    const password = $('bili-pwd').value;
+    if (!account || !password) {
+      $('bili-msg').className = 'modal-msg err';
+      $('bili-msg').textContent = '请输入 B站账号和密码';
+      return;
+    }
+    const btn = $('btn-bili-submit');
+    btn.disabled = true;
+    $('bili-msg').className = 'modal-msg';
+    $('bili-msg').textContent = '正在登录 B站游戏账号（如弹出滑块验证请手动完成）…';
+    try {
+      const res = await api.biliLogin({ account, password });
+      if (res && res.ok) {
+        $('bili-pwd').value = '';
+        $('modal-bili').hidden = true;
+        accounts = res.accounts || [];
+        activeId = res.activeId || '';
+        renderAccounts();
+        const msg = 'B服账号登录成功！' + (res.warning || '');
+        setStatus(msg, 'ok');
+        appendLog(msg, 'ok');
+      } else {
+        $('bili-msg').className = 'modal-msg err';
+        $('bili-msg').textContent = (res && res.error) || '登录失败';
+      }
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  $('btn-bili-token-submit').addEventListener('click', async () => {
+    const uid = $('bili-uid').value.trim();
+    const accessKey = $('bili-ak').value.trim();
+    const name = $('bili-name').value.trim();
+    const btn = $('btn-bili-token-submit');
+    btn.disabled = true;
+    $('bili-msg').className = 'modal-msg';
+    $('bili-msg').textContent = '正在校验 B站凭据…';
+    try {
+      const res = await api.biliAddToken({ uid, accessKey, name });
+      if (res && res.ok) {
+        $('bili-ak').value = '';
+        $('modal-bili').hidden = true;
+        accounts = res.accounts || [];
+        activeId = res.activeId || '';
+        renderAccounts();
+        setStatus('B服账号凭据已保存！', 'ok');
+        appendLog('已添加 B服凭据账号', 'ok');
+      } else {
+        $('bili-msg').className = 'modal-msg err';
+        $('bili-msg').textContent = (res && res.error) || '校验失败';
+      }
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  $('btn-add-qq').addEventListener('click', () => {
+    $('qq-msg').textContent = '';
+    $('qq-msg').className = 'modal-msg';
+    $('modal-qq').hidden = false;
+  });
+  $('btn-close-qq').addEventListener('click', () => {
+    $('modal-qq').hidden = true;
+  });
+  $('qq-mode-tabs').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-qmode]');
+    if (!btn) return;
+    qqMode = btn.dataset.qmode;
+    $('qq-mode-tabs').querySelectorAll('.tab').forEach((t) => t.classList.toggle('is-on', t === btn));
+  });
+  $('btn-qq-submit').addEventListener('click', async () => {
+    const btn = $('btn-qq-submit');
+    btn.disabled = true;
+    $('qq-msg').className = 'modal-msg';
+    $('qq-msg').textContent = '正在打开 QQ 网页授权窗口，请在弹出的窗口中完成登录…';
+    try {
+      const res = await api.qqLogin({
+        mode: qqMode,
+        dispatch: $('qq-dispatch-in').value.trim(),
+      });
+      if (res && res.ok) {
+        $('qq-dispatch-in').value = '';
+        $('modal-qq').hidden = true;
+        accounts = res.accounts || [];
+        activeId = res.activeId || '';
+        renderAccounts();
+        const label = qqMode === 'wegame' ? 'WeGame(QQ)' : '应用宝(QQ)';
+        setStatus(`${label} 账号已验证并加密保存！`, 'ok');
+        appendLog(`已添加 ${label} 账号`, 'ok');
+      } else {
+        $('qq-msg').className = 'modal-msg err';
+        $('qq-msg').textContent = (res && res.error) || 'QQ 网页登录未完成';
+      }
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  $('btn-cust-add').addEventListener('click', async () => {
+    const res = await api.customAdd({
+      name: $('cust-name').value.trim(),
+      channelId: $('cust-chid').value.trim(),
+      accountType: $('cust-atype').value.trim() || '2',
+      openId: $('cust-openid').value.trim(),
+      comboId: $('cust-comboid').value.trim(),
+      comboToken: $('cust-combotoken').value.trim(),
+      dispatch: $('cust-dispatch').value.trim(),
+    });
+    if (res && res.ok) {
+      $('cust-combotoken').value = '';
+      accounts = res.accounts || [];
+      activeId = res.activeId || '';
+      currentTab = 'all';
+      $('ch-tabs').querySelectorAll('.tab').forEach((t) => t.classList.toggle('is-on', t.dataset.tab === 'all'));
+      renderAccounts();
+      setStatus('自定义渠道 Combo 凭据已加密保存', 'ok');
+      appendLog('已添加自定义渠道 Combo 凭据', 'ok');
+    } else {
+      setStatus((res && res.error) || '保存失败', 'err');
+    }
+  });
+
+  $('btn-refresh-src').addEventListener('click', () => refreshSources());
+  $('btn-scan-once').addEventListener('click', () => scanScreenOnce(false));
+  $('btn-watch-toggle').addEventListener('click', () => {
+    if (watching) stopWatching();
+    else startWatching();
+  });
+
+  $('btn-pick-img').addEventListener('click', () => $('file-img').click());
+  $('file-img').addEventListener('change', (e) => {
+    const f = e.target.files && e.target.files[0];
+    if (f) handleImageFile(f);
+    e.target.value = '';
+  });
+
+  const dz = $('dropzone');
+  dz.addEventListener('dragover', (e) => { e.preventDefault(); dz.classList.add('is-drag'); });
+  dz.addEventListener('dragleave', () => dz.classList.remove('is-drag'));
+  dz.addEventListener('drop', (e) => {
+    e.preventDefault();
+    dz.classList.remove('is-drag');
+    const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+    if (f) handleImageFile(f);
+  });
+
+  window.addEventListener('paste', (e) => {
+    const items = (e.clipboardData && e.clipboardData.items) || [];
+    for (const it of items) {
+      if (it.type && it.type.startsWith('image/')) {
+        const f = it.getAsFile();
+        if (f) {
+          e.preventDefault();
+          handleImageFile(f);
+          return;
+        }
+      }
+    }
+  });
+
+  $('btn-manual-scan').addEventListener('click', () => {
+    const val = $('manual-url').value.trim();
+    if (!val) {
+      setStatus('请先粘贴二维码链接或 ticket', 'err');
+      return;
+    }
+    submitQrText(val, false);
+  });
+
+  refreshAccounts();
+  refreshSources();
+  loadAndroidRelease();
+  appendLog('崩坏3 渠道扫码器已就绪');
+})();
+</script>
+</body>
+</html>

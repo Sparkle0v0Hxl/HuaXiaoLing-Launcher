@@ -118,7 +118,9 @@ function readLocalVersion(channelCode) {
   const gameId = GAME_ID[String(channelCode || '').toUpperCase()] || '35';
   const key = `HKCU\\SOFTWARE\\AzurPromilia\\${gameId}_${channelCode}`;
   try {
-    const out = execFileSync('reg', ['query', key], { encoding: 'utf8', timeout: 8000, windowsHide: true });
+    const { decodeWindowsOutput } = require('./path-probe');
+    const raw = execFileSync('reg', ['query', key], { encoding: 'buffer', timeout: 8000, windowsHide: true });
+    const out = decodeWindowsOutput(raw);
     const pick = (name) => {
       const re = new RegExp('^\\s*' + name + '\\s+REG_\\w+\\s+(.*)$', 'im');
       const m = out.match(re);

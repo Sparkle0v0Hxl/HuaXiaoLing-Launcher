@@ -1167,6 +1167,67 @@ async function writeFileIsolated(target, content) {
  * 实测：这种文件 rm/unlink → EPERM，但 `rename` 把它挪走 → 成功（只需要目录可写）。
  * 所以 unlink 失败后再退一步：先把旧文件改名挪开（同样断开硬链接），再写新文件。
  */
+/**
+ * 原子替换目标文件（不破坏原硬链接源，也不在失败时把原有好文件删没）。
+ * 先把新文件写到同目录临时路径，校验通过后再备份/rename 顶替；失败则回滚旧文件。
+ */
+function makeTempTargetPath(target) {
+  const stamp = `${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  return `${target}.hxl-new-${stamp}`;
+}
+
+async function commitTempFile(tmp, target) {
+  const backup = `${target}.hxl-old-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  let backedUp = false;
+  try {
+    await fsp.rename(target, backup);
+    backedUp = true;
+  } catch (error) {
+    if (error && error.code !== 'ENOENT') {
+      await fsp.chmod(target, 0o666).catch(() => {});
+      try {
+        await fsp.rename(target, backup);
+        backedUp = true;
+      } catch (err2) {
+        if (err2 && err2.code !== 'ENOENT') throw err2;
+      }
+    }
+  }
+  try {
+    await fsp.rename(tmp, target);
+  } catch (error) {
+    if (backedUp) {
+      try {
+        await fsp.rename(backup, target);
+        backedUp = false;
+      } catch {
+        /* 保留 backup 路径，避免数据丢失 */
+      }
+    }
+    throw error;
+  }
+  if (backedUp) {
+    await fsp.rm(backup, { force: true }).catch(() => {});
+  }
+}
+
+async function atomicLinkOrCopy(source, target, { copyFallback = true } = {}) {
+  const tmp = makeTempTargetPath(target);
+  try {
+    try {
+      await fsp.link(source, tmp);
+    } catch (linkErr) {
+      if (!copyFallback) throw linkErr;
+      await fsp.copyFile(source, tmp);
+    }
+    await commitTempFile(tmp, target);
+  } catch (error) {
+    await fsp.rm(tmp, { force: true }).catch(() => {});
+    throw error;
+  }
+}
+
+/** 保留供写隔离测试使用：断链后返回目标写句柄，绝不顺着硬链接改掉源客户端。 */
 async function openForWrite(target) {
   let parked = '';
   try {
@@ -1178,16 +1239,10 @@ async function openForWrite(target) {
         try {
           await fsp.unlink(target);
         } catch {
-          /*
-           * 还是删不掉（ACL 缺 DELETE）。旧文件不能留在原地：它是硬链接的话，
-           * 直接 open('w') 会把基础客户端那一份一起改写。
-           * 改名挪开同样能断开链接，而且只需要目录写权限。
-           */
           parked = `${target}.hxl-old-${Date.now()}`;
           try {
             await fsp.rename(target, parked);
           } catch {
-            /* 连改名都失败：只能尝试原地写，让随后的 open 报出真正的错误 */
             parked = '';
           }
         }
@@ -1195,19 +1250,8 @@ async function openForWrite(target) {
     }
     return await fsp.open(target, 'w');
   } finally {
-    /*
-     * 收尾清掉挪开的旧文件。以前这里写「挪开的文件由调用方收尾时清掉」，
-     * 但全仓没有任何调用方真的清（prepareSophon 每个待写文件都可能留一份旧文件，
-     * 可能是大 .dll/.chk，不是「几十字节」）。现在由本函数自己在 finally 里收尾：
-     * 成功路径上旧文件只是被 rename 挪走、仍存在就 rm；不再存在（或根本没挪过）则无事可做。
-     * 清不掉（ACL 挡着）记日志但不抛，不能把写文件的主流程炸掉。
-     */
     if (parked) {
-      try {
-        await fsp.rm(parked, { force: true });
-      } catch (error) {
-        console.warn(`[sophon] 旧文件清理失败，残留 ${parked}：${String(error?.message || error)}`);
-      }
+      await fsp.rm(parked, { force: true }).catch(() => {});
     }
   }
 }
@@ -1602,23 +1646,20 @@ async function prepareSophonInner({
       continue;
     }
 
-    // 单分块文件 + 持久分块缓存命中：直接从缓存硬链接落地（同卷瞬时，跨卷退化为常规写盘）。
-    // 「分块缓存 + chunk 级硬链接」的落点：跨版本 / 跨游戏复用的分块不再走网络，也不读回内存再写。
+    // 单分块文件 + 持久分块缓存命中：先对缓存文件校验，再原子硬链接替换目标，失败不破坏旧目标。
     if (file.chunks.length === 1 && chunkCacheDir) {
       const only = file.chunks[0];
       const cachePath = path.join(chunkCacheDir, only.uncompressedMd5);
       try {
         await fsp.access(cachePath);
-        await fsp.unlink(target).catch(() => {});
-        await fsp.link(cachePath, target);
-        if (await quickFileMatches(file, target)) {
+        if (await quickFileMatches(file, cachePath)) {
+          await atomicLinkOrCopy(cachePath, target, { copyFallback: false });
           linked += 1;
           cacheHits += 1;
           bytesDone += file.size;
           onProgress?.({ phase: 'install', processed, total, linked, downloaded, skipped, reusedChunks, cacheHits, bytesDone, totalBytes, current: file.file });
           continue;
         }
-        await fsp.unlink(target).catch(() => {});
       } catch {
         /* 缓存没有该分块，或硬链接失败（跨卷 / 权限），走常规流程 */
       }
@@ -1647,36 +1688,7 @@ async function prepareSophonInner({
       }
     }
     if (sourceValid) {
-      try {
-        await fsp.unlink(target);
-      } catch {
-        /* target may not exist */
-      }
-      /*
-       * 这条链**故意**不看 runtime.mustCopyNotLink()，与 hardlinkTree 的口径不同。
-       *
-       * 实测过本机星铁官服 ↔ 国际服：两边同名 11931 个文件里，有 411 个
-       * / 12.14 GB 是「mustCopyNotLink 说要拷贝、实际共享了 inode」的 —— 350 个是
-       * Persistent/Audio 下的语音包 .pck（12.05 GB），其余 61 个 / 380 MB 是
-       * RawConfig/*.dat、Plugins/*.dat、il2cpp_data/*.dat、boot.config 这类只读资源。
-       *
-       * 判据是 mtime：这 411 个文件的 mtime 全部落在官方更新写入的时刻
-       * （2026-04-19 / 06-01 / 08-26 / 09-28 / 11-11 02:4x~02:5x），
-       * 最近 3 天内被写过的是 **0 个** → 游戏运行时不会就地改写它们。
-       * 反过来说，凡是真会被改写的（config.ini / 存档 / 日志 / 缓存）本来就不在 pkg
-       * 清单里、走不到这条链；而更新要覆盖某个文件时，走的是下面的 openForWrite()，
-       * 它先 unlink/rename 断链再写，绝不顺着 inode 改基础客户端。
-       *
-       * 所以这里按「只读资源可以共享」放行。如果哪天接上 mustCopyNotLink，
-       * 代价是每次跨服生成都真拷贝这 12.14 GB —— 正是用户抱怨的「占盘太大」。
-       * 语音包已在 runtime.js 的 HARDLINK_ALLOW_* 白名单里显式登记，两处口径一致。
-       */
-      try {
-        await fsp.link(source, target);
-      } catch {
-        // 同一磁盘正常会走硬链接；跨卷或权限受限时退回复制，至少保证内容正确。
-        await fsp.copyFile(source, target);
-      }
+      await atomicLinkOrCopy(source, target, { copyFallback: true });
       linked += 1;
       bytesDone += file.size;
       onProgress?.({ phase: 'install', processed, total, linked, downloaded, skipped, reusedChunks, cacheHits, bytesDone, totalBytes, current: file.file });
@@ -1804,22 +1816,11 @@ async function prepareSophonInner({
        * 真的不够就在这里停，而不是等系统抛 ENOSPC 到文件写到一半。
        */
       await spaceGuard.check(localChunks.size ? 0 : file.size);
-      // 必须走 openForWrite：这个 target 很可能是上一次生成时从基础客户端硬链接过来的，
-      // 直接 open('w') 会连带改掉基础客户端那份文件（详见 openForWrite 的注释）。
-      const handle = await openForWrite(target);
+      // 先写到独立临时文件（新 inode），校验整文件 MD5 通过后再原子替换 target：
+      // 既绝不顺着硬链接改坏源客户端，也能在断网/取消/校验失败时保全原有好文件。
+      const tmpTarget = makeTempTargetPath(target);
+      const handle = await fsp.open(tmpTarget, 'w');
       const inFlight = new Map();
-      /*
-       * 本文件从缓存里拿到的分块（md5 → 磁盘路径），等整文件 md5 校验通过后再删。
-       *
-       * 2026-11-19 。缓存只是组装的中间物，
-       * 硬链接链路完全不碰 sophon-cache，所以文件落地后缓存里那份就是多余的。
-       *
-       * 为什么攒到这里而不是写完一块就删：
-       *  1) 必须等 md5File 通过 —— 写一半失败还得靠缓存重试，提前删等于把重试路径也砍了。
-       *  2) 并发安全：chunk 是 takeChunk 窗口内并发取的，同一分块可能同时被另一路文件
-       *     正在用。所以这里只丢下「这个文件用过它」的记号，真正能不能删由上面的
-       *     chunkRefCount 决定（见校验通过后那一段）。
-       */
       const fileCachePaths = new Map();
       const takeChunk = (index) => {
         const chunk = file.chunks[index];
@@ -1833,7 +1834,6 @@ async function prepareSophonInner({
               const localRaw = await readLocalChunk(baseRoot, localEntry, chunk, localHandles);
               if (localRaw) return { raw: localRaw, from: 'local' };
               const fetched = await fetchChunk(chunk, file.chunkPrefix, chunkCacheDir, signal);
-              // 记下这一块在磁盘上的落点；没落盘时 fetchChunk 给 null，就不记
               if (fetched.cachePath && chunk.uncompressedMd5) {
                 fileCachePaths.set(chunk.uncompressedMd5, fetched.cachePath);
               }
@@ -1847,43 +1847,50 @@ async function prepareSophonInner({
         }
         return inFlight.get(index);
       };
+      let committed = false;
       try {
-        await handle.truncate(file.size);
-        for (let index = 0; index < file.chunks.length; index += 1) {
-          const chunk = file.chunks[index];
-          const windowEnd = Math.min(index + chunkWindow, file.chunks.length);
-          for (let ahead = index; ahead < windowEnd; ahead += 1) takeChunk(ahead);
-          const item = await takeChunk(index);
-          inFlight.delete(index);
-          if (item.from === 'local') reusedChunks += 1;
-          else if (item.from === 'cache') cacheHits += 1;
-          else netBytes += item.netSize;
-          await handle.write(item.raw, 0, item.raw.length, chunk.offset);
-          bytesDone += chunk.uncompressedSize;
-          onProgress?.({
-            phase: 'download',
-            processed,
-            total,
-            linked,
-            downloaded,
-            skipped,
-            reusedChunks,
-            cacheHits,
-            bytesDone,
-            totalBytes,
-            netBytes,
-            current: file.file,
-          });
+        try {
+          await handle.truncate(file.size);
+          for (let index = 0; index < file.chunks.length; index += 1) {
+            const chunk = file.chunks[index];
+            const windowEnd = Math.min(index + chunkWindow, file.chunks.length);
+            for (let ahead = index; ahead < windowEnd; ahead += 1) takeChunk(ahead);
+            const item = await takeChunk(index);
+            inFlight.delete(index);
+            if (item.from === 'local') reusedChunks += 1;
+            else if (item.from === 'cache') cacheHits += 1;
+            else netBytes += item.netSize;
+            await handle.write(item.raw, 0, item.raw.length, chunk.offset);
+            bytesDone += chunk.uncompressedSize;
+            onProgress?.({
+              phase: 'download',
+              processed,
+              total,
+              linked,
+              downloaded,
+              skipped,
+              reusedChunks,
+              cacheHits,
+              bytesDone,
+              totalBytes,
+              netBytes,
+              current: file.file,
+            });
+          }
+        } finally {
+          for (const task of inFlight.values()) task.catch(() => {});
+          await handle.close();
         }
+        const actual = await md5File(tmpTarget);
+        if (actual !== file.md5.toLowerCase()) {
+          throw new Error(`文件校验失败：${file.file}`);
+        }
+        await commitTempFile(tmpTarget, target);
+        committed = true;
       } finally {
-        // 取消 / 出错时窗口里还有未完成的分块，先挂上 catch 再关文件，
-        // 否则它们的 reject 会变成未处理的 Promise 异常
-        for (const task of inFlight.values()) task.catch(() => {});
-        await handle.close();
-      }
-      const actual = await md5File(target);
-      if (actual !== file.md5.toLowerCase()) {
-        throw new Error(`文件校验失败：${file.file}`);
+        if (!committed) {
+          await fsp.rm(tmpTarget, { force: true }).catch(() => {});
+        }
       }
       /*
        * 校验通过了，这个文件才算真的落地 —— 现在才可以考虑回收它用到的分块缓存。

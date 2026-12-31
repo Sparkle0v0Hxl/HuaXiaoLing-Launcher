@@ -12,7 +12,7 @@
 <p align="center">一个完全便携的 Windows 游戏启动器 —— 把原神、星穹铁道、绝区零、鸣潮、异环、星布谷地、终末地、明日方舟、崩坏3、蓝色星原收进同一个舞台。</p>
 <p align="center">
   <a href="https://github.com/Sparkle0v0Hxl"><img src="https://img.shields.io/badge/作者-Sparkle0v0Hxl-e2435a?style=flat-square&logo=github&logoColor=white" alt="作者" /></a>
-  <a href="https://github.com/Sparkle0v0Hxl/HuaXiaoLing-Launcher/releases/latest"><img src="https://img.shields.io/badge/版本-v2.17.0-ffb454?style=flat-square" alt="版本" /></a>
+  <a href="https://github.com/Sparkle0v0Hxl/HuaXiaoLing-Launcher/releases/latest"><img src="https://img.shields.io/badge/版本-v2.17.1-ffb454?style=flat-square" alt="版本" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-3ddc97?style=flat-square" alt="License" /></a>
   <a href="https://github.com/Sparkle0v0Hxl/HuaXiaoLing-Launcher/releases/latest"><img src="https://img.shields.io/badge/platform-Windows%2010%20%2F%2011-0078d6?style=flat-square&logo=windows&logoColor=white" alt="Platform" /></a>
   <a href="https://github.com/Sparkle0v0Hxl/HuaXiaoLing-Launcher/releases/latest"><img src="https://img.shields.io/badge/便携版-解压即用-ffb454?style=flat-square" alt="便携版" /></a>
@@ -35,7 +35,7 @@
 > 必须带上：**启动器版本 · 系统版本 · 复现步骤 · `data\crash.log` 日志 · 问题截图或录屏**。
 > 只写「打不开」「闪退了」、不带日志和截图的一律会被要求补齐后再处理。
 
-**当前版本：v2.17.0**（正式版）
+**当前版本：v2.17.1**（正式版）
 
 一个**完全便携**的 Windows 游戏启动器。把《原神》《崩坏：星穹铁道》《绝区零》《鸣潮》《异环》《星布谷地》《明日方舟：终末地》《明日方舟》《崩坏3》《蓝色星原：旅谣》收进同一个舞台，支持多服务器客户端共存与一键切换，顺便把抽卡记录、音乐播放和官方公告也一起做了。
 
@@ -147,7 +147,7 @@
 
 ## 上手
 
-1. 解压 `HuaXiaoLing-2.17.0-Portable.zip`，整个文件夹放哪儿都行（建议非系统盘）；
+1. 解压 `HuaXiaoLing-2.17.1-Portable.zip`，整个文件夹放哪儿都行（建议非系统盘）；
 2. 双击 `花筱灵启动器.exe`；
 3. 内置游戏会自动扫描注册表和常见安装目录，没找到就在「启动页 → 齿轮 → 自动检测」或手动指定 exe；
 4. 想加别的游戏，主页点「添加游戏」。
@@ -225,7 +225,47 @@ pnpm pack
 每次功能更新都会写进启动器内的「动态」页，最新条目排在最前面，欢迎指南仍然保留在其后。
 
 <details>
-<summary><b>展开版本历史</b>（v2.17.0 → v1.0.0）</summary>
+<summary><b>展开版本历史</b>（v2.17.1 → v1.0.0）</summary>
+
+
+<details>
+<summary><b>v2.17.1</b></summary>
+
+新增崩坏3 多渠道桌面扫码器与鸣潮库街区登录，养成攻略补齐鸣潮、终末地、明日方舟、异环、蓝色星原 5 款游戏；补上首次使用扫描引导、官方启动器缺失引导与更新后硬链接同步提醒，通知与交互体验同步升级。
+
+
+**崩坏3 多渠道桌面扫码器与鸣潮库街区**
+
+- · 崩坏3 扫码器：新增独立扫码登录引擎与窗口（electron/bh3-scanner*），支持官服（米哈游通行证，亦兼容原神 / 星铁 / 绝区零 / 星布谷地 PC 登录码）、B 服（B 站 SDK RSA 登录 + 极验 v3 滑块 + OA dispatch）与自定义渠道 Combo 凭据，所有凭据走系统 safeStorage 加密存储。
+- · 鸣潮库街区：新增库街区账号登录（短信 / Token），支持鸣潮便笺（结晶波片、结晶单质、活跃度、逆境深塔与冥歌海墟）、战绩查询与每日自动签到。
+
+**养成攻略大扩充**
+
+- · 养成页在原神 / 星铁 / 绝区零基础上新增 5 款游戏的精准养成攻略与材料配置：鸣潮（全 67 名共鸣者武器、声骸套装 43311 / 44111、词条、技能加点、共鸣链与主流配队）、明日方舟：终末地（全 36 名干员真实武器、套装、词条与配队）、明日方舟（核心干员专属 + 全 441 名干员按职业精准精二 / 专精 / 模组攻略）、异环（全 27 名异能者）与蓝色星原：旅谣（全 24 名角色）完整养成攻略。
+
+**引导与提醒**
+
+- · 首次引导：首次确认隐私说明后，若本机尚未配置任何游戏，自动弹出「快速开始 · 扫描已安装的游戏」引导卡，一键扫描常见目录与注册表（未扫到时顺接全盘深度扫描）。
+- · 官方启动器缺失引导：白银之城与蓝色星原在缺少对应渠道官方启动器时，统一弹出清晰引导窗；白银之城支持一键加入下载队列并附「查看下载」快捷按钮，指定已有启动器完成绑定后自动续启游戏。
+- · 更新后硬链接渠道同步提醒：多服列表新增「需同步新版本」黄色状态标签；更新完成后若存在过期硬链接渠道，未开自动同步时推送带「立即同步 / 去同步」按钮的通知，开启自动同步时推送后台开始与完成结果通知。
+- · 到期通知增强：活动 / 卡池 / 深渊与周期挑战模式（深境螺旋、幻想真境剧诗、幽境危战、混沌回忆、忘却之庭、虚构叙事、末日幻影、异相仲裁、式舆防卫战、危局强袭战、超弦空间、记忆战场、往世乐土、逆境深塔、冥歌海墟等）到期通知带上游戏名与模式名，多条合并通知按游戏与类型分组。
+
+**交互与体验**
+
+- · 快捷交互与播放器：新增全局命令面板 Ctrl+K、分层 Esc 关闭、音频音效增强（Audio FX）、系统媒体控制（SMTC）、托盘 / 任务栏 JumpList 快捷操作与睡眠定时。
+- · 提示体系：Toast 支持按字数与级别动态时长、悬停暂停、手动关闭、同内容去重脉冲高亮、最多 4 条堆叠、内联快捷按钮与左侧状态色条；确认弹窗支持 info / warning / danger 图标与提示说明框；humanError 补充常见网络 / 权限 / 路径错误的人话翻译。
+- · 切服、预下载与更新闭环：切到未生成独立运行时的渠道时直接打开硬链接准备面板或该服安装 / 选路径向导；硬链接准备完成后主按钮与 Toast 直接变为「立即切换 / 切换并启动」；更新、预下载应用与硬链接更新完成后提供「立即启动游戏」；预下载就绪后启动页显示「预下载已就绪」，正式上线后主按钮自动变为「应用预下载」。
+- · 设置与渲染后端：设置页全部分栏说明文字精简为清晰单行；DX11 / DX12 仅保留绝区零、终末地、异环、鸣潮四款双后端游戏，绝区零 DX12 修正为官方参数 -use-d3d12。
+- · 首页视觉：浅色主题首页换上全新立绘与天台场景插画。
+
+**修复与清理**
+
+- · 修复启动动画人物图打包后裂图：src/splash.html 改为引用已打入 app.asar 的 ../src-esm/assets/character.webp。
+- · 加固自更新链、管理员提权沙盒恢复、白银之城注册表检测性能、鸣潮运行时检查以及更新后硬链接原子替换与并发互斥锁；修复提权确认框通过 × / 遮罩 / Esc 关闭时 Promise 挂起等问题。
+- · 修复预下载应用完成后旧「应用更新」按钮短暂闪现的竞态；修正「独立运行时」标签写死终末地的文案。
+- · 清理：移除启动页底栏游戏图标旁多余的四格批量勾选按钮（start-quick-manage），只保留右侧排序 / 编辑入口。
+
+</details>
 
 
 <details>

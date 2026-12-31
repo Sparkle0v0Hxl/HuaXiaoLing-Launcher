@@ -148,36 +148,24 @@ function installSilverIpc(ctx) {
    */
   ipcMain.handle('silver:verify-launcher-exe', async (_event, channel, exePath) => {
     const want = String(channel || 'official').toLowerCase();
-    const cfg = require('./silver-official-host').CHANNELS[want]
-      || require('./silver-official-host').CHANNELS.official;
-    const label = want === 'global' ? '国际服' : want === 'bilibili' ? 'B服' : '官服';
-    const resolved = String(exePath || '').trim();
-    if (!resolved) return { ok: false, error: '没有选择文件' };
-    if (path.basename(resolved).toLowerCase() !== cfg.exe.toLowerCase()) {
+    const host = require('./silver-official-host');
+    const resolved = host.resolveCustomLauncherPath(want, exePath);
+    if (!resolved.ok) {
       return {
         ok: false,
-        error: `请选择 ${cfg.exe}（白银之城${label}官方启动器，通常在版本号子目录里）`,
+        code: resolved.code || 'LAUNCHER_NOT_FOUND',
+        error: resolved.error || '没有找到对应的白银之城官方启动器',
+        actual: resolved.actual || '',
       };
     }
-    if (!fs.existsSync(resolved)) return { ok: false, error: '这个文件不在了，请重新选择' };
-
-    let actual = '';
-    try {
-      actual = require('./silver-official-host').channelOfExe(resolved);
-    } catch {
-      actual = '';
-    }
-    if (actual && actual !== want) {
-      const actualLabel = actual === 'global' ? '国际服' : actual === 'bilibili' ? 'B服' : '官服';
-      return {
-        ok: false,
-        error:
-          `这个启动器是${actualLabel}的，不是${label}。` +
-          '两个渠道的主程序同名，不能用错渠道的启动器代替。',
-        actual,
-      };
-    }
-    return { ok: true, actual: actual || want };
+    return {
+      ok: true,
+      exe: resolved.exe,
+      root: resolved.root,
+      actual: resolved.actual || want,
+      upgraded: Boolean(resolved.upgraded),
+      fromShortcut: Boolean(resolved.fromShortcut),
+    };
   });
 }
 

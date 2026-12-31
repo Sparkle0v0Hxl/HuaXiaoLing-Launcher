@@ -30,6 +30,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
+const { decodeWindowsOutput } = require('./path-probe');
 
 /** 反查一次 FileId 对应的路径。失败返回 ''。 */
 function pathOfFileId(drive, fileIdHex) {
@@ -37,12 +38,13 @@ function pathOfFileId(drive, fileIdHex) {
   const hex = String(fileIdHex || '').trim().replace(/^0x/i, '');
   if (!d || !hex) return '';
   try {
-    const out = execFileSync('fsutil', ['file', 'queryFileNameById', d, `0x${hex}`], {
-      encoding: 'utf8',
+    const raw = execFileSync('fsutil', ['file', 'queryFileNameById', d, `0x${hex}`], {
+      encoding: 'buffer',
       windowsHide: true,
       timeout: 5000,
       stdio: ['ignore', 'pipe', 'ignore'],
     });
+    const out = decodeWindowsOutput(raw);
     /*
      * 输出（中文/英文系统一致的部分是 \\?\ 前缀）：
      *   A random link name to this file is \\?\G:\path\to\file

@@ -26,6 +26,22 @@ const TIMEOUT = 20000;
 const CRED_TTL = 30 * 60 * 1000;
 
 let credCache = { token: '', at: 0, cred: '', credToken: '', userId: '' };
+let serverClockOffsetSec = 0;
+
+function calibrateClock(headers, json) {
+  let serverTs = 0;
+  if (json && json.timestamp !== undefined && json.timestamp !== null) {
+    const n = Number(json.timestamp);
+    if (Number.isFinite(n) && n > 1_600_000_000) serverTs = Math.floor(n);
+  }
+  if (!serverTs && headers && headers.date) {
+    const ms = Date.parse(headers.date);
+    if (Number.isFinite(ms) && ms > 1_600_000_000_000) serverTs = Math.floor(ms / 1000);
+  }
+  if (serverTs > 0) {
+    serverClockOffsetSec = serverTs - Math.floor(Date.now() / 1000);
+  }
+}
 
 function send(method, url, bodyText, headers) {
   return new Promise((resolve) => {
@@ -56,7 +72,8 @@ function send(method, url, bodyText, headers) {
           try {
             json = JSON.parse(text);
           } catch {}
-          resolve({ status: response.statusCode, json, text });
+          calibrateClock(response.headers, json);
+          resolve({ status: response.statusCode, json, text, headers: response.headers });
         });
       },
     );
@@ -80,7 +97,7 @@ function send(method, url, bodyText, headers) {
  * 「未来请求」，官方客户端也是这么做的。
  */
 function signedHeaders({ cred, token, url, method = 'get', bodyText = '' }) {
-  const timestamp = Math.floor(Date.now() / 1000) - 1;
+  const timestamp = Math.floor(Date.now() / 1000) + serverClockOffsetSec - 1;
   const headerForSign = { platform: '', timestamp: String(timestamp), dId: '', vName: '' };
   const parsed = new URL(url);
   const query = method === 'post' ? bodyText : parsed.search.replace(/^\?/, '');
@@ -144,8 +161,8 @@ async function credOf(accountToken, force = false) {
   return { ok: true, cred: credCache.cred, token: credCache.credToken, userId: credCache.userId };
 }
 
-/** 森空岛 GET（自动签名）。 */
-async function sklandGet(pathAndQuery, credInfo) {
+/** 森空岛 GET（自动签名 + 10003 时钟偏差自动校准重试一次）。 */
+async function sklandGet(pathAndQuery, credInfo, retried = false) {
   const url = BASE + pathAndQuery;
   const headers = signedHeaders({
     cred: credInfo.cred,
@@ -153,7 +170,11 @@ async function sklandGet(pathAndQuery, credInfo) {
     url,
     method: 'get',
   });
-  return send('GET', url, '', headers);
+  const res = await send('GET', url, '', headers);
+  if (!retried && res && res.json && Number(res.json.code) === 10003) {
+    return sklandGet(pathAndQuery, credInfo, true);
+  }
+  return res;
 }
 
 /*

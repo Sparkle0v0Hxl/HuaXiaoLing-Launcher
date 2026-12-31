@@ -325,7 +325,7 @@ function installCodexIpc(ctx) {
    *   pickHoyolabAccount —— 多账号时挑一个（默认第一个）
    * 这两个由 main.js 传进来，和 roster-ipc.js 用的是同一套。
    */
-  const { getStore, readHoyolabStore, pickHoyolabAccount } = ctx || {};
+  const { getStore, readHoyolabStore, pickHoyolabAccount, sklandBridge, kuroBridge } = ctx || {};
 
   /**
    * 取「这个游戏现在该读哪个 UID」。
@@ -783,7 +783,7 @@ function installCodexIpc(ctx) {
 
   /** 绑定变更后只清除对应游戏的玩家缓存，保留官方角色资料索引。 */
   ipcMain.handle('codex:clear-players', async (_event, input = {}) => {
-    const allowed = ['genshin', 'starrail', 'zzz'];
+    const allowed = ['genshin', 'starrail', 'zzz', 'endfield', 'wutheringwaves'];
     const games = Array.isArray(input.games) ? input.games.filter((g) => allowed.includes(g)) : [];
     try {
       for (const game of games) {
@@ -1064,7 +1064,89 @@ function installCodexIpc(ctx) {
 
     const force = input.force === true;
 
-    /* 2026-12-23：目前只有原神 / 星铁 / 绝区零有玩家数据接口；其余游戏先如实说明，避免前端误显示「正在读取」。 */
+    /* ── 明日方舟：终末地（森空岛官方干员与装备档案）── */
+    if (game === 'endfield') {
+      const accountId = String((bound && bound.accountId) || input.accountId || '').trim();
+      const liveMemoKey = `skland:endfield|${accountId || 'active'}`;
+      const liveHit = playerMemo.get(liveMemoKey);
+      if (!force && liveHit && Date.now() - liveHit.at < PLAYER_TTL_MS) {
+        return { ok: true, ...liveHit.data, fromCache: true };
+      }
+      if (!sklandBridge || typeof sklandBridge.fetchEndfieldCard !== 'function') {
+        return { ok: false, needLogin: true, error: '森空岛模块未就绪，请重启启动器后再试' };
+      }
+      try {
+        const res = await sklandBridge.fetchEndfieldCard({ accountId });
+        if (!res || !res.ok || !res.data) {
+          return {
+            ok: false,
+            needLogin: Boolean(res && res.needLogin),
+            error: (res && res.error) || '请先登录鹰角/森空岛账号，即可读取终末地干员与装备面板',
+          };
+        }
+        let codexChars = [];
+        try {
+          const idxCached = await readIndexFile('endfield');
+          if (idxCached && Array.isArray(idxCached.chars) && idxCached.chars.length) {
+            codexChars = idxCached.chars;
+          } else {
+            const freshIdx = await sources.codexIndex('endfield');
+            codexChars = Array.isArray(freshIdx && freshIdx.chars) ? freshIdx.chars : [];
+          }
+        } catch { /* ignore */ }
+        const data = fromEndfieldCard(res.data, codexChars, res.role);
+        data.accountKey = `skland:${res.accountId || accountId || 'active'}`;
+        playerMemo.set(liveMemoKey, { data, at: Date.now() });
+        const roleKey = String((res.role && (res.role.roleId || res.role.uid)) || (res.data.base && res.data.base.roleId) || '0');
+        await writePlayerFile('endfield', roleKey, data);
+        return { ok: true, ...data, fromCache: false };
+      } catch (error) {
+        return { ok: false, error: humanizeCodexError(error) };
+      }
+    }
+
+    /* ── 鸣潮（库街区官方共鸣者列表）── */
+    if (game === 'wutheringwaves') {
+      const accountId = String((bound && bound.accountId) || input.accountId || '').trim();
+      const liveMemoKey = `kuro:wutheringwaves|${accountId || 'active'}`;
+      const liveHit = playerMemo.get(liveMemoKey);
+      if (!force && liveHit && Date.now() - liveHit.at < PLAYER_TTL_MS) {
+        return { ok: true, ...liveHit.data, fromCache: true };
+      }
+      if (!kuroBridge || typeof kuroBridge.fetchWuwaRoleList !== 'function') {
+        return { ok: false, needLogin: true, error: '库街区模块未就绪，请重启启动器后再试' };
+      }
+      try {
+        const res = await kuroBridge.fetchWuwaRoleList({ accountId });
+        if (!res || !res.ok || !res.data) {
+          return {
+            ok: false,
+            needLogin: Boolean(res && res.needLogin),
+            error: (res && res.error) || '请先登录库街区账号，即可读取鸣潮共鸣者面板与声骸数据',
+          };
+        }
+        let codexChars = [];
+        try {
+          const idxCached = await readIndexFile('wutheringwaves');
+          if (idxCached && Array.isArray(idxCached.chars) && idxCached.chars.length) {
+            codexChars = idxCached.chars;
+          } else {
+            const freshIdx = await sources.codexIndex('wutheringwaves');
+            codexChars = Array.isArray(freshIdx && freshIdx.chars) ? freshIdx.chars : [];
+          }
+        } catch { /* ignore */ }
+        const data = fromWuwaRoleList(res.data, codexChars, res.role);
+        data.accountKey = `kuro:${res.accountId || accountId || 'active'}`;
+        playerMemo.set(liveMemoKey, { data, at: Date.now() });
+        const roleKey = String((res.role && (res.role.roleId || res.role.uid)) || '0');
+        await writePlayerFile('wutheringwaves', roleKey, data);
+        return { ok: true, ...data, fromCache: false };
+      } catch (error) {
+        return { ok: false, error: humanizeCodexError(error) };
+      }
+    }
+
+    /* 2026-12-23：目前只有原神 / 星铁 / 绝区零 / 终末地 / 鸣潮有玩家数据接口；其余游戏先如实说明，避免前端误显示「正在读取」。 */
     if (!['genshin', 'starrail', 'zzz'].includes(game)) {
       return { ok: false, error: '这款游戏暂不支持读取玩家数据（官方没有开放对外接口）' };
     }
@@ -1207,6 +1289,40 @@ function installCodexIpc(ctx) {
       hint: lastRosterErr || '登录米游社后可以读到官方完整的角色面板、武器与圣遗物',
     };
   });
+
+  /* ── 鸣潮单共鸣者详细面板（武器 / 5 声骸 / 属性 / 共鸣链 / 技能），按需读取并落盘缓存 ── */
+  const wuwaDetailMemo = new Map();
+  ipcMain.handle('codex:wuwa-detail', async (_event, input = {}) => {
+    const charId = String(input.charId || '').trim();
+    const accountId = String(input.accountId || '').trim();
+    const force = input.force === true;
+    if (!charId) return { ok: false, error: '缺少共鸣者 ID' };
+    if (!kuroBridge || typeof kuroBridge.fetchWuwaRoleDetail !== 'function') {
+      return { ok: false, needLogin: true, error: '库街区模块未就绪' };
+    }
+    const memoKey = `${accountId || 'active'}:${charId}`;
+    const hit = wuwaDetailMemo.get(memoKey);
+    if (!force && hit && Date.now() - hit.at < 10 * 60 * 1000) {
+      return { ok: true, data: hit.data, fromCache: true };
+    }
+    try {
+      const res = await kuroBridge.fetchWuwaRoleDetail({ accountId, charId });
+      if (!res || !res.ok || !res.data) {
+        return { ok: false, needLogin: Boolean(res && res.needLogin), error: (res && res.error) || '读取共鸣者详情失败' };
+      }
+      const normData = fromWuwaRoleDetail(res.data);
+      wuwaDetailMemo.set(memoKey, { data: normData, at: Date.now() });
+      try {
+        const roleId = String((res.role && (res.role.roleId || res.role.uid)) || '0');
+        const dir = path.join(codexDir(), 'wuwa-detail');
+        await fsp.mkdir(dir, { recursive: true });
+        await fsp.writeFile(path.join(dir, `${roleId}_${charId}.json`), JSON.stringify({ data: normData, savedAt: Date.now() }), 'utf8');
+      } catch { /* ignore */ }
+      return { ok: true, data: normData, fromCache: false };
+    } catch (error) {
+      return { ok: false, error: humanizeCodexError(error) };
+    }
+  });
 }
 
 /**
@@ -1239,4 +1355,358 @@ function humanizeCodexError(error) {
   return raw || '读取图鉴失败';
 }
 
-module.exports = { installCodexIpc, humanizeCodexError };
+/**
+ * 格式化终末地森空岛富文本（插值 {key:0%} / {key:0} 并剥离 <@...> / <#...> / </> 标签）。
+ */
+function formatEfRichText(raw, params) {
+  let s = String(raw || '');
+  if (!s) return '';
+  const p = (params && typeof params === 'object') ? params : {};
+  s = s.replace(/\{([a-zA-Z0-9_]+)(?::([^}]*))?\}/g, (_, k, fmt) => {
+    if (p[k] === undefined || p[k] === null || p[k] === '') return '';
+    const rawVal = p[k];
+    const num = Number(rawVal);
+    if (Number.isFinite(num)) {
+      if (fmt && fmt.includes('%')) {
+        const pct = Math.round(num * 1000) / 10;
+        return `${Number.isInteger(pct) ? pct : pct.toFixed(1)}%`;
+      }
+      const rounded = Math.round(num * 100) / 100;
+      return String(rounded);
+    }
+    return String(rawVal);
+  });
+  s = s.replace(/<\/?[a-zA-Z0-9_.#@-]+>/g, '').replace(/<\/>/g, '');
+  return s.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+
+/**
+ * 把森空岛 endfieldCard（card/detail）里的 chars[] 归一化为 codex:player 的 owned[] 结构。
+ */
+function fromEndfieldCard(detail, codexChars = [], role = null) {
+  const d = (detail && typeof detail === 'object') ? detail : {};
+  const base = (d.base && typeof d.base === 'object') ? d.base : {};
+  const norm = (s) => String(s || '').trim().replace(/[·•・．.\s]/g, '');
+  const byName = new Map();
+  for (const ch of (Array.isArray(codexChars) ? codexChars : [])) {
+    if (ch && ch.name) byName.set(norm(ch.name), ch);
+  }
+  const EQUIP_SLOTS = [
+    ['bodyEquip', '护甲'],
+    ['armEquip', '护手'],
+    ['firstAccessory', '配件一'],
+    ['secondAccessory', '配件二'],
+    ['tacticalItem', '战术物品'],
+  ];
+  const rawChars = Array.isArray(d.chars) ? d.chars : [];
+  const owned = rawChars.map((c) => {
+    const cd = (c && c.charData) || {};
+    const name = String(cd.name || '').trim();
+    const matched = byName.get(norm(name)) || null;
+    const userSkills = (c && c.userSkills && typeof c.userSkills === 'object') ? c.userSkills : {};
+    const skills = (Array.isArray(cd.skills) ? cd.skills : []).map((sk) => {
+      const u = userSkills[sk.id] || null;
+      return {
+        id: String(sk.id || ''),
+        name: String(sk.name || ''),
+        typeName: String((sk.type && sk.type.value) || ''),
+        icon: String(sk.iconUrl || ''),
+        level: Number(u && u.level) || 1,
+        maxLevel: Number(u && u.maxLevel) || 12,
+      };
+    });
+    const wRaw = c && c.weapon && c.weapon.weaponData ? c.weapon : null;
+    const rawGem = wRaw && wRaw.gem && typeof wRaw.gem === 'object' ? wRaw.gem : null;
+    const gemTerms = rawGem && Array.isArray(rawGem.terms)
+      ? rawGem.terms
+          .map((t) => ({ id: String((t && t.id) || ''), name: String((t && t.name) || '').trim(), cost: Number(t && t.cost) || 0 }))
+          .filter((t) => t.name)
+      : [];
+    const gem = rawGem && ((rawGem.gemData && rawGem.gemData.name) || gemTerms.length)
+      ? {
+          name: String((rawGem.gemData && rawGem.gemData.name) || '武器基质'),
+          icon: String((rawGem.gemData && rawGem.gemData.icon) || rawGem.icon || ''),
+          terms: gemTerms,
+        }
+      : null;
+    const weapon = wRaw
+      ? {
+          name: String(wRaw.weaponData.name || ''),
+          icon: String(wRaw.weaponData.iconUrl || ''),
+          rarity: Number(wRaw.weaponData.rarity && wRaw.weaponData.rarity.value) || 0,
+          level: Number(wRaw.level) || 1,
+          breakthrough: Number(wRaw.breakthroughLevel) || 0,
+          refine: Number(wRaw.refineLevel) || 0,
+          typeName: String((wRaw.weaponData.type && wRaw.weaponData.type.value) || ''),
+          desc: formatEfRichText(wRaw.weaponData.description || ''),
+          skills: (Array.isArray(wRaw.weaponData.skills) ? wRaw.weaponData.skills : [])
+            .map((s) => String((s && s.value) || '').trim())
+            .filter(Boolean),
+          skillRows: (Array.isArray(wRaw.skills) ? wRaw.skills : [])
+            .map((sk) => ({
+              key: String((sk && sk.key) || ''),
+              name: String((sk && sk.name) || '').trim(),
+              level: Number(sk && sk.level) || 0,
+              baseLevel: Number(sk && sk.currentBaseLevel) || 0,
+              maxLevel: Number(sk && sk.currentMaxLevel) || 9,
+              gemTermId: String((sk && sk.gemTermId) || ''),
+            }))
+            .filter((sk) => sk.name),
+          gem,
+        }
+      : null;
+    const relics = [];
+    for (const [field, posName] of EQUIP_SLOTS) {
+      const slot = c && c[field];
+      const ed = slot && (slot.equipData || slot.tacticalItemData || slot.itemData);
+      if (!ed || !ed.name) continue;
+      const rarKey = String((ed.rarity && (ed.rarity.key || ed.rarity.value)) || '');
+      const rarNum = Number((rarKey.match(/(\d+)/) || [])[1]) || 5;
+      const isTactical = field === 'tacticalItem';
+      relics.push({
+        posName,
+        isTactical,
+        name: String(ed.name || ''),
+        icon: String(ed.iconUrl || ''),
+        rarity: rarNum,
+        rarityLabel: String((ed.rarity && ed.rarity.value) || ''),
+        level: Number((ed.level && ed.level.value) || slot.level || 0),
+        baseAttrValue: Number(ed.baseAttrValue) || 0,
+        set: String((ed.suit && ed.suit.name) || ''),
+        suitDesc: ed.suit ? formatEfRichText(ed.suit.skillDesc || ed.suit.desc || '', ed.suit.skillDescParams) : '',
+        properties: Array.isArray(ed.properties) ? ed.properties : [],
+        enhance: (slot && slot.enhance && typeof slot.enhance === 'object') ? slot.enhance : {},
+        canEnhance: Boolean(slot && (slot.canEnhance || ed.canEnhance)),
+        activeDesc: isTactical ? formatEfRichText(ed.activeEffect || '', ed.activeEffectParams) : '',
+        passiveDesc: isTactical ? formatEfRichText(ed.passiveEffect || '', ed.passiveEffectParams) : '',
+      });
+    }
+    const tObj = (c && c.talent && typeof c.talent === 'object') ? c.talent : {};
+    const unlockedIds = new Set([
+      ...(Array.isArray(tObj.latestPassiveSkillNodes) ? tObj.latestPassiveSkillNodes : []),
+      ...(Array.isArray(tObj.attrNodes) ? tObj.attrNodes : []),
+      ...(Array.isArray(tObj.latestFactorySkillNodes) ? tObj.latestFactorySkillNodes : []),
+      ...(Array.isArray(tObj.latestSpaceshipSkillNodes) ? tObj.latestSpaceshipSkillNodes : []),
+    ].map((x) => String(x || '')).filter(Boolean));
+    const talents = [];
+    const seenTalent = new Set();
+    const pushTalents = (arr, kind) => {
+      for (const t of (Array.isArray(arr) ? arr : [])) {
+        if (!t || !t.id || !unlockedIds.has(String(t.id))) continue;
+        if (seenTalent.has(String(t.id))) continue;
+        seenTalent.add(String(t.id));
+        talents.push({
+          id: String(t.id),
+          name: String(t.name || ''),
+          kind,
+          icon: String(t.iconUrl || ''),
+          desc: formatEfRichText(t.desc || '', t.descParams),
+        });
+      }
+    };
+    pushTalents(cd.combatTalents, 'combat');
+    pushTalents(cd.abilityTalents, 'ability');
+    pushTalents(cd.cultivationTalents, 'cultivation');
+
+    const fullIllustration = String(cd.illustrationUrl || cd.avatarRtUrl || (matched && matched.splash) || '');
+    return {
+      key: matched ? matched.key : `endfield:${c.id || name}`,
+      id: matched ? matched.id : String(c.id || name),
+      avatarId: String(c.id || ''),
+      uid: String((role && (role.roleId || role.uid)) || base.roleId || ''),
+      name,
+      rarity: Number(cd.rarity && cd.rarity.value) || (matched ? matched.rarity : 0),
+      element: String((cd.property && cd.property.value) || (matched && matched.element) || ''),
+      weaponType: String((cd.weaponType && cd.weaponType.value) || (matched && matched.weaponType) || ''),
+      profession: String((cd.profession && cd.profession.value) || (matched && matched.className) || ''),
+      tags: (Array.isArray(cd.tags) ? cd.tags : []).map((t) => String(t || '').trim()).filter(Boolean),
+      level: Number(c.level) || 1,
+      evolvePhase: Number(c.evolvePhase) || 0,
+      cons: Number(c.potentialLevel) || 0,
+      ownTs: Number(c.ownTs) || 0,
+      icon: String(cd.avatarSqUrl || (matched && matched.icon) || ''),
+      avatarRt: String(cd.avatarRtUrl || ''),
+      splash: fullIllustration,
+      portrait: fullIllustration,
+      weapon,
+      skills,
+      talents,
+      relics,
+      panel: [],
+    };
+  });
+  return {
+    game: 'endfield',
+    uid: String((role && (role.roleId || role.uid)) || base.roleId || ''),
+    nickname: String(base.name || (role && role.nickname) || ''),
+    level: Number(base.level) || 0,
+    worldLevel: Number(base.worldLevel) || 0,
+    owned,
+    source: 'skland',
+    fromOfficial: true,
+    updatedAt: Date.now(),
+  };
+}
+
+/**
+ * 把库街区 roleData（aki/roleBox/akiBox/roleData）里的 roleList[] 归一化为 codex:player 的 owned[] 结构。
+ */
+function fromWuwaRoleList(rawData, codexChars = [], role = null) {
+  const d = (rawData && typeof rawData === 'object') ? rawData : {};
+  const list = Array.isArray(d.roleList) ? d.roleList : (Array.isArray(rawData) ? rawData : []);
+  const norm = (s) => String(s || '').trim().replace(/[·•・．.\s]/g, '');
+  const byName = new Map();
+  for (const ch of (Array.isArray(codexChars) ? codexChars : [])) {
+    if (ch && ch.name) byName.set(norm(ch.name), ch);
+  }
+  const uid = String((role && (role.roleId || role.uid)) || '');
+  const owned = list.map((r) => {
+    const name = String((r && r.roleName) || '').trim();
+    const matched = byName.get(norm(name)) || null;
+    const skin = (r && r.roleSkin && typeof r.roleSkin === 'object') ? r.roleSkin : null;
+    const pic = String((skin && skin.picUrl) || (r && r.rolePicUrl) || (matched && matched.splash) || '');
+    const ico = String((skin && skin.skinIcon) || (r && r.roleIconUrl) || (matched && matched.icon) || '');
+    return {
+      key: matched ? matched.key : `wutheringwaves:${(r && r.roleId) || name}`,
+      id: matched ? matched.id : String((r && r.roleId) || name),
+      avatarId: String((r && r.roleId) || ''),
+      charId: String((r && r.roleId) || ''),
+      uid,
+      name,
+      rarity: Number(r && r.starLevel) || (matched ? matched.rarity : 5),
+      element: String((r && r.attributeName) || (matched && matched.element) || ''),
+      weaponType: String((r && r.weaponTypeName) || (matched && matched.weaponType) || ''),
+      level: Number(r && r.level) || 1,
+      breach: Number(r && r.breach) || 0,
+      cons: Number(r && r.chainUnlockNum) || 0,
+      totalSkillLevel: Number(r && r.totalSkillLevel) || 0,
+      icon: ico,
+      splash: pic,
+      portrait: pic,
+      weapon: null,
+      skills: [],
+      relics: [],
+      panel: [],
+    };
+  });
+  return {
+    game: 'wutheringwaves',
+    uid,
+    nickname: String((role && (role.roleName || role.nickname)) || ''),
+    level: Number(role && role.roleLevel) || 0,
+    owned,
+    source: 'kuro',
+    fromOfficial: true,
+    updatedAt: Date.now(),
+  };
+}
+
+/**
+ * 把库街区 getRoleDetail（aki/roleBox/akiBox/getRoleDetail）归一化为前端可直接渲染的详情结构。
+ */
+function fromWuwaRoleDetail(rawData) {
+  const d = (rawData && typeof rawData === 'object') ? rawData : {};
+  const attrList = Array.isArray(d.roleAttributeList) ? d.roleAttributeList : [];
+  const panel = attrList
+    .filter((a) => a && a.attributeName && a.attributeValue != null && String(a.attributeValue).trim() !== '')
+    .map((a) => ({
+      label: String(a.attributeName),
+      value: String(a.attributeValue),
+      icon: String(a.iconUrl || ''),
+    }));
+
+  const wd = d.weaponData && d.weaponData.weapon ? d.weaponData : null;
+  const rawWProps = wd
+    ? (Array.isArray(wd.weaponPropList) ? wd.weaponPropList
+      : Array.isArray(wd.props) ? wd.props
+      : Array.isArray(wd.weapon.propList) ? wd.weapon.propList : [])
+    : [];
+  const weapon = wd
+    ? {
+        id: String(wd.weapon.weaponId || ''),
+        name: String(wd.weapon.weaponName || ''),
+        icon: String(wd.weapon.weaponIcon || ''),
+        rarity: Number(wd.weapon.weaponStarLevel) || 0,
+        level: Number(wd.level) || 1,
+        breach: Number(wd.breach) || 0,
+        refine: Number(wd.resonLevel) || 1,
+        effectName: String(wd.weapon.weaponEffectName || ''),
+        effectDesc: String(wd.weapon.effectDescription || wd.weapon.weaponEffectDescription || wd.weapon.desc || ''),
+        props: rawWProps
+          .filter((x) => x && (x.attributeName || x.name))
+          .map((x) => ({ name: String(x.attributeName || x.name), val: String(x.attributeValue ?? x.val ?? x.value ?? '') })),
+      }
+    : null;
+
+  const CORE_SKILL_TYPES = ['常态攻击', '共鸣技能', '共鸣回路', '共鸣解放', '变奏技能'];
+  const rawSkills = Array.isArray(d.skillList) ? d.skillList : [];
+  const skills = [];
+  const seenSkillType = new Set();
+  for (const s of rawSkills) {
+    const sk = s && s.skill;
+    if (!sk || !sk.name) continue;
+    const tp = String(sk.type || '').trim();
+    if (CORE_SKILL_TYPES.length && tp && !CORE_SKILL_TYPES.includes(tp)) continue;
+    if (tp && seenSkillType.has(tp)) continue;
+    if (tp) seenSkillType.add(tp);
+    skills.push({
+      id: String(sk.id || ''),
+      typeName: tp || sk.name,
+      name: String(sk.name || ''),
+      icon: String(sk.iconUrl || ''),
+      level: Number(s.level) || 1,
+      maxLevel: 10,
+    });
+  }
+
+  const chains = (Array.isArray(d.chainList) ? d.chainList : []).map((c, idx) => ({
+    order: Number(c && c.order) || (idx + 1),
+    name: String((c && c.name) || `第 ${idx + 1} 链`),
+    desc: String((c && c.description) || ''),
+    icon: String((c && c.iconUrl) || ''),
+    unlocked: Boolean(c && c.unlocked),
+  }));
+
+  const pd = d.phantomData && typeof d.phantomData === 'object' ? d.phantomData : {};
+  const rawPhantoms = Array.isArray(pd.equipPhantomList) ? pd.equipPhantomList : [];
+  const relics = rawPhantoms.filter(Boolean).map((p) => {
+    const pp = p.phantomProp || {};
+    const fd = p.fetterDetail || {};
+    return {
+      name: String(pp.name || '声骸'),
+      icon: String(pp.iconUrl || ''),
+      cost: Number(p.cost ?? pp.cost) || 0,
+      quality: Number(p.quality ?? pp.quality) || 5,
+      level: Number(p.level) || 0,
+      set: String(fd.name || ''),
+      setIcon: String(fd.iconUrl || ''),
+      setDesc2: String(fd.firstDescription || ''),
+      setDesc5: String(fd.secondDescription || ''),
+      mainProps: (Array.isArray(p.mainProps) ? p.mainProps : [])
+        .filter((x) => x && x.attributeName)
+        .map((x) => ({ name: String(x.attributeName), val: String(x.attributeValue || '') })),
+      subProps: (Array.isArray(p.subProps) ? p.subProps : [])
+        .filter((x) => x && x.attributeName)
+        .map((x) => ({ name: String(x.attributeName), val: String(x.attributeValue || '') })),
+    };
+  });
+
+  return {
+    level: Number(d.level || (d.role && d.role.level)) || 1,
+    cons: chains.filter((c) => c.unlocked).length || Number(d.role && d.role.chainUnlockNum) || 0,
+    totalCost: Number(pd.cost) || relics.reduce((sum, r) => sum + (Number(r.cost) || 0), 0),
+    panel,
+    weapon,
+    skills,
+    chains,
+    relics,
+  };
+}
+
+module.exports = {
+  installCodexIpc,
+  humanizeCodexError,
+  fromEndfieldCard,
+  fromWuwaRoleList,
+  fromWuwaRoleDetail,
+};

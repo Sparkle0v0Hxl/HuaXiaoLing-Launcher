@@ -33,6 +33,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const clientChannel = require('./client-channel');
 
 /** 各游戏的关键文件（相对 Data 目录或根目录）。 */
 const KEY_FILES = {
@@ -93,7 +94,7 @@ const KEY_FILES = {
   wutheringwaves: {
     dataDirs: [],
     files: [],
-    rootFiles: ['Client-Win64-Shipping.exe', 'launcherDownloadConfig.json'],
+    rootFiles: ['Client/Binaries/Win64/Client-Win64-Shipping.exe', 'launcherDownloadConfig.json'],
   },
 
   /*
@@ -109,9 +110,11 @@ const KEY_FILES = {
   },
 };
 
-/** 读 config.ini 里的 game_biz（判断是不是同一个发行版）。 */
+/** 读 config.ini 里的 game_biz（判断是不是同一个发行版，兼容 UTF-16）。 */
 function readBiz(root) {
   try {
+    const cfg = clientChannel.readClientConfig(root);
+    if (cfg && cfg.game_biz) return String(cfg.game_biz).trim();
     const t = fs.readFileSync(path.join(root, 'config.ini'), 'utf8');
     const m = t.match(/game_biz\s*=\s*(\S+)/);
     return m ? m[1] : '';
@@ -202,13 +205,23 @@ function checkRuntimeConsistency(gameKey, baseRoot, runtimeRoot) {
     }
   }
 
-  /* 根目录文件 */
+  /* 根目录/主程序文件：除渠道专属 config.ini 外，同样按 size + mtime 判断是否落后本体 */
   for (const rel of spec.rootFiles || []) {
     const sb = statOf(path.join(baseRoot, rel));
     const sr = statOf(path.join(runtimeRoot, rel));
     if (!sb) continue;
     out.checked += 1;
     if (!sr) { out.missing.push(rel); continue; }
+    if (path.basename(rel).toLowerCase() === 'config.ini') continue;
+    if (sr.size === sb.size) continue;
+    const gap = Math.abs(sb.mtime - sr.mtime);
+    if (gap < 3600 * 1000) {
+      out.versionDiff.push({ rel, baseSize: sb.size, runSize: sr.size });
+    } else if (sr.mtime < sb.mtime) {
+      out.stale.push({ rel, baseSize: sb.size, runSize: sr.size, runMtime: sr.mtime, baseMtime: sb.mtime });
+    } else {
+      out.versionDiff.push({ rel, baseSize: sb.size, runSize: sr.size });
+    }
   }
 
   out.ok = out.stale.length === 0 && out.missing.length === 0;

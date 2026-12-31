@@ -35,6 +35,8 @@ const LAUNCHER_CONFIG_NAME = 'launcherDownloadConfig.json';
 
 /** 合法的画质档位。客户端里对应 `%sHD/`、`%sSD/`、`%sUHD/` 三种 pak 目录。 */
 const QUALITY_VALUES = ['hd', 'sd', 'uhd'];
+/** 同时存在多个档位键时的优先级（高画质优先，避免升级后仍按旧档位启动）。 */
+const QUALITY_PRIORITY = ['uhd', 'hd', 'sd'];
 
 /**
  * 从 launcherDownloadConfig.json 里读出画质档位。
@@ -58,9 +60,46 @@ function readQualityFromConfig(clientRoot) {
   }
   const bundles = data && typeof data.bundles === 'object' && data.bundles ? data.bundles : null;
   if (!bundles) return '';
+  const found = new Set();
   for (const key of Object.keys(bundles)) {
     const value = String(key || '').trim().toLowerCase();
-    if (QUALITY_VALUES.includes(value)) return value;
+    if (QUALITY_VALUES.includes(value)) found.add(value);
+  }
+  for (const q of QUALITY_PRIORITY) {
+    if (found.has(q)) return q;
+  }
+  return '';
+}
+
+/**
+ * 当 launcherDownloadConfig.json 缺失或没写 bundles 时，从 Client/Content/Paks 下的
+ * 子目录/文件兜底推断画质档位（UHD / HD / SD）。
+ */
+function readQualityFromPaks(dirOrExe) {
+  let dir = String(dirOrExe || '').trim();
+  if (!dir) return '';
+  if (path.extname(dir).toLowerCase() === '.exe') dir = path.dirname(dir);
+  dir = path.normalize(dir);
+  for (let depth = 0; depth < 5 && dir; depth += 1) {
+    const paksDir = path.join(dir, 'Client', 'Content', 'Paks');
+    if (fs.existsSync(paksDir)) {
+      try {
+        const entries = fs.readdirSync(paksDir, { withFileTypes: true });
+        const found = new Set();
+        for (const entry of entries) {
+          if (!entry.isDirectory()) continue;
+          const lower = entry.name.trim().toLowerCase();
+          if (QUALITY_VALUES.includes(lower)) found.add(lower);
+        }
+        for (const q of QUALITY_PRIORITY) {
+          if (found.has(q)) return q;
+        }
+      } catch {}
+      break;
+    }
+    const next = path.dirname(dir);
+    if (next === dir) break;
+    dir = next;
   }
   return '';
 }
@@ -91,7 +130,7 @@ function findClientRoot(dirOrExe) {
  * @returns {{ args: string[], quality: string, source: string, note: string }}
  *   args    —— 需要追加到命令行里的参数（已去掉用户自己写过的同类参数）
  *   quality —— 实际采用的画质档位
- *   source  —— 档位来源：'config' | 'fallback-hd' | 'none'
+ *   source  —— 档位来源：'user' | 'config' | 'paks' | 'fallback-hd'
  *   note    —— 给日志看的一句话说明
  */
 function resolveLaunchArgs(target, existingArgs) {
@@ -111,23 +150,32 @@ function resolveLaunchArgs(target, existingArgs) {
 
   const root = findClientRoot(target);
   const fromConfig = readQualityFromConfig(root);
-  const quality = QUALITY_VALUES.includes(fromConfig) ? fromConfig : 'hd';
-
-  if (!QUALITY_VALUES.includes(fromConfig)) {
+  if (QUALITY_VALUES.includes(fromConfig)) {
     return {
-      args: ['-krqlv=hd'],
-      quality,
-      source: 'fallback-hd',
-      note: root
-        ? `launcherDownloadConfig.json 里没认出的画质档位（读到 "${fromConfig || '空'}"），按官方在发的 HD 走`
-        : '没找到 launcherDownloadConfig.json，按官方在发的 HD 走',
+      args: ['-krqlv=' + fromConfig],
+      quality: fromConfig,
+      source: 'config',
+      note: `画质档位取自 launcherDownloadConfig.json 的 bundles（${fromConfig}）`,
     };
   }
+
+  const fromPaks = readQualityFromPaks(root || target);
+  if (QUALITY_VALUES.includes(fromPaks)) {
+    return {
+      args: ['-krqlv=' + fromPaks],
+      quality: fromPaks,
+      source: 'paks',
+      note: `未读到 launcherDownloadConfig.json，按 Paks 目录推断为 ${fromPaks}`,
+    };
+  }
+
   return {
-    args: ['-krqlv=' + quality],
-    quality,
-    source: 'config',
-    note: `画质档位取自 launcherDownloadConfig.json 的 bundles（${quality}）`,
+    args: ['-krqlv=hd'],
+    quality: 'hd',
+    source: 'fallback-hd',
+    note: root
+      ? `launcherDownloadConfig.json 里没认出的画质档位（读到 "${fromConfig || '空'}"），按官方在发的 HD 走`
+      : '没找到 launcherDownloadConfig.json，按官方在发的 HD 走',
   };
 }
 

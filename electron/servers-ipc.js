@@ -1154,8 +1154,8 @@ function installServersIpc(ctx) {
               skipped: appliedResult.skipped,
               current: `预下载内容已应用完成（复用分块 ${appliedResult.reusedChunks} 个）`,
             });
-            // 预下载内容落进真实安装目录后，链接运行时要失效（与 predownload:apply 同一语义）
-            await invalidateRuntimesAfterUpdate(game);
+            // 预下载内容落进真实安装目录后，链接运行时要失效（排除刚更完的当前服）
+            await invalidateRuntimesAfterUpdate(game, { excludeServerId: server.id, excludeRoot: server.root });
             return { ok: true, ...appliedResult, patched: true, fromPredownload: true };
           }
         } catch (error) {
@@ -1251,8 +1251,8 @@ function installServersIpc(ctx) {
         game.lastOfficialSync = Date.now();
         await getStore().saveNow();
         pushState(true);
-        // 本体文件被刷过，链接运行时若有标记也应失效（非终末地当前为 no-op）
-        await invalidateRuntimesAfterUpdate(game);
+        // 本体文件被刷过，链接运行时若有标记也应失效（排除刚更完的当前服）
+        await invalidateRuntimesAfterUpdate(game, { excludeServerId: server.id, excludeRoot: server.root });
         syncOfficialGame(game, []).catch(() => {});
         // 把 ldiff 的战果带回去，界面上能显示「其中 N 个文件是本地补丁修好的，省流 X」。
         if (ldiff?.ok && ldiff.applied > 0) {

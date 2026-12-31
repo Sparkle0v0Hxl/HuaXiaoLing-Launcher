@@ -2624,6 +2624,36 @@ body.sidebar-collapsed .sidebar-scroll > .nav {
 .confirm-copy strong {
   color: var(--text);
 }
+.confirm-hint {
+  margin-top: 10px;
+  padding: 9px 11px;
+  border-radius: 8px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.6;
+  white-space: pre-line;
+}
+.confirm-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.confirm-title-row .icon {
+  width: 17px;
+  height: 17px;
+  flex: none;
+}
+.confirm-title-row.tone-warning .icon {
+  color: var(--gold-text);
+}
+.confirm-title-row.tone-danger .icon {
+  color: #ff8c8c;
+}
+.confirm-title-row.tone-info .icon {
+  color: var(--accent-text);
+}
 
 /* toast */
 .toast-root {
@@ -2640,42 +2670,120 @@ body.sidebar-collapsed .sidebar-scroll > .nav {
 .toast {
   display: flex;
   align-items: flex-start;
-  gap: 9px;
-  min-width: 250px;
-  max-width: 370px;
-  padding: 11px 13px;
+  gap: 10px;
+  min-width: 260px;
+  max-width: 420px;
+  padding: 11px 12px 11px 14px;
   border-radius: 10px;
   border: 1px solid var(--line-strong);
+  border-left-width: 3px;
   background: var(--surface-3);
-  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.3);
+  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.32);
   color: var(--text-2);
-  font-size: 14px;
+  font-size: 13.8px;
   line-height: 1.55;
   pointer-events: auto;
-  animation: toastIn 0.28s cubic-bezier(0.22, 0.8, 0.3, 1) both;
+  animation: toastIn 0.26s cubic-bezier(0.22, 0.8, 0.3, 1) both;
+}
+.toast.success {
+  border-left-color: #6fd6b0;
+}
+.toast.error {
+  border-left-color: #ff8c8c;
+}
+.toast.warning {
+  border-left-color: var(--gold-text);
+}
+.toast.info {
+  border-left-color: var(--accent-text);
 }
 .toast.leaving {
   animation: toastOut 0.2s ease both;
+}
+.toast.is-pulse {
+  animation: toastPulse 0.32s ease;
 }
 /* 切换服务器这类要等一会儿的操作：图标转起来，表示「在动」而不是「点了没反应」 */
 .toast.is-busy .icon {
   animation: spin 1.1s linear infinite;
   color: var(--gold-text);
 }
-.toast .icon {
+.toast > .icon {
   width: 15px;
   height: 15px;
-  margin-top: 1px;
+  margin-top: 3px;
   flex: none;
 }
-.toast.success .icon {
+.toast.success > .icon {
   color: #6fd6b0;
 }
-.toast.error .icon {
+.toast.error > .icon {
   color: #ff8c8c;
 }
-.toast.info .icon {
+.toast.warning > .icon {
+  color: var(--gold-text);
+}
+.toast.info > .icon {
   color: var(--accent-text);
+}
+.toast-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.toast-text {
+  white-space: pre-line;
+  word-break: break-word;
+}
+.toast-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.toast-action {
+  appearance: none;
+  border: 1px solid var(--line-strong);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 12.5px;
+  line-height: 1.2;
+  padding: 4px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+.toast-action:hover {
+  background: var(--surface-1);
+  border-color: var(--accent-text);
+}
+.toast-close {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  width: 22px;
+  height: 22px;
+  margin: -2px -4px 0 0;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex: none;
+  opacity: 0.72;
+  transition: opacity 0.15s ease, background 0.15s ease, color 0.15s ease;
+}
+.toast-close:hover {
+  opacity: 1;
+  color: var(--text);
+  background: var(--surface-2);
+}
+.toast-close .icon {
+  width: 13px;
+  height: 13px;
+  margin: 0;
 }
 @keyframes toastIn {
   from {
@@ -2687,6 +2795,17 @@ body.sidebar-collapsed .sidebar-scroll > .nav {
   to {
     opacity: 0;
     transform: translateY(6px);
+  }
+}
+@keyframes toastPulse {
+  0% {
+    transform: scale(1);
+  }
+  45% {
+    transform: scale(1.02);
+  }
+  100% {
+    transform: scale(1);
   }
 }
 
@@ -38764,4 +38883,240 @@ select:focus-visible {
 
 .ds-md5 {
   font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+}
+
+/* ══════════════════════════════════════════════════════════════════
+ * 2026-12-30 首页 Hero：深浅双套插画天台舞台 + 去掉左侧辅立绘 + 光轨保留
+ *   1. 隐藏 .hero-sparxie，左侧只留标题、光轨与完整风景
+ *   2. 深色主题：星穹夜空天台 setup-bg.webp + 亮白字 + 香槟金光轨
+ *   3. 浅色主题：晨光樱花天台 hero-scene-light.webp + 轻暖白读字柔光 + 深棕字
+ *   4. 右侧 .hero-portrait 随主题同步切换同源天台风景底，托起透明精抠新立绘
+ * ══════════════════════════════════════════════════════════════════ */
+@keyframes hxl-hero-orbit-spin {
+  from {
+    transform: rotate(-8deg);
+  }
+  to {
+    transform: rotate(352deg);
+  }
+}
+
+/* 去掉左侧辅立绘，避免与标题和光轨抢视觉 */
+.home-page .hero-sparxie,
+:root[data-theme='light'] .home-page .hero-sparxie {
+  display: none;
+}
+
+:root[data-ui-style='fluent'] .home-page .hero-bg {
+  background-size: auto 180%;
+  background-position: 56% -12%;
+  background-repeat: no-repeat;
+  transform: none;
+}
+
+/* 去掉 .hero-content 局部底色，让整张风景舞台完整贯通 */
+.home-page .hero-content,
+:root[data-theme='light'] .home-page .hero-content,
+:root[data-theme='light'][data-ui-style='fluent'] .home-page .hero-content {
+  background: none;
+}
+
+/* ── 深色主题：星穹夜空天台（复用安装器 setup-bg.webp 纯风景侧） ── */
+.home-page .hero {
+  background-image: url('assets/setup-bg.webp');
+  background-size: 168% auto;
+  background-position: 0% 58%;
+  background-repeat: no-repeat;
+  border-color: rgba(240, 198, 116, 0.36);
+}
+
+.home-page .hero-shade,
+:root .home-page .hero-shade {
+  z-index: 0;
+  background:
+    linear-gradient(
+      95deg,
+      rgba(12, 15, 28, 0.62) 0%,
+      rgba(14, 17, 32, 0.34) 36%,
+      rgba(16, 18, 34, 0.12) 66%,
+      rgba(12, 15, 28, 0.28) 100%
+    ),
+    radial-gradient(560px 320px at 18% 88%, rgba(232, 67, 90, 0.16), transparent 70%),
+    linear-gradient(0deg, rgba(10, 12, 24, 0.44) 0%, transparent 48%);
+}
+
+.home-page .hero-sparks {
+  z-index: 1;
+  left: -58px;
+  top: -48px;
+  width: 410px;
+  height: 410px;
+  color: #f3cb78;
+  opacity: 0.52;
+  filter: drop-shadow(0 0 10px rgba(240, 198, 116, 0.34));
+  animation: hxl-hero-orbit-spin 88s linear infinite;
+}
+
+.home-page .hero-sparks::after {
+  background: radial-gradient(circle, rgba(240, 198, 116, 0.18), rgba(232, 67, 90, 0.08) 48%, transparent 70%);
+}
+
+.home-page .hero-bg {
+  z-index: 1;
+  opacity: 0.76;
+  filter: brightness(1.0) contrast(1.04) saturate(1.1) drop-shadow(0 10px 24px rgba(10, 8, 22, 0.36));
+  -webkit-mask-image: linear-gradient(
+    90deg,
+    transparent 22%,
+    rgba(0, 0, 0, 0.86) 38%,
+    rgba(0, 0, 0, 1) 56%,
+    rgba(0, 0, 0, 0.9) 88%,
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    90deg,
+    transparent 22%,
+    rgba(0, 0, 0, 0.86) 38%,
+    rgba(0, 0, 0, 1) 56%,
+    rgba(0, 0, 0, 0.9) 88%,
+    transparent 100%
+  );
+}
+
+.home-page .hero-portrait {
+  z-index: 3;
+}
+
+.home-page .hero-portrait {
+  background-image:
+    linear-gradient(180deg, rgba(20, 18, 36, 0.06) 0%, rgba(18, 16, 30, 0.2) 100%),
+    url('assets/setup-bg.webp');
+  background-size: cover, 265% auto;
+  background-position: center, 16% 62%;
+  background-repeat: no-repeat;
+  border-color: rgba(240, 198, 116, 0.58);
+  box-shadow:
+    0 22px 48px -12px rgba(8, 10, 24, 0.62),
+    inset 0 1px 0 rgba(255, 255, 255, 0.28);
+}
+
+.home-page .hero-portrait img {
+  filter: drop-shadow(0 10px 20px rgba(10, 8, 22, 0.45));
+}
+
+/* ── 浅色主题：晨光樱花天台插画（明亮清透，匹配浅色界面） ── */
+:root[data-theme='light'] .home-page .hero {
+  background-image: url('assets/hero-scene-light.webp');
+  background-size: cover;
+  background-position: center 42%;
+  background-repeat: no-repeat;
+  border-color: rgba(226, 180, 120, 0.46);
+  box-shadow:
+    0 18px 46px -14px rgba(120, 84, 68, 0.22),
+    inset 0 1px 0 rgba(255, 255, 255, 0.82);
+}
+
+:root[data-theme='light'] .home-page .hero-shade {
+  z-index: 0;
+  background:
+    linear-gradient(
+      100deg,
+      rgba(255, 251, 246, 0.78) 0%,
+      rgba(255, 249, 244, 0.54) 30%,
+      rgba(255, 247, 244, 0.16) 56%,
+      rgba(255, 245, 248, 0.04) 82%,
+      rgba(255, 248, 242, 0.14) 100%
+    ),
+    linear-gradient(0deg, rgba(255, 250, 245, 0.36) 0%, transparent 44%);
+}
+
+:root[data-theme='light'] .home-page .hero-content,
+:root[data-theme='light'] .home-page .hero-content h2,
+:root[data-theme='light'] .home-page .hero-title {
+  color: #24150e;
+  text-shadow: 0 1px 12px rgba(255, 250, 244, 0.85);
+}
+
+:root[data-theme='light'] .home-page .hero-kicker {
+  color: rgba(48, 28, 18, 0.82);
+}
+
+:root[data-theme='light'] .home-page .hero-sub {
+  color: rgba(48, 28, 18, 0.78);
+}
+
+:root[data-theme='light'] .home-page .hero-desc {
+  color: rgba(42, 24, 16, 0.86);
+}
+
+:root[data-theme='light'] .home-page .hero .btn-glass {
+  background: rgba(255, 255, 255, 0.78);
+  border-color: rgba(42, 24, 16, 0.14);
+  color: #24150e;
+  backdrop-filter: blur(10px);
+}
+
+:root[data-theme='light'] .home-page .hero .btn-glass:hover {
+  background: rgba(255, 255, 255, 0.94);
+  border-color: rgba(var(--accent-rgb), 0.42);
+}
+
+:root[data-theme='light'] .home-page .hero-index {
+  color: rgba(80, 48, 36, 0.14);
+}
+
+:root[data-theme='light'] .home-page .hero-sparks {
+  color: #c2852c;
+  opacity: 0.56;
+  filter: drop-shadow(0 0 8px rgba(255, 232, 182, 0.55));
+}
+
+:root[data-theme='light'] .home-page .hero-sparks::after {
+  background: radial-gradient(circle, rgba(255, 220, 148, 0.24), rgba(255, 186, 206, 0.1) 50%, transparent 72%);
+}
+
+:root[data-theme='light'] .home-page .hero-bg {
+  z-index: 1;
+  opacity: 0.88;
+  filter: brightness(1.0) contrast(1.05) saturate(1.12) drop-shadow(0 8px 22px rgba(66, 40, 58, 0.24));
+  -webkit-mask-image: linear-gradient(
+    90deg,
+    transparent 22%,
+    rgba(0, 0, 0, 0.88) 38%,
+    rgba(0, 0, 0, 1) 56%,
+    rgba(0, 0, 0, 0.92) 88%,
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    90deg,
+    transparent 22%,
+    rgba(0, 0, 0, 0.88) 38%,
+    rgba(0, 0, 0, 1) 56%,
+    rgba(0, 0, 0, 0.92) 88%,
+    transparent 100%
+  );
+}
+
+/* 浅色模式右侧立绘卡：同源晨光樱花天台（云海 + 飘落樱瓣 + 柔光天空） */
+:root[data-theme='light'] .home-page .hero-portrait {
+  background-image:
+    linear-gradient(180deg, rgba(255, 252, 248, 0.08) 0%, rgba(255, 242, 246, 0.14) 100%),
+    url('assets/hero-scene-light.webp');
+  background-size: cover, cover;
+  background-position: center, 74% 36%;
+  background-repeat: no-repeat;
+  border-color: rgba(236, 192, 134, 0.72);
+  box-shadow:
+    0 18px 40px -12px rgba(116, 76, 86, 0.28),
+    inset 0 1px 0 rgba(255, 255, 255, 0.72);
+}
+
+:root[data-theme='light'] .home-page .hero-portrait img {
+  filter: drop-shadow(0 8px 18px rgba(84, 48, 66, 0.24));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .home-page .hero-sparks {
+    animation: none;
+  }
 }

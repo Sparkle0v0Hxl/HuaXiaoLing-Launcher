@@ -67,8 +67,33 @@ class SklandError extends Error {
  * 时间戳故意减 1 秒 —— 客户端时钟比服务端快时会被判成"未来请求"，
  * 官方客户端也是这么做的。
  */
+let serverClockOffsetSec = 0;
+
+/**
+ * 校准本机与森空岛服务端的时钟偏差（秒）。
+ * 森空岛对签名 timestamp 校验极严，本机快几秒就会返回 HTTP 401 code:10003「请勿修改设备本地时间」。
+ * 从响应体 timestamp 字段或 HTTP Date 响应头实时校准，零额外请求。
+ */
+function calibrateClock(response, parsed) {
+  let serverTs = 0;
+  if (parsed && parsed.timestamp !== undefined && parsed.timestamp !== null) {
+    const n = Number(parsed.timestamp);
+    if (Number.isFinite(n) && n > 1_600_000_000) serverTs = Math.floor(n);
+  }
+  if (!serverTs && response && response.headers && typeof response.headers.get === 'function') {
+    const dateHdr = response.headers.get('date');
+    if (dateHdr) {
+      const ms = Date.parse(dateHdr);
+      if (Number.isFinite(ms) && ms > 1_600_000_000_000) serverTs = Math.floor(ms / 1000);
+    }
+  }
+  if (serverTs > 0) {
+    serverClockOffsetSec = serverTs - Math.floor(Date.now() / 1000);
+  }
+}
+
 function signHeaders({ cred, token, url, method = 'get', bodyText = '', extra = {} }) {
-  const timestamp = Math.floor(Date.now() / 1000) - 1;
+  const timestamp = Math.floor(Date.now() / 1000) + serverClockOffsetSec - 1;
   const headerForSign = { platform: '', timestamp: String(timestamp), dId: '', vName: '' };
   const parsed = new URL(url);
   const query = method === 'post' ? bodyText : parsed.search.replace(/^\?/, '');
@@ -146,16 +171,21 @@ async function requestJson(url, options = {}) {
      * 10001 是「参数/目标不存在」，两者要做的事完全不同。
      */
     const raw = await response.text().catch(() => '');
+    let parsed = null;
     let bizCode = null;
     let bizMessage = '';
     try {
-      const parsed = JSON.parse(raw);
+      parsed = JSON.parse(raw);
       if (parsed && typeof parsed.code === 'number') {
         bizCode = parsed.code;
         bizMessage = String(parsed.message || parsed.msg || '');
       }
     } catch {
       /* 不是 JSON（网关页），保持 bizCode 为空 */
+    }
+    calibrateClock(response, parsed);
+    if (bizCode === 10003 && options.signed !== false && !options._clockRetried) {
+      return requestJson(url, { ...options, _clockRetried: true });
     }
     const snippet = String(raw || '').replace(/\s+/g, ' ').trim().slice(0, 120);
     const where = new URL(url).pathname;
@@ -174,8 +204,12 @@ async function requestJson(url, options = {}) {
   } catch {
     throw new SklandError('森空岛返回的不是 JSON，可能被网络中间层拦了');
   }
+  calibrateClock(response, payload);
 
   const code = codeOf(payload);
+  if (code === 10003 && options.signed !== false && !options._clockRetried) {
+    return requestJson(url, { ...options, _clockRetried: true });
+  }
   if (code !== 0) {
     const message = messageOf(payload) || `森空岛错误码 ${code}`;
     const error = new SklandError(message, code);

@@ -53,22 +53,92 @@ function pathsFromRegOutput(output, valueNames) {
   return found;
 }
 
-/** 注册表里官方启动器自己记的安装路径（最权威）。 */
+/** 解析快捷方式（.lnk）目标目录。 */
+function resolveShortcutDir(lnkPath) {
+  try {
+    const { shell } = require('electron');
+    if (shell && typeof shell.readShortcutLink === 'function') {
+      const info = shell.readShortcutLink(lnkPath);
+      const target = info && info.target ? String(info.target).trim() : '';
+      if (target && path.isAbsolute(target)) {
+        const dir = /\.exe$/i.test(target) ? path.dirname(target) : target;
+        if (fs.statSync(dir).isDirectory()) return dir;
+      }
+    }
+  } catch { /* ignore */ }
+  return '';
+}
+
+/** 扫描桌面与开始菜单的鹰角启动器快捷方式。 */
+function shortcutLauncherDirs() {
+  const dirs = [];
+  const roots = [
+    process.env.USERPROFILE ? path.join(process.env.USERPROFILE, 'Desktop') : '',
+    process.env.PUBLIC ? path.join(process.env.PUBLIC, 'Desktop') : '',
+    process.env.APPDATA ? path.join(process.env.APPDATA, 'Microsoft', 'Windows', 'Start Menu', 'Programs') : '',
+    process.env.PROGRAMDATA ? path.join(process.env.PROGRAMDATA, 'Microsoft', 'Windows', 'Start Menu', 'Programs') : '',
+  ].filter(Boolean);
+  const pat = /终末地|終末地|鹰角|鷹角|hypergryph|endfield/i;
+  for (const r of roots) {
+    let entries = [];
+    try { entries = fs.readdirSync(r, { withFileTypes: true }); } catch { continue; }
+    for (const e of entries) {
+      if (!e.isFile() || !/\.lnk$/i.test(e.name) || !pat.test(e.name)) continue;
+      const d = resolveShortcutDir(path.join(r, e.name));
+      if (d && !dirs.includes(d)) dirs.push(d);
+    }
+  }
+  return dirs;
+}
+
+/** 注册表里官方启动器自己记的安装路径（优先 UTF-8 PowerShell，避免中文安装目录乱码）。 */
 function registryLauncherDirs() {
   const dirs = [];
-  // HKCU\SOFTWARE\Hypergryph\Launcher\<hash> 下有一个值叫 install_path
-  const installPathOut = regQuery(['query', 'HKCU\\SOFTWARE\\Hypergryph\\Launcher', '/s', '/v', 'install_path']);
-  dirs.push(...pathsFromRegOutput(installPathOut, ['install_path']));
-  // 卸载项里的 InstallLocation（官方安装包写的那一份）
-  for (const root of [
-    'HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall',
-    'HKLM\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall',
-    'HKCU\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall',
-  ]) {
-    const output = regQuery(['query', root, '/s', '/f', 'Hypergryph', '/d']);
-    if (!output) continue;
-    dirs.push(...pathsFromRegOutput(output, ['InstallLocation']));
+  const pushDir = (raw) => {
+    let clean = String(raw || '').replace(/^"|"$/g, '').replace(/,\s*-?\d+$/, '').trim();
+    if (!clean || !path.isAbsolute(clean)) return;
+    if (/\.exe$/i.test(clean)) clean = path.dirname(clean);
+    try {
+      if (fs.statSync(clean).isDirectory() && !dirs.some((d) => d.toLowerCase() === clean.toLowerCase())) {
+        dirs.push(clean);
+      }
+    } catch { /* ignore */ }
+  };
+
+  try {
+    const { execFileSync } = require('node:child_process');
+    const { powershellExe } = require('./ps-path');
+    const script = [
+      "$ErrorActionPreference='SilentlyContinue'",
+      '[Console]::OutputEncoding=[Text.Encoding]::UTF8',
+      "if(Test-Path 'HKCU:\\SOFTWARE\\Hypergryph\\Launcher'){Get-ChildItem 'HKCU:\\SOFTWARE\\Hypergryph\\Launcher' -Recurse -ErrorAction SilentlyContinue | ForEach-Object {$v=(Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue).install_path; if($v){Write-Output ([string]$v)}}}",
+      "$roots=@('HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall','HKLM:\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall','HKCU:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall')",
+      "foreach($r in $roots){Get-ChildItem $r -ErrorAction SilentlyContinue | ForEach-Object {$i=Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue; if($i){$j=\"$($_.PSChildName)|$($i.DisplayName)|$($i.InstallLocation)|$($i.DisplayIcon)\"; if($j -match 'Hypergryph|鹰角|終末地|终末地'){if($i.InstallLocation){Write-Output ([string]$i.InstallLocation)}; if($i.DisplayIcon){Write-Output ([string]$i.DisplayIcon)}}}}}",
+    ].join('; ');
+    const out = execFileSync(powershellExe(), ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script], {
+      encoding: 'utf8',
+      timeout: 8000,
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+    for (const line of String(out || '').split(/\r?\n/)) pushDir(line);
+  } catch { /* 退回 reg.exe */ }
+
+  if (!dirs.length) {
+    // HKCU\SOFTWARE\Hypergryph\Launcher\<hash> 下有一个值叫 install_path
+    const installPathOut = regQuery(['query', 'HKCU\\SOFTWARE\\Hypergryph\\Launcher', '/s', '/v', 'install_path']);
+    for (const d of pathsFromRegOutput(installPathOut, ['install_path'])) pushDir(d);
+    for (const root of [
+      'HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall',
+      'HKLM\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall',
+      'HKCU\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall',
+    ]) {
+      const output = regQuery(['query', root, '/s', '/f', 'Hypergryph', '/d']);
+      if (!output) continue;
+      for (const d of pathsFromRegOutput(output, ['InstallLocation'])) pushDir(d);
+    }
   }
+  for (const d of shortcutLauncherDirs()) pushDir(d);
   return dirs;
 }
 
@@ -83,8 +153,8 @@ function scannedLauncherDirs() {
     ['Games', 'Hypergryph Launcher'],
     ['Launchers', 'Hypergryph Launcher'],
   ];
-  for (const letter of ['C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K']) {
-    const root = letter + ':\\';
+  for (let code = 67; code <= 90; code += 1) {
+    const root = String.fromCharCode(code) + ':\\';
     try {
       if (!fs.statSync(root).isDirectory()) continue;
     } catch {

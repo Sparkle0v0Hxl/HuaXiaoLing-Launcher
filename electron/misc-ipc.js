@@ -9,6 +9,7 @@ const fs = require('node:fs');
 
 const { loadSecret, saveSecret } = require('./secret-store');
 const { createCancelSignal } = require('./cancel-signal');
+const elevation = require('./elevation');
 
 
 /**
@@ -575,13 +576,20 @@ function installMiscIpc(ctx) {
           return { path: latest.path, text };
         };
         const stageDebug = await findLatestStageDebug();
-        let launchLog = '';
-        try {
-          const raw = await fsp.readFile(path.join(app.getPath('userData'), 'launch.log'), 'utf8');
-          launchLog = raw.length > 6000 ? raw.slice(-6000) : raw;
-        } catch {
-          /* 没记录过就没有这个文件 */
-        }
+        const readTailLines = async (fileName, maxLines = 200, maxChars = 12000) => {
+          try {
+            const raw = await fsp.readFile(path.join(app.getPath('userData'), fileName), 'utf8');
+            const lines = raw.split(/\r?\n/);
+            const tail = lines.slice(-maxLines).join('\n');
+            return tail.length > maxChars ? tail.slice(-maxChars) : tail;
+          } catch {
+            return '';
+          }
+        };
+        const launchLog = await readTailLines('launch.log', 200, 12000);
+        const crashTail = await readTailLines('crash.log', 200, 12000);
+        const selfHealJson = await readTailLines('self-heal.json', 200, 8000);
+        const gachaExpiredSigs = await readTailLines('gacha-expired-sigs.json', 200, 6000);
 
         const cfg = storeRef()?.data?.settings || {};
         const updateSourceModeText = {
@@ -614,12 +622,17 @@ function installMiscIpc(ctx) {
             : '（还没检查过）',
           游戏数量: String((storeRef()?.data?.games || []).length),
         };
+        const noSandboxFlagPath = path.join(app.getPath('userData'), 'no-sandbox.flag');
         const env = {
           版本: APP_VERSION,
           Electron: process.versions.electron || '',
           Chrome: process.versions.chrome || '',
           Node: process.versions.node || '',
           系统: `${os.type()} ${os.release()} ${process.arch}`,
+          管理员权限: elevation.isElevated() ? '是（Elevated）' : '否（普通权限）',
+          沙盒回退标记: fs.existsSync(noSandboxFlagPath) ? '已启用（no-sandbox.flag）' : '无',
+          兼容层: process.env.__COMPAT_LAYER || '无',
+          命令行参数: process.argv.slice(1).join(' ') || '无',
           安装目录: path.dirname(process.execPath),
           数据目录: app.getPath('userData'),
         };
@@ -635,8 +648,10 @@ function installMiscIpc(ctx) {
           logs: [
             { title: '覆盖安装日志 update-log.txt', text: await readLog('update-log.txt') },
             { title: '自愈日志 self-heal.log', text: await readLog('self-heal.log', 6000) },
-            { title: '崩溃日志 crash.log（尾部）', text: crashLog },
-            { title: '启动/运行日志 launch.log（尾部 6000 字）', text: launchLog },
+            { title: '自愈状态 self-heal.json', text: selfHealJson },
+            { title: '抽卡过期缓存签名 gacha-expired-sigs.json', text: gachaExpiredSigs },
+            { title: '崩溃日志 crash.log（最近 200 行）', text: crashTail || crashLog },
+            { title: '启动/运行日志 launch.log（最近 200 行）', text: launchLog },
             ...(stageDebug
               ? [{ title: `最近一次解压诊断 stage-debug.json：${stageDebug.path}`, text: stageDebug.text }]
               : []),
@@ -734,7 +749,8 @@ function installMiscIpc(ctx) {
 
     ipcMain.handle('news:list', async () => {
       try {
-        const file = path.join(ROOT, 'src', 'data', 'news.json');
+        const esmFile = path.join(ROOT, 'src-esm', 'data', 'news.json');
+        const file = fs.existsSync(esmFile) ? esmFile : path.join(ROOT, 'src', 'data', 'news.json');
         return JSON.parse(await fsp.readFile(file, 'utf8'));
       } catch {
         return [];

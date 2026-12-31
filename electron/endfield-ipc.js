@@ -21,17 +21,25 @@ const gameHeat = require('./game-heat');
  * 所以这里不苛求文件名：收到什么就顺着它的位置找。
  */
 function resolveOfficialGamesExe(picked) {
-  const raw = String(picked || '').trim();
+  let raw = String(picked || '').trim();
   if (!raw) return { ok: false, reason: '没有选中任何文件' };
+  if (/\.lnk$/i.test(raw)) {
+    try {
+      const { shell } = require('electron');
+      const info = shell && typeof shell.readShortcutLink === 'function' ? shell.readShortcutLink(raw) : null;
+      if (info && info.target) raw = String(info.target).trim();
+    } catch { /* ignore */ }
+  }
   const abs = path.resolve(raw);
   if (!fs.existsSync(abs)) return { ok: false, reason: `这个文件不存在：${abs}` };
 
-  // 选中的就是 Games.exe
-  if (/^Games\.exe$/i.test(path.basename(abs))) return { ok: true, exe: abs };
-
-  // 从选中位置往上三级，逐层往下找 Games.exe
+  // 如果选中的就是版本号子目录里的 Games.exe，仍检查同根是否有更新的版本目录
   const bases = [];
-  let cur = path.dirname(abs);
+  let cur = fs.statSync(abs).isDirectory() ? abs : path.dirname(abs);
+  if (/^\d+(?:\.\d+)+$/.test(path.basename(cur))) {
+    const parent = path.dirname(cur);
+    if (parent && parent !== cur) bases.push(parent);
+  }
   for (let i = 0; i < 3; i += 1) {
     if (!cur) break;
     if (!bases.includes(cur)) bases.push(cur);
@@ -39,21 +47,41 @@ function resolveOfficialGamesExe(picked) {
     if (up === cur) break;
     cur = up;
   }
+
+  const versionRank = (name) => {
+    const m = /^(\d+(?:\.\d+)*)$/.exec(String(name || '').trim());
+    return m ? m[1].split('.').map(Number) : null;
+  };
   for (const base of bases) {
     const queue = [{ dir: base, depth: 0 }];
     while (queue.length) {
       const node = queue.shift();
       let entries = [];
       try { entries = fs.readdirSync(node.dir, { withFileTypes: true }); } catch { continue; }
-      for (const entry of entries) {
-        if (!entry.isDirectory()) {
-          if (/^Games\.exe$/i.test(entry.name)) return { ok: true, exe: path.join(node.dir, entry.name) };
-          continue;
+      const fileHit = entries.find((entry) => !entry.isDirectory() && /^Games\.exe$/i.test(entry.name));
+      if (fileHit) return { ok: true, exe: path.join(node.dir, fileHit.name) };
+      if (node.depth >= 2) continue;
+      const subDirs = entries.filter((entry) => entry.isDirectory()).sort((a, b) => {
+        const va = versionRank(a.name);
+        const vb = versionRank(b.name);
+        if (va && vb) {
+          const len = Math.max(va.length, vb.length);
+          for (let i = 0; i < len; i += 1) {
+            const diff = (vb[i] || 0) - (va[i] || 0);
+            if (diff !== 0) return diff;
+          }
+          return 0;
         }
-        if (node.depth < 2) queue.push({ dir: path.join(node.dir, entry.name), depth: node.depth + 1 });
+        if (va) return -1;
+        if (vb) return 1;
+        return a.name.localeCompare(b.name);
+      });
+      for (const entry of subDirs) {
+        queue.push({ dir: path.join(node.dir, entry.name), depth: node.depth + 1 });
       }
     }
   }
+  if (/^Games\.exe$/i.test(path.basename(abs))) return { ok: true, exe: abs };
 
   // 兜底：走一遍自动发现
   try {
@@ -62,7 +90,7 @@ function resolveOfficialGamesExe(picked) {
   } catch { /* 忽略 */ }
   return {
     ok: false,
-    reason: `没在这个位置找到 Games.exe：${abs}。请选鹰角官方启动器安装目录里的 Games.exe（通常在某个版本号子目录下），或直接选启动器根目录也行。`,
+    reason: `没在这个位置找到 Games.exe：${abs}。请选鹰角官方启动器桌面快捷方式、安装目录里的 Launcher.exe 或版本目录里的 Games.exe。`,
   };
 }
 

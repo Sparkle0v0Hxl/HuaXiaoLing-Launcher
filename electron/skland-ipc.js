@@ -1,9 +1,12 @@
 'use strict';
 
+const fs = require('node:fs');
+const path = require('node:path');
 const {
   ipcMain,
   session,
   BrowserWindow,
+  app,
 } = require('electron');
 const { loadSecret, saveSecret } = require('./secret-store');
 
@@ -173,40 +176,51 @@ function installSklandIpc(ctx) {
    */
   async function sklandStorageCandidates(webContents) {
     try {
-      const pairs = await webContents.executeJavaScript(
-        `(() => {
+      const list = await webContents.executeJavaScript(
+        `(async () => {
           const out = [];
-          try {
-            for (let i = 0; i < localStorage.length; i += 1) {
-              const key = localStorage.key(i);
-              out.push([key, String(localStorage.getItem(key) || '').slice(0, 4096)]);
-            }
-          } catch (error) {
-            /* 跨域或页面未就绪，忽略 */
+          const push = (v) => {
+            const s = String(v || '').trim();
+            if (s.length >= 16 && s.length <= 4096 && !/^\\d+$/.test(s) && !out.includes(s)) out.push(s);
+          };
+          for (const endpoint of ['https://web-api.skland.com/account/info/hg', 'https://web-api.hypergryph.com/account/info/hg']) {
+            try {
+              const r = await fetch(endpoint, { credentials: 'include' });
+              if (r && r.ok) {
+                const txt = (await r.text()).trim();
+                if (txt.startsWith('{')) {
+                  const j = JSON.parse(txt);
+                  push(j?.data?.content || j?.content || j?.data?.token || j?.token);
+                } else if (txt && !txt.startsWith('<')) {
+                  push(txt);
+                }
+              }
+            } catch {}
           }
-          return out;
+          for (const st of [window.localStorage, window.sessionStorage]) {
+            try {
+              for (let i = 0; i < st.length; i += 1) {
+                const key = st.key(i);
+                const value = String(st.getItem(key) || '').slice(0, 4096);
+                if (/token|account|hg_|cred|skland/i.test(String(key || ''))) push(value);
+                if (value && value.trim().startsWith('{')) {
+                  try {
+                    const parsed = JSON.parse(value);
+                    for (const field of ['content', 'token', 'access_token', 'accountToken', 'account_token', 'hgToken', 'SK_OAUTH_CRED_KEY']) {
+                      push(parsed?.[field]);
+                      push(parsed?.data?.[field]);
+                    }
+                  } catch {}
+                }
+              }
+            } catch {}
+          }
+          return out.slice(0, 10);
         })()`,
         true
       );
-      if (!Array.isArray(pairs)) return [];
-      const list = [];
-      for (const [key, value] of pairs) {
-        if (looksLikeToken(value)) list.push(value);
-        /* 值是 JSON 时把里面的 token 字段也挖出来 */
-        if (value && value.trim().startsWith('{')) {
-          try {
-            const parsed = JSON.parse(value);
-            for (const field of ['token', 'access_token', 'accountToken', 'account_token', 'hgToken']) {
-              const found = parsed?.[field];
-              if (looksLikeToken(found)) list.push(String(found));
-            }
-          } catch {
-            /* 不是合法 JSON */
-          }
-        }
-        void key;
-      }
-      return list.slice(0, 6);
+      if (!Array.isArray(list)) return [];
+      return list.filter((v) => looksLikeToken(v)).slice(0, 10);
     } catch {
       return [];
     }
@@ -254,22 +268,63 @@ function installSklandIpc(ctx) {
     return account;
   }
 
+  function readHypergryphAccountTokens() {
+    try {
+      const dir = (typeof ctx.userData === 'function' ? ctx.userData() : '') || (app && typeof app.getPath === 'function' ? app.getPath('userData') : '');
+      if (!dir) return [];
+      const file = path.join(dir, 'hypergryph-accounts.json');
+      if (!fs.existsSync(file)) return [];
+      const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+      const list = Array.isArray(raw && raw.accounts) ? raw.accounts : [];
+      const activeId = String((raw && raw.activeId) || '');
+      const sorted = list.slice().sort((a, b) => {
+        const aAct = String(a && a.id) === activeId ? 1 : 0;
+        const bAct = String(b && b.id) === activeId ? 1 : 0;
+        return bAct - aAct;
+      });
+      const out = [];
+      for (const item of sorted) {
+        const tok = String((item && item.token) || '').trim();
+        if (tok && looksLikeToken(tok) && !out.includes(tok)) out.push(tok);
+      }
+      return out;
+    } catch {
+      return [];
+    }
+  }
+
+  async function adoptSklandToken(rawToken) {
+    const token = String(rawToken || '').trim();
+    if (!token || !looksLikeToken(token)) return null;
+    const cred = await skland.loginByToken(token);
+    return await sklandSaveAccount({ cred, accountToken: token });
+  }
+
   /**
-   * 顺手接管「鹰角通行证」那张卡已经登录的状态。
-   *
-   * 工具页上的「鹰角通行证」登录窗口跑在 persist:passport-hypergryph 分区里，
-   * 森空岛这边跑在 persist:skland，两者 cookie 不共享。但登录成功后种下的是
-   * 同一枚账号 token —— 用户先在通行证那边登过、再来点森空岛，不该再让他登一遍。
+   * 统一从本机已登录的鹰角来源接管森空岛凭据：
+   *   1) 账号中心已保存的 hypergryph-accounts.json（最可靠，直接复用 token）；
+   *   2) persist:hypergryph / persist:passport-hypergryph / persist:skland 三个会话分区的 cookie。
    */
   async function sklandAdoptPassportSession() {
-    try {
-      const ses = session.fromPartition('persist:passport-hypergryph');
-      const candidates = sklandTokenCandidates(await ses.cookies.get({}));
-      if (!candidates.length) return null;
-      return await sklandCredFromCandidates(candidates);
-    } catch {
-      return null;
+    const savedTokens = readHypergryphAccountTokens();
+    if (savedTokens.length) {
+      try {
+        return await sklandCredFromCandidates(savedTokens);
+      } catch {
+        /* 继续尝试 cookie 分区 */
+      }
     }
+    for (const partition of ['persist:hypergryph', 'persist:passport-hypergryph', 'persist:skland']) {
+      try {
+        const ses = session.fromPartition(partition);
+        const candidates = sklandTokenCandidates(await ses.cookies.get({}));
+        if (!candidates.length) continue;
+        return await sklandCredFromCandidates(candidates);
+      } catch {
+        /* 换下一个分区 */
+      }
+    }
+    return null;
   }
 
   /**
@@ -535,27 +590,24 @@ function installSklandIpc(ctx) {
        *    打十几次接口，容易把这个账号试进风控；失败一次后补一轮 localStorage
        *    （森空岛网页版也可能把 token 存那儿），补完仍失败就等 cookie 变化。
        */
-      let lastProbeKey = '';
-      let needStorageFallback = false;
+      const triedTokens = new Set();
+      let polling = false;
       const probe = async () => {
-        if (settled || !loginWindow || loginWindow.isDestroyed()) return;
+        if (settled || polling || !loginWindow || loginWindow.isDestroyed()) return;
+        polling = true;
         try {
           const all = await ses.cookies.get({});
           const fromCookie = sklandTokenCandidates(all);
-          const key = fromCookie.join('|');
-          if (key && key === lastProbeKey && !needStorageFallback) return;
-          lastProbeKey = key;
-          const candidates = fromCookie.slice();
-          if (needStorageFallback) {
-            needStorageFallback = false;
-            candidates.push(...(await sklandStorageCandidates(loginWindow.webContents)));
-          }
-          if (!candidates.length) return;
-          const account = await sklandSaveAccount(await sklandCredFromCandidates(candidates));
+          const fromPage = await sklandStorageCandidates(loginWindow.webContents);
+          const fresh = [...fromPage, ...fromCookie].filter((c) => c && !triedTokens.has(c));
+          if (!fresh.length) return;
+          for (const c of fresh) triedTokens.add(c);
+          const account = await sklandSaveAccount(await sklandCredFromCandidates(fresh));
           finish({ ok: true, account: publicSklandAccount(account) });
         } catch {
-          /* 还没登好 / 网络抖动：允许补一次 localStorage，再失败就等 cookie 变化 */
-          needStorageFallback = true;
+          /* 还没登好 / 网络抖动：下一轮继续探测新产生的 token */
+        } finally {
+          polling = false;
         }
       };
       poll = setInterval(probe, 1500);
@@ -580,26 +632,45 @@ function installSklandIpc(ctx) {
     }
   });
 
+  let autoAdoptLastAt = 0;
   ipcMain.handle('skland:status', async (_event, input = {}) => {
-    const store = await readSklandStore();
-    const active = pickSklandAccount(store, input.accountId);
-    /*
-     * 这里不主动联网：状态查询在页面每次重绘时都会调，
-     * 真去换 cred 会让打开工具页要多等两秒。失效会在读数据时被发现。
-     *
-     * 但要顺带看一眼分区里有没有残留的 cookie —— 有的话说明「用户在这个窗口里
-     * 登录过、只是账号还没被接管」，界面就能提示「点一次登录即可」，而不是干巴巴
-     * 写着「未登录」。读 cookie 是内存操作，不发网络请求。
-     */
+    let store = await readSklandStore();
+    let active = pickSklandAccount(store, input.accountId);
+
+    // 若森空岛尚未保存账号，但用户在账号中心已登过鹰角账号或分区里有登录态，自动无缝接管（30s 节流防刷接口）
+    if (!active && Date.now() - autoAdoptLastAt > 30_000) {
+      autoAdoptLastAt = Date.now();
+      const adopted = await sklandAdoptPassportSession().catch(() => null);
+      if (adopted) {
+        await sklandSaveAccount(adopted).catch(() => null);
+        store = await readSklandStore();
+        active = pickSklandAccount(store, input.accountId);
+      }
+    } else if (active && Date.now() - autoAdoptLastAt > 30_000) {
+      // 如果账号中心切了/新加了一个不在 skland-store 里的鹰角账号，也顺手同步进来
+      const savedTokens = readHypergryphAccountTokens();
+      const primaryToken = savedTokens[0] || '';
+      if (primaryToken && !store.accounts.some((a) => a.accountToken === primaryToken)) {
+        autoAdoptLastAt = Date.now();
+        await adoptSklandToken(primaryToken).catch(() => null);
+        store = await readSklandStore();
+        active = pickSklandAccount(store, input.accountId);
+      }
+    }
+
     let hasCookies = false;
     if (!active) {
-      for (const partition of ['persist:skland', 'persist:passport-hypergryph']) {
-        if (hasCookies) break;
-        try {
-          const pieces = await session.fromPartition(partition).cookies.get({});
-          hasCookies = sklandTokenCandidates(pieces).length > 0;
-        } catch {
-          /* 分区还没建，视作没有 */
+      if (readHypergryphAccountTokens().length) {
+        hasCookies = true;
+      } else {
+        for (const partition of ['persist:skland', 'persist:hypergryph', 'persist:passport-hypergryph']) {
+          if (hasCookies) break;
+          try {
+            const pieces = await session.fromPartition(partition).cookies.get({});
+            hasCookies = sklandTokenCandidates(pieces).length > 0;
+          } catch {
+            /* 分区还没建，视作没有 */
+          }
         }
       }
     }
@@ -672,10 +743,18 @@ function installSklandIpc(ctx) {
     return { ok: true, accounts: store.accounts.map(publicSklandAccount), activeId: store.activeId };
   });
 
-  ipcMain.handle('skland:note', async (_event, input = {}) => {
-    const store = await readSklandStore();
-    const account = pickSklandAccount(store, input.accountId);
-    if (!account) return { ok: false, error: '还没有登录森空岛', needLogin: true };
+  async function fetchEndfieldCard(input = {}) {
+    let store = await readSklandStore();
+    let account = pickSklandAccount(store, input.accountId);
+    if (!account) {
+      const adopted = await sklandAdoptPassportSession().catch(() => null);
+      if (adopted) {
+        await sklandSaveAccount(adopted).catch(() => null);
+        store = await readSklandStore();
+        account = pickSklandAccount(store, input.accountId);
+      }
+    }
+    if (!account) return { ok: false, error: '还没有登录鹰角/森空岛账号', needLogin: true };
     const role = await resolveEndfieldRole(account, input.roleId);
     await writeSklandStore(store).catch(() => {});
     if (!role) return { ok: false, error: '这个鹰角账号下没有终末地角色，请先在游戏里创建角色' };
@@ -686,8 +765,10 @@ function installSklandIpc(ctx) {
         serverId: role.serverId,
       })
     );
-    return { ...result, role };
-  });
+    return { ...result, role, accountId: account.id };
+  }
+
+  ipcMain.handle('skland:note', async (_event, input = {}) => fetchEndfieldCard(input));
 
   ipcMain.handle('skland:record', async (_event, input = {}) => {
     const store = await readSklandStore();
@@ -719,6 +800,11 @@ function installSklandIpc(ctx) {
     );
     return { ...result, role };
   });
+
+  return {
+    adoptToken: adoptSklandToken,
+    fetchEndfieldCard,
+  };
 }
 
 module.exports = { installSklandIpc };

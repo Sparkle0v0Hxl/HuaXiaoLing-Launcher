@@ -797,8 +797,8 @@ async function downloadHttp({ url, dest, expectedSize, report, sourceStartIndex 
     try {
       return await downloadOne({ url: source, dest, expectedSize, report });
     } catch (error) {
-      // 4xx 是地址本身有问题，换线路也没用
-      if (error && error.retryable === false) throw error;
+      // 只有官方直连地址返回 4xx 才说明发布物本身不存在；免费代理镜像经常 403/404，必须继续尝试下一条线路
+      if (error && error.retryable === false && source === official) throw error;
       lastError = error;
       console.warn(`[update] 这条线路下载失败，换下一条：${source} — ${error && error.message}`);
     }
@@ -1825,6 +1825,7 @@ function buildApplyMeta(staged) {
   }
   return {
     action: staged.action || 'update',
+    mainPid: process.pid,
     fromVersion: String(staged.fromVersion || ''),
     targetVersion: String(staged.version || staged.backupMeta?.fromVersion || ''),
     target: staged.target,

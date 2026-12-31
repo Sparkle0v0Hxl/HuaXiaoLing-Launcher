@@ -190,11 +190,10 @@ async function pullSegment({ id, start, end, url, fd, fetchImpl, headers, counte
     if (state.aborted) throw state.aborted;
     let response;
     try {
-      // 连接阶段单独设超时：被墙黑洞的 IP 常常连得上但不回数据，
-      // 没有这个超时就会一直挂在 fetch 里，进度条一动不动
+      // 连接阶段单独设超时并透传外部取消信号，避免取消下载后仍傻等 15 秒连接超时
       response = await fetchImpl(url, {
         headers: { ...headers, range: `bytes=${pos}-${end}` },
-        signal: withTimeout(null, SEGMENT_CONNECT_TIMEOUT),
+        signal: withTimeout(state.signal || null, SEGMENT_CONNECT_TIMEOUT),
       });
     } catch (error) {
       if (state.aborted) throw state.aborted;
@@ -234,8 +233,13 @@ async function pullSegment({ id, start, end, url, fd, fetchImpl, headers, counte
             state.firstByteAt = Date.now();
             dbg('首字节到达 分段', id, value.length, 'B');
           }
-          fs.writeSync(fd, value, 0, value.length, pos);
-          pos += value.length;
+          const remain = end - pos + 1;
+          const writeLen = Math.min(value.length, remain);
+          if (writeLen > 0) {
+            fs.writeSync(fd, value, 0, writeLen, pos);
+            pos += writeLen;
+          }
+          if (pos > end) break;
           /*
            * 限速：16 条分段共享同一个全局配额，加起来不超过用户设的上限。
            *
@@ -362,7 +366,7 @@ async function multiDownload(options) {
   const chunk = Math.ceil(size / count);
   dbg('分段计划', count, '段，每段', chunk);
   const counters = new Array(count).fill(0);
-  const state = { aborted: null, active: new Set() };
+  const state = { aborted: null, active: new Set(), signal: signal || null };
 
   // 取消：掐断在途分段，pullSegment 里的 read() 会立刻结束，主流程走 abort 分支。
   const onAbort = () => {

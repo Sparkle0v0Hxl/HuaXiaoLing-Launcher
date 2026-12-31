@@ -89,6 +89,60 @@ const GAME_SOURCES = {
   arknights: [{ key: 'gebec', kind: 'gebec', path: '/ak' }],
 };
 
+const GAME_LABEL = {
+  genshin: '原神',
+  starrail: '星穹铁道',
+  zzz: '绝区零',
+  bh3: '崩坏3',
+  wutheringwaves: '鸣潮',
+  neverness: '异环',
+  endfield: '终末地',
+  arknights: '明日方舟',
+};
+
+/** 深渊 / 周期挑战模式识别：通知时单独标出模式名，不再笼统归为「活动」。 */
+const CHALLENGE_MODE_RULES = [
+  { label: '深境螺旋', pattern: /深境螺旋/ },
+  { label: '幻想真境剧诗', pattern: /幻想真境剧诗|剧诗/ },
+  { label: '幽境危战', pattern: /幽境危战/ },
+  { label: '混沌回忆', pattern: /混沌回忆/ },
+  { label: '忘却之庭', pattern: /忘却之庭/ },
+  { label: '虚构叙事', pattern: /虚构叙事/ },
+  { label: '末日幻影', pattern: /末日幻影/ },
+  { label: '异相仲裁', pattern: /异相仲裁/ },
+  { label: '式舆防卫战', pattern: /式舆防卫战|式舆/ },
+  { label: '危局强袭战', pattern: /危局强袭战|危局强袭/ },
+  { label: '超弦空间', pattern: /超弦空间/ },
+  { label: '记忆战场', pattern: /记忆战场/ },
+  { label: '往世乐土', pattern: /往世乐土/ },
+  { label: '逆境深塔', pattern: /逆境深塔|深塔/ },
+  { label: '冥歌海墟', pattern: /冥歌海墟|海墟/ },
+  { label: '千道门扉的异想', pattern: /千道门扉/ },
+  { label: '战争回响', pattern: /战争回响/ },
+  { label: '剿灭作战', pattern: /剿灭作战/ },
+  { label: '危机合约', pattern: /危机合约/ },
+  { label: '生息演算', pattern: /生息演算/ },
+  { label: '深渊', pattern: /深渊/ },
+];
+
+function detectChallengeMode(item) {
+  if (!item || item.kind === 'pool') return '';
+  const text = `${String(item.title || '')} ${String(item.subtitle || '')} ${String(item.tag || '')}`;
+  for (const rule of CHALLENGE_MODE_RULES) {
+    if (rule.pattern.test(text)) return rule.label;
+  }
+  return '';
+}
+
+/** 标题本身以模式名开头时去掉重复前缀（如「混沌回忆·创世之柱」→「创世之柱」）。 */
+function trimModePrefix(title, mode) {
+  const raw = String(title || '').trim();
+  if (!raw || !mode) return raw;
+  if (!raw.startsWith(mode)) return raw;
+  const rest = raw.slice(mode.length).replace(/^[·•：:\-\s—–|「『（(]+/, '').trim();
+  return rest || '';
+}
+
 const SOURCE_LABEL = {
   sra: 'StarRailAssistant 活动日历',
   gebec: 'Game Events Calendar',
@@ -1944,7 +1998,9 @@ function createGameEvents(options = {}) {
       for (const def of GAME_SOURCES[game]) {
         const s = box.sources[def.key];
         if (!s || !Array.isArray(s.items)) continue;
-        for (const it of s.items) all.push(it);
+        for (const it of s.items) {
+          if (it && typeof it === 'object') all.push(it.game ? it : { ...it, game });
+        }
       }
     }
     const dueAct = actLeads.length ? dueReminders(all.filter((it) => it && it.kind !== 'pool'), now, actLeads, state.seen) : [];
@@ -1952,18 +2008,55 @@ function createGameEvents(options = {}) {
     const due = dueAct.concat(duePool);
     if (!due.length) return { sent: 0 };
     const kindText = (d) => (d.item.kind === 'pool' ? '卡池' : '活动');
-    const lines = due.map((d) => `${kindText(d)}「${clip(d.item.title, 34)}」 ${formatCn(d.item.end)} 结束（剩 ${remainText(d.item.end - now)}）`);
+    const modeOf = (d) => detectChallengeMode(d.item);
+    const gameName = (d) => GAME_LABEL[d.item.game] || d.item.game || '';
+    const lines = due.map((d) => {
+      const g = gameName(d);
+      const mode = modeOf(d);
+      if (mode) {
+        const tag = g ? `[${g} · ${mode}] ` : `[${mode}] `;
+        const clean = trimModePrefix(d.item.title, mode);
+        const namePart = clean ? `「${clip(clean, 24)}」` : '本期';
+        return `${tag}${namePart} ${formatCn(d.item.end)} 结束（剩 ${remainText(d.item.end - now)}）`;
+      }
+      const prefix = g ? `[${g}] ` : '';
+      return `${prefix}${kindText(d)}「${clip(d.item.title, 28)}」 ${formatCn(d.item.end)} 结束（剩 ${remainText(d.item.end - now)}）`;
+    });
     let title;
     let body;
     if (due.length === 1) {
       const d = due[0];
-      title = `${kindText(d)}即将结束：${clip(d.item.title, 46)}`;
+      const g = gameName(d);
+      const mode = modeOf(d);
+      if (mode) {
+        const head = g ? `【${g} · ${mode}】` : `【${mode}】`;
+        const clean = trimModePrefix(d.item.title, mode);
+        title = clean ? `${head}即将结束：${clip(clean, 36)}` : `${head}本期即将结束`;
+      } else {
+        title = g
+          ? `【${g}】${kindText(d)}即将结束：${clip(d.item.title, 40)}`
+          : `${kindText(d)}即将结束：${clip(d.item.title, 46)}`;
+      }
       body = `剩余 ${remainText(d.item.end - now)} · 结束时间 ${formatCn(d.item.end)}`;
     } else {
       const hasPool = due.some((d) => d.item.kind === 'pool');
-      const hasAct = due.some((d) => d.item.kind !== 'pool');
-      const groupWord = hasPool && hasAct ? '活动 / 卡池' : (hasPool ? '卡池' : '活动');
-      title = `${due.length} 个${groupWord}即将结束`;
+      const hasMode = due.some((d) => Boolean(modeOf(d)));
+      const hasAct = due.some((d) => d.item.kind !== 'pool' && !modeOf(d));
+      const uniqueModes = [...new Set(due.map((d) => modeOf(d)).filter(Boolean))];
+      const parts = [];
+      if (hasAct) parts.push('活动');
+      if (hasPool) parts.push('卡池');
+      if (hasMode) parts.push(uniqueModes.length === 1 && !hasAct && !hasPool ? uniqueModes[0] : '周期挑战');
+      const groupWord = parts.join(' / ') || '活动';
+      const uniqueGames = [...new Set(due.map((d) => gameName(d)).filter(Boolean))];
+      if (uniqueGames.length === 1) {
+        title = `【${uniqueGames[0]}】${due.length} 个${groupWord}即将结束`;
+      } else if (uniqueGames.length > 1) {
+        const head = uniqueGames.slice(0, 3).join('、') + (uniqueGames.length > 3 ? '等' : '');
+        title = `${head} · ${due.length} 个${groupWord}即将结束`;
+      } else {
+        title = `${due.length} 个${groupWord}即将结束`;
+      }
       body = clip(lines.slice(0, 3).join('\n') + (lines.length > 3 ? `\n等共 ${lines.length} 项，打开启动器查看` : ''), 240);
     }
     let delivered = false;
@@ -1992,7 +2085,7 @@ function createGameEvents(options = {}) {
     const supported = notificationsSupported();
     let ok = false;
     try {
-      ok = !!notifyFn('活动提醒 · 测试通知', '通知能正常送达。活动或卡池快结束时，会像这样提醒你。', { test: true });
+      ok = !!notifyFn('【示例游戏】活动提醒 · 测试通知', '通知能正常送达。活动或卡池快结束时，会带上所属游戏名称提醒你。', { test: true });
     } catch (err) {
       ok = false;
     }

@@ -484,13 +484,82 @@ function installGachaIpc(ctx) {
           if (settled || polling || !akWindow || akWindow.isDestroyed()) return;
           polling = true;
           try {
+            let foundToken = '';
             const all = await ses.cookies.get({});
-            const picked = all.filter((item) => /hypergryph\.com$/i.test(String(item.domain || '').replace(/^\./, '')));
-            if (!picked.length) return;
-            const cookieStr = picked.map((item) => item.name + '=' + item.value).join('; ');
-            const token = await arknightsGacha.tokenFromCookies(cookieStr);
-            if (!token.ok) return;
-            const result = await arknightsGacha.bindAccount(app.getPath('userData'), { token: token.token });
+            const picked = all.filter((item) => /(hypergryph|skland|gryphline)\.com$/i.test(String(item.domain || '').replace(/^\./, '')));
+            if (picked.length) {
+              const cookieStr = picked.map((item) => item.name + '=' + item.value).join('; ');
+              const tokenRes = await arknightsGacha.tokenFromCookies(cookieStr);
+              if (tokenRes && tokenRes.ok && tokenRes.token) {
+                foundToken = String(tokenRes.token);
+              }
+            }
+            if (!foundToken && !akWindow.isDestroyed()) {
+              const pageCandidates = await akWindow.webContents.executeJavaScript(
+                `(async () => {
+                  const out = [];
+                  const push = (v) => {
+                    const s = String(v || '').trim();
+                    if (s.length >= 16 && s.length <= 4096 && !/^\\d+$/.test(s) && !out.includes(s)) out.push(s);
+                  };
+                  try {
+                    for (const endpoint of ['https://web-api.hypergryph.com/account/info/hg', 'https://web-api.skland.com/account/info/hg']) {
+                      try {
+                        const r = await fetch(endpoint, { credentials: 'include' });
+                        if (r && r.ok) {
+                          const txt = (await r.text()).trim();
+                          if (txt.startsWith('{')) {
+                            const j = JSON.parse(txt);
+                            push(j?.data?.content || j?.content || j?.data?.token || j?.token);
+                          } else if (txt && !txt.startsWith('<')) {
+                            push(txt);
+                          }
+                        }
+                      } catch {}
+                    }
+                  } catch {}
+                  for (const st of [window.localStorage, window.sessionStorage]) {
+                    try {
+                      for (let i = 0; i < st.length; i += 1) {
+                        const k = st.key(i);
+                        const v = String(st.getItem(k) || '');
+                        if (/token|account|hg_|cred/i.test(String(k || ''))) push(v);
+                        if (v.trim().startsWith('{')) {
+                          try {
+                            const p = JSON.parse(v);
+                            for (const f of ['content', 'token', 'access_token', 'accountToken', 'account_token', 'hgToken']) {
+                              push(p?.[f]);
+                              push(p?.data?.[f]);
+                            }
+                          } catch {}
+                        }
+                      }
+                    } catch {}
+                  }
+                  return out.slice(0, 8);
+                })()`,
+                true,
+              ).catch(() => []);
+              if (Array.isArray(pageCandidates)) {
+                for (const cand of pageCandidates) {
+                  try {
+                    const res = await arknightsGacha.bindAccount(app.getPath('userData'), { token: cand });
+                    if (res && res.ok) {
+                      if (typeof ctx.adoptSklandToken === 'function') {
+                        await ctx.adoptSklandToken(cand).catch(() => {});
+                      }
+                      finish({ ok: true, ...res });
+                      return;
+                    }
+                  } catch {}
+                }
+              }
+            }
+            if (!foundToken) return;
+            const result = await arknightsGacha.bindAccount(app.getPath('userData'), { token: foundToken });
+            if (result && result.ok !== false && typeof ctx.adoptSklandToken === 'function') {
+              await ctx.adoptSklandToken(foundToken).catch(() => {});
+            }
             finish(result && result.ok === false ? result : { ok: true, ...result });
           } catch (error) {
             /* 轮询里的异常不当作失败，等下一轮；超时才有最终结论 */

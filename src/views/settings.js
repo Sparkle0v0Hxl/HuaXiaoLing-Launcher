@@ -901,7 +901,6 @@ function settingsView() {
                     `<button class="${currentUiScale() === step ? 'active' : ''}" data-action="set-ui-scale" data-value="${step}">${step}%</button>`
                 ).join('')}
               </div>
-              <span class="volume-value" id="ui-scale-value">${currentUiScale()}%</span>
             </div>
           </div>
           <div class="setting-row">

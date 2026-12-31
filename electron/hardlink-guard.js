@@ -26,13 +26,20 @@ function psQuote(s) {
   return `'${String(s).replace(/'/g, "''")}'`;
 }
 
-/** 按可执行文件路径前缀查进程；返回 [{pid,name,exe}]。查询失败返回 []。 */
-function listProcessesFromRoot(root) {
-  const dir = norm(root);
-  if (!dir) return [];
-  const script = `$root=${psQuote(dir)};
+/** 一次快照查出匹配任意目录前缀的进程，避免多目录循环重复起 PowerShell 阻塞主进程。 */
+function listProcessesFromRoots(roots) {
+  const dirs = roots.map(norm).filter(Boolean);
+  if (!dirs.length) return [];
+  const listExpr = dirs.map((d) => psQuote(d)).join(',');
+  const script = `[Console]::OutputEncoding=[System.Text.Encoding]::UTF8;
+$roots=@(${listExpr});
 $list=@(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
-  $_.ExecutablePath -and ($_.ExecutablePath.ToLower().StartsWith($root))
+  if (-not $_.ExecutablePath) { return $false }
+  $ep=$_.ExecutablePath.ToLower();
+  foreach ($r in $roots) {
+    if ($ep -eq $r -or $ep.StartsWith($r + '\\')) { return $true }
+  }
+  return $false
 } | Select-Object ProcessId,Name,ExecutablePath);
 $list | ConvertTo-Json -Compress`;
   try {
@@ -76,22 +83,35 @@ const GENERIC_HELPER_NAMES = new Set([
   'dwm',
   'explorer',
   'audiodg',
+  'zfgamebrowser',
+  'uninst',
+  'uninstall',
+  'unins000',
+  'setup',
+  'dxsetup',
+  'vc_redist.x64',
+  'vc_redist.x86',
+  'launcher',
 ]);
 
-/** 兜底：拿根目录第一层的 exe 名字，用 tasklist 查同名进程。 */
-function listProcessesByNames(root) {
-  const dir = String(root || '');
-  let names = [];
-  try {
-    names = fs
-      .readdirSync(dir, { withFileTypes: true })
-      .filter((e) => e.isFile() && /\.exe$/i.test(e.name))
-      .map((e) => e.name.replace(/\.exe$/i, ''))
-      .filter((name) => !GENERIC_HELPER_NAMES.has(String(name).toLowerCase()));
-  } catch {
-    return [];
+/** 兜底：汇总多个根目录第一层的 exe 名字，只跑一次 tasklist 查同名进程。 */
+function listProcessesByNamesForRoots(roots) {
+  const nameSet = new Set();
+  for (const root of roots) {
+    const dir = String(root || '');
+    if (!dir) continue;
+    try {
+      const entries = fs.readdirSync(dir, { withFileTypes: true });
+      for (const e of entries) {
+        if (!e.isFile() || !/\.exe$/i.test(e.name)) continue;
+        const base = e.name.replace(/\.exe$/i, '').toLowerCase();
+        if (base && !GENERIC_HELPER_NAMES.has(base)) nameSet.add(base);
+      }
+    } catch {
+      /* 目录不存在或无权读取时跳过 */
+    }
   }
-  if (!names.length) return [];
+  if (!nameSet.size) return [];
   try {
     const out = execFileSync('tasklist', ['/FO', 'CSV', '/NH'], {
       encoding: 'utf8',
@@ -103,7 +123,7 @@ function listProcessesByNames(root) {
       const cols = line.split('","').map((x) => x.replace(/^"|"$/g, ''));
       const image = (cols[0] || '').replace(/\.exe$/i, '');
       if (!image) continue;
-      if (names.some((n) => n.toLowerCase() === image.toLowerCase())) {
+      if (nameSet.has(image.toLowerCase())) {
         hit.push({ pid: Number(cols[1]) || 0, name: image + '.exe', exe: '' });
       }
     }
@@ -113,14 +133,13 @@ function listProcessesByNames(root) {
   }
 }
 
-/** 找出从这些目录启动的进程（合并两种探测），按 pid 去重。 */
+/** 找出从这些目录启动的进程（单次快照合并两种探测），按 pid 去重。 */
 function findRunningProcesses(roots) {
-  const dirs = (Array.isArray(roots) ? roots : [roots]).filter(Boolean);
+  const dirs = [...new Set((Array.isArray(roots) ? roots : [roots]).filter(Boolean))];
+  if (!dirs.length) return [];
   const map = new Map();
-  for (const dir of dirs) {
-    for (const p of listProcessesFromRoot(dir)) map.set(p.pid, p);
-    for (const p of listProcessesByNames(dir)) if (!map.has(p.pid)) map.set(p.pid, p);
-  }
+  for (const p of listProcessesFromRoots(dirs)) map.set(p.pid, p);
+  for (const p of listProcessesByNamesForRoots(dirs)) if (!map.has(p.pid)) map.set(p.pid, p);
   return [...map.values()];
 }
 

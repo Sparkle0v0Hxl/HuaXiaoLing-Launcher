@@ -286,22 +286,29 @@ function installSettingsIpc(ctx) {
         } else if (key === 'endfieldAutoFailAt') {
           settings.endfieldAutoFailAt = Number(patch.endfieldAutoFailAt || 0);
         } else if (key === 'azurLauncherExe') {
-          // 只接受 launcher.exe 的绝对路径；空串表示恢复自动搜索
+          // 空串表示恢复自动搜索；非空时支持 Windows 反斜杠、快捷方式（.lnk）、启动器目录或版本子目录
           const raw = String(patch.azurLauncherExe || '').trim();
           if (!raw) {
             settings.azurLauncherExe = '';
-          } else if (/^[a-zA-Z]:[\/]/.test(raw) && /launcher\.exe$/i.test(raw)) {
-            settings.azurLauncherExe = raw;
+          } else {
+            let resolved = '';
+            try {
+              const azurLauncher = require('./azur-launcher');
+              if (typeof azurLauncher.resolveCustomLauncherExe === 'function') {
+                resolved = azurLauncher.resolveCustomLauncherExe(raw);
+              }
+            } catch { /* ignore */ }
+            if (resolved) {
+              settings.azurLauncherExe = resolved;
+            } else if (/^[a-zA-Z]:[\\/]/.test(raw) && /launcher\.exe$/i.test(raw)) {
+              settings.azurLauncherExe = raw;
+            }
           }
         } else if (/^silverLauncherExe(?:_(?:official|bilibili|global))?$/.test(key)) {
           /*
-           * 空串 = 恢复自动搜索。非空时校验：文件名对、真实存在、**渠道也对**。
-           *
-           * 官服和 B服 的主程序都叫 SilverPalaceLauncherCN.exe，光比文件名
-           * 根本分不出来 —— 用户完全可能把 B服 的 exe 填进官服那一栏，
-           * 之后每次启动都会用错渠道的启动器接管运行时。所以这里直接读 exe
-           * 版本资源里的 ProductName（三个渠道各不相同，互不为子串）来判渠道，
-           * 填错渠道就**不保存**，让界面上那条路径保持原样。
+           * 空串 = 恢复自动搜索。非空时交给 resolveCustomLauncherPath 智能解析：
+           * 支持快捷方式（.lnk）、启动器根目录、根目录 exe 或版本子目录 exe，
+           * 自动归位到最高版本的 SilverPalaceLauncher*.exe 并核对渠道 ProductName。
            */
           const raw = String(patch[key] || '').trim();
           if (!raw) {
@@ -309,24 +316,13 @@ function installSettingsIpc(ctx) {
           } else {
             const channelMatch = key.match(/_(official|bilibili|global)$/);
             const channel = channelMatch ? channelMatch[1] : 'official';
-            const expected = channel === 'global'
-              ? 'SilverPalaceLauncherGlobal.exe'
-              : 'SilverPalaceLauncherCN.exe';
-            if (
-              /^[a-zA-Z]:[\\/]/.test(raw) &&
-              path.basename(raw).toLowerCase() === expected.toLowerCase() &&
-              fs.existsSync(raw)
-            ) {
-              let actualChannel = '';
-              try {
-                actualChannel = require('./silver-official-host').channelOfExe(raw);
-              } catch {
-                actualChannel = '';
+            try {
+              const resolved = require('./silver-official-host').resolveCustomLauncherPath(channel, raw);
+              if (resolved && resolved.ok && resolved.exe) {
+                settings[key] = resolved.exe;
               }
-              // 认不出渠道（旧版 / 被改过）时放行，交给宿主侧再判一次
-              if (!actualChannel || actualChannel === channel) {
-                settings[key] = raw;
-              }
+            } catch {
+              /* 解析失败时保持原值不变 */
             }
           }
         } else if (key === 'nevernessUseOfficialLauncher') {

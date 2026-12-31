@@ -41,6 +41,14 @@ const NOTICE_CACHE_TTL = 5 * 60 * 1000;
 
 const noticeCache = new Map();
 
+function formatLocalDate(ms) {
+  const num = Number(ms);
+  if (!Number.isFinite(num) || num <= 0) return '';
+  const d = new Date(num);
+  if (Number.isNaN(d.getTime())) return '';
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
 function htmlText(value) {
   return String(value ?? '')
     .replace(/<br\s*\/?>/gi, ' ')
@@ -332,7 +340,7 @@ async function fetchKuroNotices() {
         items.push({
           title: String(entry.postTitle),
           link: `https://www.kurobbs.com/mc/post/${entry.postId}`,
-          date: entry.publishTime ? new Date(Number(entry.publishTime)).toISOString().slice(0, 10) : '',
+          date: entry.publishTime ? formatLocalDate(entry.publishTime) : '',
           type: typeNames[entry.eventType] || '公告',
           image: entry.coverUrl ? String(entry.coverUrl) : '',
         });
@@ -357,7 +365,7 @@ async function fetchKuroNotices() {
           items.push({
             title: String(entry.articleTitle),
             link: `https://wutheringwaves.kurogames.com/zh/main/news/detail/${entry.articleId}`,
-            date: entry.startTime ? new Date(Number(entry.startTime)).toISOString().slice(0, 10) : '',
+            date: entry.startTime ? formatLocalDate(entry.startTime) : '',
             type: typeNames[entry.articleType] || '公告',
             /* 这条源本来就没封面图：2026-11-12 实网核对，199 条里 suggestCover 非空的 0 条，
              * 只有 articleContent/articleDesc/articleId/articleTitle/articleType/createTime/
@@ -448,7 +456,7 @@ async function fetchAzurNotices() {
       title: String(row.title),
       link: `https://azurpromilia.manjuu.com/home/news/detail/${row.id}/`,
       // startTime 是毫秒时间戳；缺失时留空，前端会隐藏日期那一栏
-      date: row.startTime ? new Date(Number(row.startTime)).toISOString().slice(0, 10) : '',
+      date: row.startTime ? formatLocalDate(row.startTime) : '',
       type: typeLabels[String(row.type || '')] || '公告',
       // 列表接口给的是 356x200 横图，和别的游戏一样当封面用
       image: row.pcCoverImageUrl ? String(row.pcCoverImageUrl) : '',
@@ -541,7 +549,7 @@ async function fetchSilverNotices(channel, locale) {
       title: String(row.title),
       link: `${source.base}/${lang}/newsDetail?id=${row.id}`,
       /* publish_date 已经是 YYYY-MM-DD；show_time 是秒级时间戳，做兜底 */
-      date: row.publish_date || (row.show_time ? new Date(Number(row.show_time) * 1000).toISOString().slice(0, 10) : ''),
+      date: row.publish_date || (row.show_time ? formatLocalDate(Number(row.show_time) * 1000) : ''),
       type: typeLabels[String(row.category || '')] || '公告',
       image: row.cover ? String(row.cover) : (row.banner_img ? String(row.banner_img) : ''),
     });
@@ -594,7 +602,14 @@ async function fetchGameNotices(gameKey, force = false, options = {}) {
     items = [];
   }
   items = items.slice(0, 8);
-  noticeCache.set(cacheKey, { at: Date.now(), items });
+  if (items.length) {
+    noticeCache.set(cacheKey, { at: Date.now(), items });
+    return items;
+  }
+  /* 拉取失败或返回空列表时不写 5 分钟死缓存；若有上次非空旧缓存则先兜底展示 */
+  if (cached && Array.isArray(cached.items) && cached.items.length) {
+    return cached.items;
+  }
   return items;
 }
 

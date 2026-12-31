@@ -187,7 +187,7 @@ const fileIdCache = new Map();
 function primeFileIdsForDir(dirPath) {
   const dir = path.resolve(dirPath);
   try {
-    const script = `Get-ChildItem -LiteralPath '${dir.replace(/'/g, "''")}' -File -ErrorAction SilentlyContinue | ForEach-Object { $_.Name + '|' + $_.Length }`;
+    const script = `[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; Get-ChildItem -LiteralPath '${dir.replace(/'/g, "''")}' -File -ErrorAction SilentlyContinue | ForEach-Object { $_.Name + '|' + $_.Length }`;
     const out = execFileSync(powershellExe(), ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', script], {
       encoding: 'utf8',
       windowsHide: true,

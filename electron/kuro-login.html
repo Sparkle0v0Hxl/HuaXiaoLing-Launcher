@@ -1,0 +1,417 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>登录库街区（鸣潮）</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      font-family: "Microsoft YaHei", "PingFang SC", system-ui, -apple-system, sans-serif;
+      background: linear-gradient(145deg, #0f172a 0%, #16233b 52%, #1b2d45 100%);
+      color: #f1f5f9;
+      user-select: none;
+    }
+    .wrap {
+      min-height: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+    .card {
+      width: 100%;
+      max-width: 420px;
+      background: rgba(15, 23, 42, 0.88);
+      border: 1px solid rgba(148, 163, 184, 0.22);
+      border-radius: 18px;
+      padding: 24px 24px 20px;
+      box-shadow: 0 22px 48px rgba(0, 0, 0, 0.42);
+      backdrop-filter: blur(16px);
+    }
+    .head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 14px;
+    }
+    .head h1 {
+      margin: 0;
+      font-size: 19px;
+      font-weight: 700;
+      letter-spacing: 0.2px;
+    }
+    .badge {
+      font-size: 11px;
+      padding: 3px 9px;
+      border-radius: 999px;
+      background: rgba(79, 195, 217, 0.16);
+      color: #7dd3fc;
+      border: 1px solid rgba(79, 195, 217, 0.35);
+      font-weight: 600;
+    }
+    .sub {
+      margin: 0 0 16px;
+      font-size: 12.5px;
+      line-height: 1.55;
+      color: #94a3b8;
+    }
+    .tabs {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+      padding: 4px;
+      border-radius: 12px;
+      background: rgba(30, 41, 59, 0.8);
+      margin-bottom: 18px;
+    }
+    .tab {
+      border: 0;
+      border-radius: 9px;
+      padding: 8px 10px;
+      font-size: 13px;
+      font-weight: 600;
+      color: #94a3b8;
+      background: transparent;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .tab.is-on {
+      background: rgba(79, 195, 217, 0.22);
+      color: #e0f2fe;
+      box-shadow: inset 0 0 0 1px rgba(79, 195, 217, 0.36);
+    }
+    .pane { display: none; }
+    .pane.is-on { display: block; }
+    .field {
+      margin-bottom: 13px;
+    }
+    .field label {
+      display: block;
+      font-size: 12px;
+      color: #cbd5e1;
+      margin-bottom: 6px;
+      font-weight: 600;
+    }
+    .row {
+      display: flex;
+      gap: 8px;
+    }
+    input, textarea {
+      width: 100%;
+      border-radius: 10px;
+      border: 1px solid rgba(148, 163, 184, 0.26);
+      background: rgba(15, 23, 42, 0.72);
+      color: #f8fafc;
+      font-size: 13.5px;
+      padding: 10px 12px;
+      outline: none;
+      font-family: inherit;
+    }
+    input:focus, textarea:focus {
+      border-color: #4fc3d9;
+      box-shadow: 0 0 0 3px rgba(79, 195, 217, 0.18);
+    }
+    textarea {
+      min-height: 86px;
+      resize: vertical;
+      font-family: Consolas, monospace;
+      font-size: 12px;
+      line-height: 1.45;
+    }
+    .btn {
+      border: 0;
+      border-radius: 10px;
+      padding: 10px 14px;
+      font-size: 13.5px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s ease;
+      font-family: inherit;
+    }
+    .btn:disabled {
+      opacity: 0.48;
+      cursor: not-allowed;
+    }
+    .btn-code {
+      flex: 0 0 auto;
+      min-width: 112px;
+      background: rgba(51, 65, 85, 0.9);
+      color: #e2e8f0;
+      border: 1px solid rgba(148, 163, 184, 0.28);
+      font-size: 12.5px;
+    }
+    .btn-code:hover:not(:disabled) {
+      background: rgba(71, 85, 105, 0.95);
+    }
+    .btn-primary {
+      width: 100%;
+      margin-top: 4px;
+      background: linear-gradient(135deg, #38bdf8, #2dd4bf);
+      color: #082f49;
+      font-weight: 700;
+    }
+    .btn-primary:hover:not(:disabled) {
+      filter: brightness(1.06);
+    }
+    .msg {
+      min-height: 20px;
+      margin-top: 12px;
+      font-size: 12.5px;
+      line-height: 1.45;
+      color: #94a3b8;
+    }
+    .msg.is-err { color: #fda4af; }
+    .msg.is-ok { color: #6ee7b7; }
+    .tip {
+      margin-top: 14px;
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: rgba(30, 41, 59, 0.65);
+      border: 1px solid rgba(148, 163, 184, 0.16);
+      font-size: 11.8px;
+      line-height: 1.55;
+      color: #94a3b8;
+    }
+    .tip b { color: #e2e8f0; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card">
+      <div class="head">
+        <h1>登录库街区</h1>
+        <span class="badge">鸣潮工具箱</span>
+      </div>
+      <p class="sub">获取完整库街区工具箱权限，用于实时读取结晶波片、逆境深塔、冥歌海墟、共鸣者面板、声骸与每日签到。</p>
+
+      <div class="tabs">
+        <button type="button" class="tab is-on" data-tab="sms">手机验证码登录</button>
+        <button type="button" class="tab" data-tab="token">粘贴 Token 登录</button>
+      </div>
+
+      <div class="pane is-on" id="pane-sms">
+        <div class="field">
+          <label for="mobile">手机号（库街区注册账号）</label>
+          <input id="mobile" type="tel" maxlength="11" placeholder="请输入 11 位手机号" autocomplete="off" />
+        </div>
+        <div class="field">
+          <label for="code">短信验证码</label>
+          <div class="row">
+            <input id="code" type="text" maxlength="6" placeholder="6 位验证码" autocomplete="off" />
+            <button type="button" class="btn btn-code" id="btn-send" disabled>加载验证中…</button>
+          </div>
+        </div>
+        <button type="button" class="btn btn-primary" id="btn-sms-login" disabled>登录库街区</button>
+      </div>
+
+      <div class="pane" id="pane-token">
+        <div class="field">
+          <label for="token-input">库街区 App Token（eyJ 开头的 JWT）</label>
+          <textarea id="token-input" placeholder="粘贴从库街区 App 获取的 token 字符串…"></textarea>
+        </div>
+        <div class="field">
+          <label for="did-input">设备 ID（devCode / did，可留空自动生成）</label>
+          <input id="did-input" type="text" placeholder="选填，留空将自动生成标准设备号" autocomplete="off" />
+        </div>
+        <button type="button" class="btn btn-primary" id="btn-token-login">校验并登录</button>
+      </div>
+
+      <div class="msg" id="msg"></div>
+
+      <div class="tip">
+        <b>安全说明：</b>凭证仅通过系统加密存储在您的本机，不会上传到任何第三方服务器。<br />
+        点「获取验证码」后会弹出库洛官方人机验证框，请手动完成验证以接收短信。
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      var CAPTCHA_ID = 'ec4aa4174277d822d73f2442a165a2cd';
+      var mobileEl = document.getElementById('mobile');
+      var codeEl = document.getElementById('code');
+      var sendBtn = document.getElementById('btn-send');
+      var smsLoginBtn = document.getElementById('btn-sms-login');
+      var tokenEl = document.getElementById('token-input');
+      var didEl = document.getElementById('did-input');
+      var tokenLoginBtn = document.getElementById('btn-token-login');
+      var msgEl = document.getElementById('msg');
+
+      var geetestReady = false;
+      var captchaObj = null;
+      var countdown = 0;
+      var timer = null;
+
+      window.__kuroLoginDiag = { geetestReady: false };
+
+      function setMsg(text, kind) {
+        msgEl.textContent = text || '';
+        msgEl.className = 'msg' + (kind === 'err' ? ' is-err' : kind === 'ok' ? ' is-ok' : '');
+      }
+
+      function syncSmsBtns() {
+        var mOk = /^1[3-9]\d{9}$/.test(mobileEl.value.trim());
+        var cOk = /^\d{4,8}$/.test(codeEl.value.trim());
+        sendBtn.disabled = !geetestReady || !mOk || countdown > 0;
+        smsLoginBtn.disabled = !mOk || !cOk;
+      }
+
+      document.querySelectorAll('.tab').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          var t = btn.getAttribute('data-tab');
+          document.querySelectorAll('.tab').forEach(function (b) { b.classList.toggle('is-on', b === btn); });
+          document.getElementById('pane-sms').classList.toggle('is-on', t === 'sms');
+          document.getElementById('pane-token').classList.toggle('is-on', t === 'token');
+          setMsg('');
+        });
+      });
+
+      mobileEl.addEventListener('input', syncSmsBtns);
+      codeEl.addEventListener('input', syncSmsBtns);
+
+      function startCountdown() {
+        countdown = 60;
+        sendBtn.textContent = countdown + 's 后重发';
+        syncSmsBtns();
+        if (timer) clearInterval(timer);
+        timer = setInterval(function () {
+          countdown -= 1;
+          if (countdown <= 0) {
+            clearInterval(timer);
+            timer = null;
+            sendBtn.textContent = '获取验证码';
+            syncSmsBtns();
+          } else {
+            sendBtn.textContent = countdown + 's 后重发';
+          }
+        }, 1000);
+      }
+
+      function loadGt4() {
+        var srcs = [
+          'https://static.geetest.com/v4/gt4.js',
+          'https://static.geevisit.com/v4/gt4.js'
+        ];
+        var idx = 0;
+        function next() {
+          if (window.initGeetest4) { initCaptcha(); return; }
+          if (idx >= srcs.length) {
+            sendBtn.textContent = '验证服务不可用';
+            setMsg('无法加载极验验证组件，请检查网络或切换到「粘贴 Token 登录」', 'err');
+            return;
+          }
+          var s = document.createElement('script');
+          s.src = srcs[idx++];
+          s.onload = function () {
+            if (window.initGeetest4) initCaptcha();
+            else next();
+          };
+          s.onerror = next;
+          document.head.appendChild(s);
+        }
+        next();
+      }
+
+      function initCaptcha() {
+        window.initGeetest4({ captchaId: CAPTCHA_ID, product: 'bind' }, function (captcha) {
+          captchaObj = captcha;
+          captcha.onReady(function () {
+            geetestReady = true;
+            window.__kuroLoginDiag.geetestReady = true;
+            sendBtn.textContent = '获取验证码';
+            syncSmsBtns();
+          });
+          captcha.onSuccess(function () {
+            var validate = captcha.getValidate();
+            if (!validate) {
+              setMsg('请先完成人机验证', 'err');
+              return;
+            }
+            validate.captcha_id = CAPTCHA_ID;
+            setMsg('正在发送短信验证码…');
+            window.kuroLogin.sendSms({
+              mobile: mobileEl.value.trim(),
+              geeTestData: JSON.stringify(validate),
+            }).then(function (res) {
+              if (res && res.ok) {
+                setMsg(res.message || '验证码已发送，请查收短信', 'ok');
+                startCountdown();
+                codeEl.focus();
+              } else {
+                setMsg((res && res.error) || '发送验证码失败', 'err');
+              }
+            }).catch(function (err) {
+              setMsg('发送验证码异常：' + String((err && err.message) || err), 'err');
+            });
+          });
+          captcha.onError(function () {
+            setMsg('验证组件出错，请重试或切换到「粘贴 Token 登录」', 'err');
+          });
+        });
+      }
+
+      sendBtn.addEventListener('click', function () {
+        if (!captchaObj || sendBtn.disabled) return;
+        setMsg('请完成弹出的人机验证…');
+        captchaObj.showBox();
+      });
+
+      smsLoginBtn.addEventListener('click', function () {
+        if (smsLoginBtn.disabled) return;
+        smsLoginBtn.disabled = true;
+        smsLoginBtn.textContent = '正在登录…';
+        setMsg('正在校验验证码并同步鸣潮角色…');
+        window.kuroLogin.submitSms({
+          mobile: mobileEl.value.trim(),
+          code: codeEl.value.trim(),
+        }).then(function (res) {
+          if (res && res.ok) {
+            setMsg('登录成功！正在返回启动器…', 'ok');
+          } else {
+            setMsg((res && res.error) || '登录失败，请检查验证码', 'err');
+            smsLoginBtn.textContent = '登录库街区';
+            syncSmsBtns();
+          }
+        }).catch(function (err) {
+          setMsg('登录异常：' + String((err && err.message) || err), 'err');
+          smsLoginBtn.textContent = '登录库街区';
+          syncSmsBtns();
+        });
+      });
+
+      tokenLoginBtn.addEventListener('click', function () {
+        var tk = tokenEl.value.trim();
+        if (!tk) {
+          setMsg('请先粘贴库街区 Token', 'err');
+          return;
+        }
+        tokenLoginBtn.disabled = true;
+        tokenLoginBtn.textContent = '正在校验…';
+        setMsg('正在校验 Token 并同步鸣潮角色…');
+        window.kuroLogin.submitToken({
+          token: tk,
+          did: didEl.value.trim(),
+        }).then(function (res) {
+          if (res && res.ok) {
+            setMsg('登录成功！正在返回启动器…', 'ok');
+          } else {
+            setMsg((res && res.error) || 'Token 校验失败', 'err');
+            tokenLoginBtn.disabled = false;
+            tokenLoginBtn.textContent = '校验并登录';
+          }
+        }).catch(function (err) {
+          setMsg('校验异常：' + String((err && err.message) || err), 'err');
+          tokenLoginBtn.disabled = false;
+          tokenLoginBtn.textContent = '校验并登录';
+        });
+      });
+
+      loadGt4();
+    })();
+  </script>
+</body>
+</html>

@@ -3,8 +3,17 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { spawn, execFileSync } = require('node:child_process');
+const { spawn, execFile, execFileSync } = require('node:child_process');
 const { powershellExe } = require('./ps-path');
+
+function execFileAsync(file, args, options = {}) {
+  return new Promise((resolve, reject) => {
+    execFile(file, args, options, (err, stdout, stderr) => {
+      if (err) reject(err);
+      else resolve({ stdout, stderr });
+    });
+  });
+}
 
 /**
  * 一个「提权脚本一定能读到」的目录。
@@ -252,9 +261,9 @@ async function retireOfficialLauncher(launcherPid, gamePid, onLog) {
     return true;
   }
 
-  /* 只杀这一个 pid，不带 /T */
+  /* 只杀这一个 pid，不带 /T（异步执行避免阻塞主进程事件循环与窗口动画） */
   try {
-    execFileSync('taskkill', ['/PID', String(targetPid), '/F'], { windowsHide: true, timeout: 15000, stdio: 'ignore' });
+    await execFileAsync('taskkill', ['/PID', String(targetPid), '/F'], { windowsHide: true, timeout: 15000 });
   } catch {
     /* 下一轮再试 */
   }
@@ -264,7 +273,7 @@ async function retireOfficialLauncher(launcherPid, gamePid, onLog) {
   }
   if (isPidAlive(targetPid)) {
     try {
-      execFileSync('taskkill', ['/PID', String(targetPid), '/F'], { windowsHide: true, timeout: 10000, stdio: 'ignore' });
+      await execFileAsync('taskkill', ['/PID', String(targetPid), '/F'], { windowsHide: true, timeout: 10000 });
     } catch {
       /* 还杀不掉就留给游戏退出后的 cleanup */
     }
@@ -494,11 +503,42 @@ function removeJunction(linkPath) {
  * 官方 Games.exe 本身就是 requireAdministrator，而这条链路本来就要提权跑它。
  */
 function findOfficialGames(customExe) {
-  // 用户在「设置 → 行为」里手填的 Games.exe 路径优先（2026-11-23）：
-  // 自动发现找不到时，让用户自己指一个也行。必须是真实存在的 .exe 文件才认，
-  // 传空/无效时静默走原来的自动发现，无参调用行为完全不变。
+  // 用户在「设置 → 行为」里手填的 Games.exe 路径优先：
+  // 如果官方启动器自更新产生了更高版本目录（如 1.6.0 → 1.7.0），先在同根按版本号优先找最新版，
+  // 即使旧版本目录已被删掉也能自动续上，避免启动旧版触发自更新导致调试口丢失。
+  const extraDirs = [];
   if (typeof customExe === 'string' && customExe.trim()) {
     const manual = path.resolve(customExe.trim());
+    const manualDir = path.dirname(manual);
+    if (/^\d+(?:\.\d+)+$/.test(path.basename(manualDir))) {
+      extraDirs.push(path.dirname(manualDir));
+    }
+    extraDirs.push(manualDir);
+    // 先在手填所在安装根按最高版本找一次
+    const versionRankLocal = (name) => {
+      const m = /^(\d+(?:\.\d+)*)$/.exec(String(name || '').trim());
+      return m ? m[1].split('.').map(Number) : null;
+    };
+    for (const rootDir of extraDirs) {
+      let entries = [];
+      try { entries = fs.readdirSync(rootDir, { withFileTypes: true }); } catch { continue; }
+      const verDirs = entries.filter((e) => e.isDirectory() && versionRankLocal(e.name)).sort((a, b) => {
+        const va = versionRankLocal(a.name);
+        const vb = versionRankLocal(b.name);
+        const len = Math.max(va.length, vb.length);
+        for (let i = 0; i < len; i += 1) {
+          const diff = (vb[i] || 0) - (va[i] || 0);
+          if (diff !== 0) return diff;
+        }
+        return 0;
+      });
+      for (const vd of verDirs) {
+        const cand = path.join(rootDir, vd.name, 'Games.exe');
+        try {
+          if (fs.statSync(cand).isFile()) return { ok: true, exe: cand, manual: true };
+        } catch {}
+      }
+    }
     try {
       if (fs.statSync(manual).isFile() && /Games\.exe$/i.test(manual)) {
         return { ok: true, exe: manual, manual: true };

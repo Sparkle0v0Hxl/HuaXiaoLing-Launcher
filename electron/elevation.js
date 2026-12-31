@@ -127,18 +127,25 @@ function spawnElevatedSelf() {
    * Start-Process 找不到 exe → 新实例起不来 → 旧实例已退 → 启动器消失」这个本机实锤的坑。
    * elevate.exe 不存在才退回 PowerShell RunAs（仅兜底，带中文路径风险）。
    */
-  const elevateExe = path.join(process.resourcesPath, 'elevate.exe');
+  const elevateExe = [
+    process.env.HXL_ELEVATE_EXE || '',
+    process.resourcesPath ? path.join(process.resourcesPath, 'elevate.exe') : '',
+    path.join(__dirname, '..', 'resources', 'elevate.exe'),
+    process.execPath ? path.join(path.dirname(process.execPath), 'resources', 'elevate.exe') : '',
+  ].filter(Boolean).find((p) => {
+    try { return fs.existsSync(p) && fs.statSync(p).isFile(); } catch { return false; }
+  }) || '';
   const selfExe = process.execPath;
-  if (fs.existsSync(elevateExe)) {
+  if (elevateExe) {
     writeLaunchLog(`alwaysAdmin: 用 elevate.exe 提权（${elevateExe}）`);
-    return spawn(elevateExe, [selfExe], {
+    return spawn(elevateExe, [selfExe, '--no-sandbox'], {
       detached: true,
       stdio: 'ignore',
       windowsHide: true,
     });
   }
   writeLaunchLog('alwaysAdmin: elevate.exe 缺失，退回 PowerShell RunAs');
-  const script = `Start-Process -FilePath ${psQuote(selfExe)} -Verb RunAs -ArgumentList '--no-elevate' -Wait`;
+  const script = `Start-Process -FilePath ${psQuote(selfExe)} -Verb RunAs -ArgumentList '--no-elevate','--no-sandbox' -Wait`;
   return spawn(powershellExe(), ['-NoProfile', '-Command', script], {
     detached: true,
     stdio: 'ignore',

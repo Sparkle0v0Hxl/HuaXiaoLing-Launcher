@@ -193,6 +193,26 @@ function clientsUnder(launcherRoot) {
 
 function launcherRoots() {
   const roots = [];
+  const push = (dir) => {
+    const clean = String(dir || '').replace(/^"|"$/g, '').trim();
+    if (!clean) return;
+    if (!roots.some((x) => x.toLowerCase() === clean.toLowerCase())) roots.push(clean);
+  };
+  // 优先走 UTF-8 PowerShell 注册表扫描（中文路径不会像 reg.exe GBK 输出那样乱码）
+  try {
+    const host = require('./silver-official-host');
+    if (typeof host.registryLauncherHints === 'function') {
+      for (const hint of host.registryLauncherHints()) {
+        if (/\.exe$/i.test(hint)) {
+          push(host.launcherRootOfExe ? host.launcherRootOfExe(hint) : path.dirname(hint));
+        } else {
+          push(hint);
+        }
+      }
+    }
+  } catch {
+    /* 退回 reg.exe */
+  }
   for (const base of UNINSTALL_ROOTS) {
     const text = regQuery(['query', base, '/s', '/f', KEY_FILTER, '/k']);
     const keyLines = String(text || '')
@@ -204,7 +224,7 @@ function launcherRoots() {
       const loc = pickValue(vals, 'InstallLocation');
       const icon = pickValue(vals, 'DisplayIcon').replace(/^"|"$/g, '');
       const dir = loc || (icon ? path.dirname(icon) : '');
-      if (dir) roots.push(dir.replace(/^"|"$/g, ''));
+      if (dir) push(dir);
     }
   }
   return roots;

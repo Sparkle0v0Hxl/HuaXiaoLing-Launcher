@@ -377,30 +377,16 @@ function psQuote(value) {
  *
  * @returns {string} 目录路径；找不到返回空串
  */
-function findLauncherDir() {
+function findLauncherDir(customPath = '') {
   if (process.platform !== 'win32') return '';
-  const script = [
-    "$ErrorActionPreference='SilentlyContinue'",
-    "$ProgressPreference='SilentlyContinue'",
-    "$root = (Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*' " +
-      "| Where-Object { $_.DisplayName -like '*白银之城*' -or $_.DisplayName -like '*Silver Palace*' } " +
-      "| Select-Object -First 1).InstallLocation",
-    "if (-not $root) { $root = 'H:\\SilverPalaceLauncherCN' }",
-    "if (Test-Path (Join-Path $root 'SilverPalaceLauncherCN.exe')) { [Console]::Out.Write($root); exit }",
-    "$hit = Get-ChildItem -Path $root -Recurse -Depth 2 -Filter 'SilverPalaceLauncherCN.exe' -ErrorAction SilentlyContinue | Select-Object -First 1",
-    "if ($hit) { [Console]::Out.Write($hit.DirectoryName) } else { [Console]::Out.Write('') }",
-  ].join('; ');
-  const encoded = Buffer.from(script, 'utf16le').toString('base64');
   try {
-    const out = require('node:child_process').execFileSync(
-      powershellExeFn(),
-      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-OutputFormat', 'Text', '-EncodedCommand', encoded],
-      { encoding: 'utf8', windowsHide: true, timeout: 30000 }
-    );
-    return String(out || '').trim();
+    const silverHost = require('./silver-official-host');
+    const found = silverHost.findLauncher('official', customPath);
+    if (found && found.ok && found.exe) return path.dirname(found.exe);
   } catch {
-    return '';
+    /* 兜底为空 */
   }
+  return '';
 }
 
 /** 官方启动器进程名。 */

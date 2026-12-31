@@ -453,8 +453,10 @@ function launcherRootsFor(channel, launcherExe) {
     if (!roots.some((x) => x.toLowerCase() === v.toLowerCase())) roots.push(v);
   };
   if (launcherExe) {
-    /* <根>\<版本号>\SilverPalaceLauncher*.exe → 往上两层 */
-    push(path.dirname(path.dirname(String(launcherExe))));
+    /* <根>\<版本号>\SilverPalaceLauncher*.exe → 往上两层；若 exe 直接在根下则往上一层 */
+    const exeDir = path.dirname(String(launcherExe));
+    const rootDir = /^\d+(?:\.\d+)+$/.test(path.basename(exeDir)) ? path.dirname(exeDir) : exeDir;
+    push(rootDir);
   }
   for (const dir of CHANNEL_LAUNCHER_ROOTS[channel] || []) push(dir);
   return roots.filter((dir) => {

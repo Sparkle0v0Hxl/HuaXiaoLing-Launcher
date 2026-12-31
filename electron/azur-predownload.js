@@ -52,6 +52,37 @@ function compareVersion(a, b) {
   return 0;
 }
 
+/** 从游戏目录的 _index/version 读本地真实版本号（硬链接刚生成、注册表还没写时以它为准）。 */
+function readDirVersion(root) {
+  if (!root) return { version: '', versionName: '' };
+  try {
+    const raw = fs.readFileSync(path.join(root, '_index', 'version'), 'utf8');
+    const parsed = JSON.parse(raw);
+    return {
+      version: String((parsed && parsed.version) || '').trim(),
+      versionName: String((parsed && parsed.versionName) || '').trim(),
+    };
+  } catch {
+    return { version: '', versionName: '' };
+  }
+}
+
+/**
+ * 校验清单 downloadUrl 是否与目标渠道匹配（避免三渠道共用 launcher.exe 缓存时拿 C000 清单去比对/覆写 C001/C500）。
+ * 返回 null 表示匹配或无法识别（放行），返回字符串表示检测到的其他渠道号。
+ */
+function detectManifestChannelMismatch(pkg, targetCode) {
+  const url = String((pkg && pkg.downloadUrl) || '').toLowerCase();
+  const code = String(targetCode || '').toUpperCase();
+  if (!url || !code) return null;
+  let manifestCode = '';
+  if (/\/c000\//.test(url)) manifestCode = 'C000';
+  else if (/\/(?:c001|sc010)\//.test(url)) manifestCode = 'C001';
+  else if (/\/(?:c500|sc500)\//.test(url)) manifestCode = 'C500';
+  if (manifestCode && manifestCode !== code) return manifestCode;
+  return null;
+}
+
 /** 渠道 → 官方渠道号 / 启动器目录 / 注册表信息。 */
 function resolveChannel(channel) {
   const code = azurSwitch.channelToCode(channel);
@@ -178,7 +209,11 @@ async function checkUpstream({ channel, installRoot, onProgress } = {}) {
     };
   }
   const info = azur.summarizeConfig(cfg.config);
-  const localVersion = String(ctx.local.version || '');
+  const dirVer = readDirVersion(root);
+  const localVersion = String(dirVer.version || ctx.local.version || '');
+  if (dirVer.version && !ctx.local.version) {
+    try { azurLauncher.ensureInstallRegistry(ctx.code, root); } catch { /* 静默补齐注册表 */ }
+  }
   const target = resolveTarget(info, localVersion);
 
   if (!target) {
@@ -186,6 +221,20 @@ async function checkUpstream({ channel, installRoot, onProgress } = {}) {
       ...base,
       state: 'none',
       reason: `已经是最新版本 ${localVersion || info.versionCode}`,
+      installRoot: root,
+      localVersion,
+      latestVersion: info.versionCode,
+      checkedAt: cfg.at,
+      versionSource: cfg.source,
+    };
+  }
+
+  const mismatch = detectManifestChannelMismatch(target.itemPackage, ctx.code);
+  if (mismatch) {
+    return {
+      ...base,
+      state: 'none',
+      reason: `官方启动器缓存当前为 ${mismatch} 渠道清单，与目标渠道 ${ctx.code} 不一致；请先切到当前渠道并打开一次官方启动器再检查更新`,
       installRoot: root,
       localVersion,
       latestVersion: info.versionCode,
@@ -409,14 +458,23 @@ async function applyUpstream({ channel, installRoot, signal, onProgress } = {}) 
   const cfg = readVersionConfig({ root, launcherDir: ctx.launcherDir });
   if (!cfg.ok) throw new Error(cfg.error);
   const info = azur.summarizeConfig(cfg.config);
-  const localVersion = String((ctx.local && ctx.local.version) || '');
+  const dirVer = readDirVersion(root);
+  const localVersion = String(dirVer.version || (ctx.local && ctx.local.version) || '');
   const target = resolveTarget(info, localVersion);
   if (!target) throw new Error('没有可应用的版本（本地已经是最新）');
+  const mismatch = detectManifestChannelMismatch(target.itemPackage, ctx.code);
+  if (mismatch) {
+    throw new Error(`官方启动器缓存当前为 ${mismatch} 渠道清单，禁止直接应用到 ${ctx.code}，请先切到当前渠道并打开一次官方启动器`);
+  }
 
   const manifest = await loadItemManifest(target.itemPackage, root);
   const parsed = azur.parseItemManifest(manifest.text);
   const dir = path.join(root, STAGING_DIR, target.version);
-  if (!fs.existsSync(dir)) throw new Error('没有找到预下载内容，请先下载');
+  const missingEntries = planEntries(root, target.version, parsed.entries);
+  if (missingEntries.length > 0) {
+    // 直接点「更新游戏」但此前没跑过预下载时，自动按需补齐差异文件，不再误抛「没有找到预下载内容」
+    await downloadUpstream({ channel, installRoot: root, signal, onProgress });
+  }
 
   let done = 0;
   const list = parsed.entries;
@@ -835,6 +893,8 @@ module.exports = {
   clearUpstream,
   resolveTarget,
   resolveChannel,
+  readDirVersion,
+  detectManifestChannelMismatch,
   readVersionConfig,
   loadItemManifest,
   _downloadOne: downloadOne,

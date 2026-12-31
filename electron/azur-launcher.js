@@ -82,8 +82,141 @@ function listLogicalDrives() {
  * 注意：国际服是绿色版，**不写卸载表**，所以这一路只能覆盖国服/B服；
  * 国际服仍要靠手填、标准目录名扫描、或 HKCU\SOFTWARE\Azurpromilia_TC\43_C500 的 Path。
  */
+/** 清理注册表 DisplayIcon / UninstallString 里的引号和 ,0 后缀。 */
+function cleanRegPath(value) {
+  let clean = String(value || '').trim();
+  if (!clean) return '';
+  if (clean.startsWith('"')) {
+    const end = clean.indexOf('"', 1);
+    if (end > 1) clean = clean.slice(1, end);
+  }
+  clean = clean.replace(/^"|"$/g, '').replace(/,\s*-?\d+$/, '').trim();
+  const exeIdx = clean.toLowerCase().indexOf('.exe');
+  if (exeIdx > 0) clean = clean.slice(0, exeIdx + 4);
+  return clean;
+}
+
+/** 解析 Windows 快捷方式（.lnk）的目标路径。 */
+function resolveShortcutTarget(lnkPath) {
+  const full = String(lnkPath || '').trim();
+  if (!full || !/\.lnk$/i.test(full)) return '';
+  try {
+    const { shell } = require('electron');
+    if (shell && typeof shell.readShortcutLink === 'function') {
+      const info = shell.readShortcutLink(full);
+      if (info && info.target) return String(info.target).trim();
+    }
+  } catch { /* pure node fallback */ }
+  try {
+    const escaped = full.replace(/'/g, "''");
+    const out = execFileSync(powershellExe(), [
+      '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command',
+      `[Console]::OutputEncoding=[Text.Encoding]::UTF8; $s=(New-Object -ComObject WScript.Shell).CreateShortcut('${escaped}'); if($s -and $s.TargetPath){Write-Output $s.TargetPath}`,
+    ], { encoding: 'utf8', windowsHide: true, timeout: 5000 });
+    return String(out || '').trim();
+  } catch {
+    return '';
+  }
+}
+
+/** 智能解析用户手动选中的蓝原启动器路径（支持 .lnk 快捷方式、目录、旧版本子目录自动升级到最新版）。 */
+function resolveCustomLauncherExe(rawInput) {
+  let raw = String(rawInput || '').replace(/^"|"$/g, '').trim();
+  if (!raw) return '';
+  if (/\.lnk$/i.test(raw)) {
+    raw = resolveShortcutTarget(raw);
+    if (!raw) return '';
+  }
+  if (!/^[A-Za-z]:[\\/]/.test(raw)) return '';
+  const resolved = path.resolve(raw);
+  let stat = null;
+  try { stat = fs.statSync(resolved); } catch { /* 旧版本目录可能已被官方更新删掉 */ }
+
+  const roots = [];
+  const pushRoot = (dir) => {
+    if (!dir) return;
+    const norm = path.resolve(dir);
+    if (/^[A-Za-z]:\\?$/.test(norm)) return;
+    if (!roots.some((x) => x.toLowerCase() === norm.toLowerCase())) roots.push(norm);
+  };
+  if (stat && stat.isDirectory()) {
+    pushRoot(resolved);
+    pushRoot(path.dirname(resolved));
+  } else {
+    const dir = path.dirname(resolved);
+    if (/^\d+(?:\.\d+)+$/.test(path.basename(dir))) pushRoot(path.dirname(dir));
+    pushRoot(dir);
+    pushRoot(path.dirname(dir));
+  }
+
+  for (const root of roots) {
+    // 优先最新版本子目录，其次根直属 launcher.exe
+    let entries = [];
+    try { entries = fs.readdirSync(root, { withFileTypes: true }); } catch { entries = []; }
+    const verDirs = entries
+      .filter((x) => x.isDirectory() && /^\d+(?:\.\d+)+$/.test(x.name))
+      .sort((a, b) => b.name.localeCompare(a.name, 'en', { numeric: true }));
+    for (const v of verDirs) {
+      const cand = path.join(root, v.name, LAUNCHER_EXE);
+      try { if (fs.statSync(cand).isFile()) return cand; } catch {}
+    }
+    const direct = path.join(root, LAUNCHER_EXE);
+    try { if (fs.statSync(direct).isFile()) return direct; } catch {}
+  }
+  if (stat && stat.isFile() && path.basename(resolved).toLowerCase() === LAUNCHER_EXE) return resolved;
+  return '';
+}
+
+/** 扫描桌面与开始菜单的蓝色星原快捷方式。 */
+function shortcutLauncherDirs() {
+  const out = [];
+  const dirs = [
+    process.env.USERPROFILE ? path.join(process.env.USERPROFILE, 'Desktop') : '',
+    process.env.PUBLIC ? path.join(process.env.PUBLIC, 'Desktop') : '',
+    process.env.APPDATA ? path.join(process.env.APPDATA, 'Microsoft', 'Windows', 'Start Menu', 'Programs') : '',
+    process.env.PROGRAMDATA ? path.join(process.env.PROGRAMDATA, 'Microsoft', 'Windows', 'Start Menu', 'Programs') : '',
+  ].filter(Boolean);
+  const pat = /蓝色星原|藍色星原|azur\s*promilia/i;
+  for (const dir of dirs) {
+    let entries = [];
+    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { continue; }
+    for (const entry of entries) {
+      if (!entry.isFile() || !/\.lnk$/i.test(entry.name) || !pat.test(entry.name)) continue;
+      const target = resolveShortcutTarget(path.join(dir, entry.name));
+      if (target && /^[A-Za-z]:\\/.test(target)) out.push(/\.exe$/i.test(target) ? path.dirname(target) : target);
+    }
+  }
+  return [...new Set(out)];
+}
+
 function launcherDirsFromUninstall() {
   const out = [];
+  const pushCand = (c) => {
+    const clean = cleanRegPath(c);
+    if (!clean || !/^[A-Za-z]:\\/.test(clean)) return;
+    const exe = /\.exe$/i.test(clean) ? clean : path.join(clean, LAUNCHER_EXE);
+    try {
+      if (fs.statSync(exe).isFile() && !out.some((x) => x.exe.toLowerCase() === exe.toLowerCase())) {
+        out.push({ exe, dir: path.dirname(exe), fromRegistry: true });
+      }
+    } catch { /* 跳过不可访问的候选 */ }
+  };
+  /* 优先 UTF-8 PowerShell 读卸载表，避免中文安装路径被 reg.exe 的 GBK 输出弄乱码 */
+  try {
+    const script = [
+      "$ErrorActionPreference='SilentlyContinue'",
+      '[Console]::OutputEncoding=[Text.Encoding]::UTF8',
+      "$pat='AzurPromilia|蓝色星原|藍色星原'",
+      "$roots=@('HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall','HKLM:\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall','HKCU:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall')",
+      'foreach($r in $roots){Get-ChildItem -Path $r -ErrorAction SilentlyContinue | ForEach-Object {$i=Get-ItemProperty -Path $_.PSPath -ErrorAction SilentlyContinue; if($i){$j="$($_.PSChildName)|$($i.DisplayName)|$($i.DisplayIcon)|$($i.InstallLocation)"; if($j -match $pat){if($i.DisplayIcon){Write-Output ([string]$i.DisplayIcon)}; if($i.InstallLocation){Write-Output ([string]$i.InstallLocation)}}}}}',
+    ].join('; ');
+    const text = execFileSync(powershellExe(), ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script], {
+      encoding: 'utf8', timeout: 8000, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'],
+    });
+    for (const line of String(text || '').split(/\r?\n/)) pushCand(line);
+  } catch { /* 走 reg.exe 兜底 */ }
+  if (out.length) return out;
+
   const roots = [
     'HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall',
     'HKLM\\Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall',
@@ -98,7 +231,6 @@ function launcherDirsFromUninstall() {
     } catch {
       continue;
     }
-    /* reg query /s /f 的输出里，键行以 HKEY_ 开头，值行是 4 空格 + 名称 + 类型 + 数据 */
     const keys = String(text || '').split(/\r?\n/).filter((l) => /^HKEY_/.test(l.trim()));
     for (const keyLine of keys) {
       const keyPath = keyLine.trim();
@@ -117,26 +249,24 @@ function launcherDirsFromUninstall() {
       };
       const icon = pick('DisplayIcon');
       const loc = pick('InstallLocation');
-      const cands = [];
-      if (icon && /launcher\.exe$/i.test(icon.replace(/^"|"$/g, ''))) cands.push(icon.replace(/^"|"$/g, ''));
-      if (loc) cands.push(path.join(loc.replace(/^"|"$/g, ''), LAUNCHER_EXE));
-      for (const c of cands) {
-        try {
-          if (fs.existsSync(c)) out.push({ exe: c, dir: path.dirname(c), fromRegistry: true });
-        } catch { /* 跳过不可访问的候选 */ }
-      }
+      if (icon && /launcher\.exe$/i.test(icon.replace(/^"|"$/g, ''))) pushCand(icon);
+      if (loc) pushCand(loc);
     }
   }
   return out;
 }
 
-/** 按设置、注册表、同安装根的版本目录及各盘常见位置查找，不遍历整盘。 */
+/** 按设置、注册表、快捷方式、同安装根的版本目录及各盘常见位置查找，不遍历整盘。 */
 function* discoverLauncherDirs(manual = '') {
   const roots = new Set();
   if (manual) {
-    yield { exe: manual, dir: path.dirname(manual), manual: true };
-    // 更新后旧版本子目录消失：优先检查同一安装根，不去另一套启动器碰运气。
-    const old = path.dirname(manual);
+    // 先智能解析（支持 .lnk / 启动器目录 / 官方自更新后自动切同根最高版本）
+    const upgraded = resolveCustomLauncherExe(manual);
+    if (upgraded) yield { exe: upgraded, dir: path.dirname(upgraded), manual: true };
+    if (!upgraded || upgraded.toLowerCase() !== path.resolve(manual).toLowerCase()) {
+      yield { exe: manual, dir: path.dirname(manual), manual: true };
+    }
+    const old = path.dirname(upgraded || manual);
     if (/^\d+(?:\.\d+)+$/.test(path.basename(old))) roots.add(path.dirname(old));
   }
   /* 官方卸载表里记的真实安装位置，比猜目录名可靠（覆盖非标准父目录） */
@@ -144,12 +274,16 @@ function* discoverLauncherDirs(manual = '') {
     yield item;
     roots.add(path.dirname(item.dir));
   }
+  for (const dir of shortcutLauncherDirs()) {
+    roots.add(dir);
+    if (/^\d+(?:\.\d+)+$/.test(path.basename(dir))) roots.add(path.dirname(dir));
+  }
   for (const root of LAUNCHER_ROOTS) roots.add(root);
   function* installations(root) {
-    yield root;
     let versions;
-    try { versions = fs.readdirSync(root, {withFileTypes:true}); } catch { return; }
+    try { versions = fs.readdirSync(root, {withFileTypes:true}); } catch { versions = []; }
     for (const v of versions.filter(x => x.isDirectory() && /^\d+(?:\.\d+)+$/.test(x.name)).sort((a,b) => b.name.localeCompare(a.name,'en',{numeric:true}))) yield path.join(root,v.name);
+    yield root;
   }
   function* scan(root) {
     for (const dir of installations(root)) yield {dir, exe:path.join(dir, LAUNCHER_EXE)};
@@ -512,16 +646,13 @@ function findLauncherForChannel(channelCode, customPath) {
       code: 'LAUNCHER_NOT_FOUND',
       missingLauncher: true,
       channelCode,
-      error:
-        '没有找到蓝色星原官方启动器（launcher.exe）。官服、B服、国际服的启动器任意一个都可以，' +
-        '启动前会自动写入国际服的 app_config.dat。请在启动页点「定位官方启动器」，' +
-        '或在「设置 → 行为」里手动指定完整启动器目录中的 launcher.exe。',
+      error: '本机暂未检测到蓝色星原官方启动器。任意渠道的官方启动器均可复用，启动前会自动切换为国际服配置。',
     };
   }
   return {
     ok: false,
     code: 'LAUNCHER_NOT_FOUND',
-    error: '没有找到蓝色星原官方启动器（launcher.exe）。请在启动页点「定位官方启动器」手动指定；任意渠道的官方启动器都可以。',
+    error: '本机暂未检测到蓝色星原官方启动器（任意渠道的官方启动器均可复用）。',
   };
 }
 
@@ -563,11 +694,13 @@ const AZUR_REG_KEYS = {
 
 function readRegString(keyPath, name) {
   try {
-    const out = execFileSync('reg', ['query', `HKCU\\${keyPath}`, '/v', name], {
-      encoding: 'utf8',
+    const { decodeWindowsOutput } = require('./path-probe');
+    const raw = execFileSync('reg', ['query', `HKCU\\${keyPath}`, '/v', name], {
+      encoding: 'buffer',
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'ignore'],
     });
+    const out = decodeWindowsOutput(raw);
     const line = String(out || '')
       .split(/\r?\n/)
       .find((item) => new RegExp(`\\s${name}\\s+REG_`, 'i').test(item));
@@ -687,22 +820,13 @@ async function launchViaAzurLauncher(options = {}) {
    * 一个都找不到时**不要**退回裸 spawn —— 那必然 EACCES，
    * 不如直接告诉用户「需要管理员权限」，让他手动开启动器。
    */
-  const elevateCandidates = [
-    process.resourcesPath ? path.join(process.resourcesPath, 'elevate.exe') : '',
-    path.join(__dirname, '..', 'resources', 'elevate.exe'),
-    'H:\\花筱灵启动器\\resources\\elevate.exe',
-  ].filter(Boolean);
-  const elevateExe = elevateCandidates.find((p) => {
-    try { return fs.existsSync(p); } catch { return false; }
-  }) || '';
+  const elevateExe = findElevateExe();
 
   if (!elevateExe) {
     return {
       ok: false,
       reason: 'need-elevation',
-      error:
-        '找不到提权工具 elevate.exe，无法自动启动蓝色星原官方启动器（它要求管理员权限）。' +
-        '请手动打开官方启动器，在里面点「开始游戏」。',
+      error: '权限辅助组件缺失，无法自动拉起蓝色星原官方启动器。请先手动打开官方启动器并点击「开始游戏」。',
     };
   }
 
@@ -726,17 +850,13 @@ async function launchViaAzurLauncher(options = {}) {
        return {
          ok: false,
          reason: 'launcher-busy',
-         error:
-           '官方启动器正在运行，但暂时连不上它的调试接口（可能正在更新或下载资源）。' +
-           '请稍候片刻再试，或在启动器里手动点「开始游戏」。',
+         error: '官方启动器正在初始化或更新资源，暂时无法自动接管。请稍候再试，或直接在官方启动器里点「开始游戏」。',
        };
      }
      return {
        ok: false,
        reason: 'need-elevation',
-       error:
-         '官方启动器没能正常启动（可能 UAC 被拒绝，或安全软件拦了）。' +
-         '请在弹 UAC 时点「是」；如果反复失败，请手动打开蓝色星原官方启动器，在里面点「开始游戏」。',
+       error: '未能拉起蓝色星原官方启动器（可能取消了系统权限弹窗或被安全软件拦截）。请重试并在权限弹窗中选「是」，或手动打开官方启动器。',
      };
    }
   onLog(`[azur] CDP 已连接 ${target.url.slice(0, 80)}`);
@@ -780,7 +900,7 @@ async function launchViaAzurLauncher(options = {}) {
         return {
           ok: false,
           reason: 'manual-required',
-          error: '官方启动器页面没准备好（找不到 ipcRenderer）。请手动在启动器里点「开始游戏」。',
+          error: '官方启动器页面尚未就绪，自动点击未生效。请直接在已打开的官方窗口里点「开始游戏」。',
         };
       }
       onLog('[azur] 页面文字一直为空，按 ipcRenderer 就绪继续尝试');
@@ -1040,12 +1160,13 @@ const AZUR_HOOK_EXPR = [
 /** 找提权工具（与 launchViaAzurLauncher 同一套候选顺序）。 */
 function findElevateExe() {
   const candidates = [
+    process.env.HXL_ELEVATE_EXE || '',
     process.resourcesPath ? path.join(process.resourcesPath, 'elevate.exe') : '',
     path.join(__dirname, '..', 'resources', 'elevate.exe'),
-    'H:\\花筱灵启动器\\resources\\elevate.exe',
+    process.execPath ? path.join(path.dirname(process.execPath), 'resources', 'elevate.exe') : '',
   ].filter(Boolean);
   return candidates.find((p) => {
-    try { return fs.existsSync(p); } catch { return false; }
+    try { return fs.existsSync(p) && fs.statSync(p).isFile(); } catch { return false; }
   }) || '';
 }
 
@@ -1280,6 +1401,8 @@ async function probeAzurState(options = {}) {
 module.exports = {
   findLauncher,
   findLauncherForChannel,
+  resolveCustomLauncherExe,
+  findElevateExe,
   launchViaAzurLauncher,
   runLauncherTask,
   ensureInstallRegistry,

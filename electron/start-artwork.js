@@ -90,6 +90,28 @@ function urlDateKey(url) {
   return '';
 }
 
+const BASIC_INFO_CACHE_TTL = 2 * 60 * 1000;
+const basicInfoCache = new Map();
+const basicInfoInFlight = new Map();
+
+async function fetchBasicInfoList(base, launcher) {
+  const key = `${base}|${launcher}`;
+  const cached = basicInfoCache.get(key);
+  if (cached && Date.now() - cached.at < BASIC_INFO_CACHE_TTL) return cached.list;
+  if (basicInfoInFlight.has(key)) return basicInfoInFlight.get(key);
+  const req = fetchJson(`${base}/getAllGameBasicInfo?launcher_id=${launcher}&language=zh-cn`)
+    .then((json) => {
+      const list = json.data?.game_info_list || [];
+      if (list.length) basicInfoCache.set(key, { at: Date.now(), list });
+      return list;
+    })
+    .finally(() => {
+      basicInfoInFlight.delete(key);
+    });
+  basicInfoInFlight.set(key, req);
+  return req;
+}
+
 /**
  * 取某款游戏官方的背景素材。
  * 返回 { videos: [{id,url,time}], images: [{id,url,time}] }，**最新的排在最前**。
@@ -103,8 +125,7 @@ async function officialBackgrounds(gameKey) {
     [HOYO_OS_BASE, OS_LAUNCHER],
   ]) {
     try {
-      const json = await fetchJson(`${base}/getAllGameBasicInfo?launcher_id=${launcher}&language=zh-cn`);
-      const list = json.data?.game_info_list || [];
+      const list = await fetchBasicInfoList(base, launcher);
       for (const category of categories) {
         const game = list.find((item) => item.game?.biz === category);
         if (!game) continue;

@@ -6,20 +6,17 @@ const path = require('node:path');
 /*
  * 渲染后端（DirectX 11 / 12）切换。
  *
- * 支持范围不是查资料拍出来的，是在本机真实客户端上逐个探测的（2026-11-05）：
- *   原神     YuanShen.exe（430MB）同时导入 d3d11.dll 与 d3d12.dll，且含 `-dx12` 字样
- *   星铁     UnityPlayer.dll 同时含 GfxDeviceD3D12 与 D3D11 后端
- *   绝区零   UnityPlayer.dll 同上
- *   终末地   UnityPlayer.dll 含 D3D12 与 D3D11
- *   异环     HTGame.exe 同时含 D3D12RHI 与 D3D11RHI，Binaries/win64 下还有 D3D12 目录
+ * 只保留「真正支持 DX11 / DX12 双后端且我方能直接传参生效」的游戏：
+ *   · 绝区零（Unity，3.0+ 官方支持 DX12 光追/DLSS；注意客户端禁用原生 -force-d3d12，
+ *     需传官方启动器同款参数 `-use-d3d12`）
+ *   · 终末地（Unity，支持 DX11 / DX12）
+ *   · 异环（UE5，默认 DX12，支持 `-dx11` / `-dx12`）
+ *   · 鸣潮（UE4，官方自带 DX11 / DX12 切换，支持 `-dx11` / `-dx12`）
  *
- * 参数口径按引擎区分，不能混：
- *   Unity 系用 `-force-d3d11` / `-force-d3d12`（Unity 原生支持）；
- *   UE5（异环）用 `-dx11` / `-dx12`。
- *   把 `-dx12` 塞给 Unity 游戏等于没传，反过来也一样。
- *
- * 崩坏3 与明日方舟不提供这一项：崩3 本机未探测到 D3D12 后端；
- * 明日方舟是 2D 塔防，切换渲染后端没有意义。
+ * 不提供切换的游戏（不渲染入口，避免假开关）：
+ *   · 原神 / 崩坏：星穹铁道 / 崩坏3：PC 端仅 DX11，不支持 DX12
+ *   · 明日方舟：2D 客户端
+ *   · 白银之城 / 蓝色星原：经官方启动器托管启动，命令行参数不直达游戏本体
  */
 
 const MODES = ['default', 'dx11', 'dx12'];
@@ -28,41 +25,31 @@ const UNITY = { dx11: ['-force-d3d11'], dx12: ['-force-d3d12'] };
 const UNREAL = { dx11: ['-dx11'], dx12: ['-dx12'] };
 
 const SUPPORT = {
-  genshin: {
-    label: '原神',
-    engine: 'unity',
-    modes: ['default', 'dx11', 'dx12'],
-    hint: 'DX12 需要 Windows 10 及以上和支持 D3D12 的显卡；切过去画面没变化说明当前显卡/驱动走了回退。',
-  },
-  starrail: {
-    label: '崩坏：星穹铁道',
-    engine: 'unity',
-    modes: ['default', 'dx11', 'dx12'],
-    hint: 'DX12 在部分老显卡上启动会黑屏，遇到就把这一项切回「跟随游戏默认」。',
-  },
   zzz: {
     label: '绝区零',
     engine: 'unity',
     modes: ['default', 'dx11', 'dx12'],
-    hint: 'DX12 在部分老显卡上启动会黑屏，遇到就把这一项切回「跟随游戏默认」。',
+    /* 绝区零禁用 Unity 原生 -force-d3d12，官方启动器切 DX12 传 -use-d3d12 */
+    args: { dx11: ['-force-d3d11'], dx12: ['-use-d3d12'] },
+    hint: 'DX12 支持光追与 DLSS，需更新显卡驱动；若出现黑屏或卡顿切回「跟随游戏默认」或 DX11 即可。',
   },
   endfield: {
     label: '终末地',
     engine: 'unity',
     modes: ['default', 'dx11', 'dx12'],
-    hint: '终末地走官方签名父进程启动，参数会一并传过去；切换后仍以游戏内实际画面设置为准。',
+    hint: '终末地支持 DX11 与 DX12；若 DX12 出现贴图或兼容异常，可切回 DX11 或跟随默认。',
   },
   neverness: {
     label: '异环',
     engine: 'unreal',
     modes: ['default', 'dx11', 'dx12'],
-    hint: '异环是 UE5，默认就走 DX12；切 DX11 一般是给老显卡或驱动兼容问题用的。',
+    hint: '异环是 UE5，默认走 DX12；切 DX11 适合老显卡或排查闪退兼容问题。',
   },
   wutheringwaves: {
     label: '鸣潮',
     engine: 'unreal',
     modes: ['default', 'dx11', 'dx12'],
-    hint: '鸣潮是 UE4，默认按显卡自动挑；DX11 对老显卡更稳，DX12 在多核 CPU 上帧数通常更高。',
+    hint: '鸣潮支持 DX11 与 DX12；DX11 启动更快更稳，DX12 在多核 CPU 与光追场景表现更好。',
   },
 };
 
@@ -92,7 +79,7 @@ function argsFor(gameKey, mode) {
   if (!entry) return [];
   const picked = normalizeMode(mode);
   if (picked === 'default') return [];
-  const table = entry.engine === 'unreal' ? UNREAL : UNITY;
+  const table = entry.args || (entry.engine === 'unreal' ? UNREAL : UNITY);
   return [...(table[picked] || [])];
 }
 
@@ -129,15 +116,6 @@ function listSupport() {
  * 冷启动时也可能还没写出来。
  */
 const LOG_PATHS = {
-  genshin: [
-    'AppData/LocalLow/miHoYo/原神/Player.log',
-    'AppData/LocalLow/miHoYo/Genshin Impact/Player.log',
-  ],
-  starrail: [
-    'AppData/LocalLow/miHoYo/崩坏：星穹铁道/Player.log',
-    'AppData/LocalLow/miHoYo/Honkai：Star Rail/Player.log',
-    'AppData/LocalLow/Cognosphere/Star Rail/Player.log',
-  ],
   zzz: [
     'AppData/LocalLow/miHoYo/绝区零/Player.log',
     'AppData/LocalLow/miHoYo/ZenlessZoneZero/Player.log',

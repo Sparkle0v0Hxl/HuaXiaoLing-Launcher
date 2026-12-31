@@ -218,6 +218,8 @@ const proxyTunnel = require('./proxy-agent');
 const netThrottle = require('./net-throttle');
 // 运行诊断：网络请求留痕 + 一键导出。挂在 http-fetch 上，只记元数据不记内容。
 const diagnostics = require('./diagnostics');
+// 日志轮转与抽卡过期签名持久化独立模块
+const { rotateLogIfOversized, createExpiredGachaSigStore } = require('./log-rotate');
 // 诊断报告里要写「当前内置的签名公钥是谁」，用同一个常量，避免两处各写一份对不上
 const minisign = require('./minisign');
 const { describeStorage, cleanGroup, cleanSafe } = require('./file-manager');
@@ -250,6 +252,9 @@ const postArt = require('./post-art');
 const passport = require('./passport-login');
 const skland = require('./skland');
 const { installSklandIpc } = require('./skland-ipc');
+const kuro = require('./kuro');
+const { installKuroIpc } = require('./kuro-ipc');
+const { installBh3ScannerIpc } = require('./bh3-scanner-ipc');
 const { installGachaIpc } = require('./gacha-ipc');
 const { installServersIpc } = require('./servers-ipc');
 const { installGamesIpc } = require('./games-ipc');
@@ -524,9 +529,11 @@ if (process.env.HXL_VIDEO_OVERLAY !== '1') {
   app.commandLine.appendSwitch('disable-gpu-rasterization');
 }
 
+
 function writeCrashLog(label, error) {
   try {
     const file = path.join(app.getPath('userData'), 'crash.log');
+    rotateLogIfOversized(file);
     const detail = error && error.stack ? error.stack : String(error || '');
     fs.appendFileSync(
       file,
@@ -709,6 +716,38 @@ if (process.env.HX_USER_DATA) {
   }
   portableData = path.resolve(process.env.HX_USER_DATA);
   portableDownloads = '';
+}
+
+/*
+ * Windows 管理员/兼容层提权沙箱崩溃规避（Electron 45 / Chromium sandbox exitCode=18, systemErrorCode=740）。
+ *
+ * 当启动器以管理员权限运行（alwaysAdmin 提权重启、右键「以管理员身份运行」、exe 兼容层
+ * 勾选 RUNASADMIN 或内置 Administrator 账号）时，Chromium 沙箱用受限令牌 CreateProcessAsUserW
+ * 拉起 GPU/Renderer 子进程会直接返回 Win32 740（ERROR_ELEVATION_REQUIRED）与 exitCode=18，
+ * 表现为「第一次普通权限能开，关掉后二次打开直接打不开」。
+ * 必须在 app.whenReady() 之前追加 --no-sandbox 才能阻止子进程启动失败。
+ */
+function sandboxFallbackFlagPath() {
+  return path.join(app.getPath('userData'), 'no-sandbox.flag');
+}
+const startupCompatAdmin = /RUNASADMIN/i.test(String(process.env.__COMPAT_LAYER || ''));
+const startupIntegrity = process.platform === 'win32' && !startupCompatAdmin ? readIntegrityLevel() : null;
+const startupElevated = startupCompatAdmin || (startupIntegrity !== null && startupIntegrity >= 0x3000);
+const hasSandboxFallbackFlag = (() => {
+  try {
+    return fs.existsSync(sandboxFallbackFlagPath());
+  } catch {
+    return false;
+  }
+})();
+const SANDBOX_DISABLED =
+  process.argv.includes('--no-sandbox') ||
+  process.argv.includes('--safe-mode') ||
+  startupElevated ||
+  hasSandboxFallbackFlag;
+if (SANDBOX_DISABLED) {
+  app.commandLine.appendSwitch('no-sandbox');
+  app.commandLine.appendSwitch('disable-gpu-sandbox');
 }
 
 /**
@@ -1665,8 +1704,20 @@ const GAME_DETECTION = {  genshin: {
       'HoYoPlay\\games\\Genshin Impact Game\\YuanShen.exe',
       'Games\\Genshin Impact\\Genshin Impact Game\\YuanShen.exe',
       'Games\\Genshin Impact Game\\YuanShen.exe',
+      'Genshin Impact\\Genshin Impact Game\\GenshinImpact.exe',
+      'Genshin Impact Game\\GenshinImpact.exe',
+      'HoYoPlay\\games\\Genshin Impact Game\\GenshinImpact.exe',
+      'Games\\Genshin Impact\\Genshin Impact Game\\GenshinImpact.exe',
+      'Games\\Genshin Impact Game\\GenshinImpact.exe',
     ],
-    relative: ['YuanShen.exe', 'Genshin Impact Game\\YuanShen.exe', 'Game\\YuanShen.exe'],
+    relative: [
+      'YuanShen.exe',
+      'Genshin Impact Game\\YuanShen.exe',
+      'Game\\YuanShen.exe',
+      'GenshinImpact.exe',
+      'Genshin Impact Game\\GenshinImpact.exe',
+      'Game\\GenshinImpact.exe',
+    ],
     // 第三层递归扫盘的独有标志文件（见 discoverGameByMarkers）
     markers: ['pkg_version'],
   },
@@ -3376,11 +3427,12 @@ function findWeGameDownloadRoots() {
       'HKCU\\Software\\Tencent\\WeGame',
     ]) {
       try {
-        const out = require('node:child_process').execFileSync(
+        const raw = require('node:child_process').execFileSync(
           'reg',
           ['query', key, '/v', 'InstallPath'],
-          { encoding: 'utf8', timeout: 4000, windowsHide: true }
+          { encoding: 'buffer', timeout: 4000, windowsHide: true }
         );
+        const out = decodeWindowsOutput(raw);
         const m = String(out).match(/InstallPath\s+REG_SZ\s+([^\r\n]+)/i);
         if (m) {
           const install = m[1].trim();
@@ -7317,8 +7369,30 @@ function folderSizeOf(dir) {
  * 按名字泛匹配会把整盘 launcher.exe 都算一遍 MD5），命中后先用 MD5 表
  * 精确定位，表里没有再用特征文件 checkPath 确认并补表。
  */
+const DEEP_SCAN_SKIP_DIRS = new Set([
+  'windows',
+  'winsxs',
+  'node_modules',
+  'system volume information',
+  '$recycle.bin',
+  'recovery',
+  'msocache',
+  'perflogs',
+]);
+const DEEP_SCAN_MAX_DEPTH = 7;
+
+function exeNamesForDef(def) {
+  const names = new Set();
+  if (def && def.exe) names.add(String(def.exe).toLowerCase());
+  for (const rel of (def && def.relative) || []) {
+    const base = path.basename(String(rel || '')).toLowerCase();
+    if (base.endsWith('.exe') && base !== 'platformprocess.exe') names.add(base);
+  }
+  return names;
+}
+
 async function collectDeepScan(key, def, push) {
-  const exeName = def.exe.toLowerCase();
+  const exeNames = exeNamesForDef(def);
   const md5Table = loadMd5Table();
   const roots = [];
   for (const letter of 'CDEFGHIJKLMNOPQRSTUVWXYZ') {
@@ -7326,7 +7400,8 @@ async function collectDeepScan(key, def, push) {
     if (fs.existsSync(drive)) roots.push(drive);
   }
 
-  const scanDir = async (dir) => {
+  const scanDir = async (dir, depth = 0) => {
+    if (depth > DEEP_SCAN_MAX_DEPTH) return;
     let entries;
     try {
       entries = await fsp.readdir(dir, { withFileTypes: true });
@@ -7335,12 +7410,14 @@ async function collectDeepScan(key, def, push) {
     }
     for (const entry of entries) {
       try {
+        if (entry.isSymbolicLink()) continue;
         if (entry.isDirectory()) {
-          // 跳过隐藏目录与系统目录，避免扫进 System Volume Information 等
-          if (entry.name.startsWith('.') || entry.name.startsWith('$') || entry.name === 'System Volume Information') continue;
+          const lowerName = entry.name.toLowerCase();
+          // 跳过隐藏目录、Windows 系统目录与 node_modules，避免在 WinSxS 上卡死
+          if (entry.name.startsWith('.') || entry.name.startsWith('$') || DEEP_SCAN_SKIP_DIRS.has(lowerName)) continue;
           // eslint-disable-next-line no-await-in-loop
-          await scanDir(path.join(dir, entry.name));
-        } else if (entry.isFile() && entry.name.toLowerCase() === exeName) {
+          await scanDir(path.join(dir, entry.name), depth + 1);
+        } else if (entry.isFile() && exeNames.has(entry.name.toLowerCase())) {
           const full = path.join(dir, entry.name);
           // eslint-disable-next-line no-await-in-loop
           const md5 = await exeMd5(full);
@@ -7368,7 +7445,7 @@ async function collectDeepScan(key, def, push) {
     }
   };
 
-  await Promise.all(roots.map((root) => scanDir(root)));
+  await Promise.all(roots.map((root) => scanDir(root, 0)));
   saveMd5Table(md5Table);
 }
 
@@ -7384,7 +7461,9 @@ async function deepScanAll() {
   const md5Table = loadMd5Table();
   const exeToGame = new Map();
   for (const [key, def] of Object.entries(GAME_DETECTION)) {
-    exeToGame.set(def.exe.toLowerCase(), key);
+    for (const exeName of exeNamesForDef(def)) {
+      if (!exeToGame.has(exeName)) exeToGame.set(exeName, key);
+    }
   }
   const roots = [];
   for (const letter of 'CDEFGHIJKLMNOPQRSTUVWXYZ') {
@@ -7394,7 +7473,8 @@ async function deepScanAll() {
 
   const seen = new Set();
   const results = [];
-  const scanDir = async (dir) => {
+  const scanDir = async (dir, depth = 0) => {
+    if (depth > DEEP_SCAN_MAX_DEPTH) return;
     let entries;
     try {
       entries = await fsp.readdir(dir, { withFileTypes: true });
@@ -7403,10 +7483,12 @@ async function deepScanAll() {
     }
     for (const entry of entries) {
       try {
+        if (entry.isSymbolicLink()) continue;
         if (entry.isDirectory()) {
-          if (entry.name.startsWith('.') || entry.name.startsWith('$') || entry.name === 'System Volume Information') continue;
+          const lowerName = entry.name.toLowerCase();
+          if (entry.name.startsWith('.') || entry.name.startsWith('$') || DEEP_SCAN_SKIP_DIRS.has(lowerName)) continue;
           // eslint-disable-next-line no-await-in-loop
-          await scanDir(path.join(dir, entry.name));
+          await scanDir(path.join(dir, entry.name), depth + 1);
         } else if (entry.isFile() && entry.name.toLowerCase().endsWith('.exe')) {
           const gameKey = exeToGame.get(entry.name.toLowerCase());
           if (!gameKey) continue; // 不是已知游戏的主程序，跳过
@@ -7428,7 +7510,7 @@ async function deepScanAll() {
           results.push({
             gameKey,
             exePath: verified,
-            exe: def.exe,
+            exe: path.basename(verified),
             md5,
             channel,
             size: folderSizeOf(verified),
@@ -7440,7 +7522,7 @@ async function deepScanAll() {
     }
   };
 
-  await Promise.all(roots.map((root) => scanDir(root)));
+  await Promise.all(roots.map((root) => scanDir(root, 0)));
   saveMd5Table(md5Table);
   return results;
 }
@@ -8105,7 +8187,8 @@ function publicGame(game) {
       const settings = (getStore().data.settings) || {};
       let customExe = settings[`silverLauncherExe_${silverLauncherChannel}`] || '';
       if (silverLauncherChannel === 'official' && !customExe) customExe = settings.silverLauncherExe || '';
-      silverLauncherReady = host.findLauncher(silverLauncherChannel, customExe).ok;
+      const gameRoot = String((active && (active.root || active.rootDir)) || game.workDir || '');
+      silverLauncherReady = host.findLauncher(silverLauncherChannel, customExe, { gameRoot }).ok;
     } catch {
       silverLauncherReady = null; // 探测失败按“未知”处理，前端保持原按钮
     }
@@ -8195,6 +8278,11 @@ function publicGame(game) {
         ...server,
         exists,
         needsRuntime,
+        runtimeStale:
+          Boolean(server.runtimeLinked) &&
+          Boolean(server.root) &&
+          typeof runtimeState.isRuntimeStale === 'function' &&
+          runtimeState.isRuntimeStale(server.root),
         /*
          * 这个渠道支持哪些能力，直接跟着 server 走。
          *
@@ -9018,6 +9106,8 @@ async function startUpdate(options = {}) {
         url: downloadUrl,
         dest: zipPath,
         expectedSize: downloadSize,
+        sourceStartIndex: options.retried ? 1 : 0,
+        directFirst: Boolean(options.directFirst),
         onProgress: (progress) => {
           const next = Math.round(progress.percent);
           const now = Date.now();
@@ -9041,11 +9131,13 @@ async function startUpdate(options = {}) {
       });
     } catch (error) {
       await fsp.rm(zipPath, { force: true }).catch(() => {});
-      // 退回直连再试一次：局域网共享和本地文件走不到这里，HTTP 才需要
+      // 退回直连/换线再试一次：局域网共享和本地文件走不到这里，HTTP 才需要
       if (options.retried || (error.retryable === false)) throw error;
-      send('toast', { message: '直连下载失败，正在重试…', type: 'info' });
+      send('toast', { message: '下载失败，正在切换线路重试…', type: 'info' });
       percent = 0;
-      return await startUpdate({ ...options, retried: true });
+      // 必须先清掉 downloading 锁再递归重试，否则入口处会直接抛「已经在下载更新了」
+      updateStatus = { ...updateStatus, downloading: false, percent: 0 };
+      return await startUpdate({ ...options, retried: true, directFirst: true });
     }
 
     const actual = await updater.sha256File(zipPath);
@@ -9564,12 +9656,14 @@ function pushState(immediate = false) {
     if (pushTimer) clearTimeout(pushTimer);
     pushTimer = null;
     win.webContents.send('state:changed', snapshot());
+    refreshTrayAndJumpList();
     return;
   }
   if (pushTimer) return;
   pushTimer = setTimeout(() => {
     pushTimer = null;
     if (win && !win.isDestroyed()) win.webContents.send('state:changed', snapshot());
+    refreshTrayAndJumpList();
   }, 120);
 }
 
@@ -10516,6 +10610,93 @@ function showWindow() {
   win.focus();
 }
 
+function triggerQuickLaunchGame(gameId) {
+  if (!gameId) return;
+  showWindow();
+  const dispatch = () => {
+    if (win && !win.isDestroyed()) {
+      win.webContents.send('tray:quick-launch', String(gameId));
+    }
+  };
+  if (win && !win.isDestroyed() && !win.webContents.isLoading()) {
+    dispatch();
+  } else if (win && !win.isDestroyed()) {
+    win.webContents.once('did-finish-load', dispatch);
+  }
+}
+
+function sendTrayMusicCmd(cmd) {
+  if (win && !win.isDestroyed()) {
+    win.webContents.send('tray:music-cmd', cmd);
+  }
+}
+
+let lastTrayGameSig = '';
+function refreshTrayAndJumpList(force = false) {
+  const games = (store && store.data && Array.isArray(store.data.games) ? store.data.games : [])
+    .filter((g) => g && g.id && (g.exePath || g.launchUrl));
+  const topGames = games.slice(0, 10);
+  const sig = topGames.map((g) => `${g.id}:${g.name}`).join('|');
+  if (!force && sig === lastTrayGameSig) return;
+  lastTrayGameSig = sig;
+
+  if (tray) {
+    try {
+      const quickLaunchSub = topGames.length
+        ? topGames.map((g) => ({
+            label: String(g.name || g.id),
+            click: () => triggerQuickLaunchGame(g.id),
+          }))
+        : [{ label: '（暂无已配置路径的游戏）', enabled: false }];
+      tray.setContextMenu(
+        Menu.buildFromTemplate([
+          { label: '打开花筱灵启动器', click: showWindow },
+          { label: '快速启动游戏', submenu: quickLaunchSub },
+          {
+            label: '音乐控制',
+            submenu: [
+              { label: '播放 / 暂停', click: () => sendTrayMusicCmd('toggle') },
+              { label: '上一首', click: () => sendTrayMusicCmd('prev') },
+              { label: '下一首', click: () => sendTrayMusicCmd('next') },
+            ],
+          },
+          { type: 'separator' },
+          { label: '悬浮小窗 (Alt+W)', click: () => toggleMiniBrowser() },
+          { label: '切换小窗穿透锁定 (Alt+L)', click: () => toggleMiniLock() },
+          { label: '小地图罗盘 (Alt+N)', click: () => toggleCompass() },
+          { label: '锁定 / 解锁罗盘位置 (Alt+K)', click: () => toggleCompassLock() },
+          { type: 'separator' },
+          {
+            label: '退出',
+            click: () => {
+              quitting = true;
+              app.quit();
+            },
+          },
+        ])
+      );
+    } catch (error) {
+      console.warn('Tray menu refresh failed:', error.message);
+    }
+  }
+
+  if (process.platform === 'win32' && typeof app.setUserTasks === 'function') {
+    try {
+      const tasks = topGames.slice(0, 6).map((g) => ({
+        program: process.execPath,
+        arguments: `--quick-launch=${String(g.id)}`,
+        iconPath: process.execPath,
+        iconIndex: 0,
+        title: `启动 ${String(g.name || g.id)}`,
+        description: `通过花筱灵启动器快速启动 ${String(g.name || g.id)}`,
+      }));
+      app.setUserTasks(tasks);
+    } catch {
+      /* JumpList is optional */
+    }
+  }
+}
+
 function installTray() {
   try {
     /* 托盘只能显式给图（不会用 exe 图标），用预先缩好并锐化过的 16×16，
@@ -10523,23 +10704,7 @@ function installTray() {
     const image = fs.existsSync(ICON_TRAY) ? loadIconImage(ICON_TRAY) : loadIconImage(ICON);
     tray = new Tray(image.isEmpty() ? nativeImage.createEmpty() : image);
     tray.setToolTip('花筱灵启动器');
-    tray.setContextMenu(
-      Menu.buildFromTemplate([
-        { label: '打开花筱灵启动器', click: showWindow },
-        { label: '悬浮小窗 (Alt+W)', click: () => toggleMiniBrowser() },
-        { label: '切换小窗穿透锁定 (Alt+L)', click: () => toggleMiniLock() },
-        { label: '小地图罗盘 (Alt+N)', click: () => toggleCompass() },
-        { label: '锁定 / 解锁罗盘位置 (Alt+K)', click: () => toggleCompassLock() },
-        { type: 'separator' },
-        {
-          label: '退出',
-          click: () => {
-            quitting = true;
-            app.quit();
-          },
-        },
-      ])
-    );
+    refreshTrayAndJumpList(true);
     tray.on('double-click', showWindow);
   } catch (error) {
     console.warn('Tray init failed:', error.message);
@@ -10589,8 +10754,10 @@ function delay(ms) {
 
 function writeLaunchLog(message) {
   try {
+    const file = path.join(app.getPath('userData'), 'launch.log');
+    rotateLogIfOversized(file);
     const line = `[${new Date().toISOString()}] ${message}\n`;
-    fs.appendFileSync(path.join(app.getPath('userData'), 'launch.log'), line, 'utf8');
+    fs.appendFileSync(file, line, 'utf8');
   } catch {
     /* ignore */
   }
@@ -10670,7 +10837,7 @@ async function pruneStaleRunning() {
   return changed;
 }
 
-async function trackGameProcess(id, exeName, startedAt, attempts = 8) {
+async function trackGameProcess(id, exeName, startedAt, attempts = 25) {
   let pid = null;
   for (let attempt = 0; attempt < attempts; attempt += 1) {
     pid = await findProcessPid(exeName);
@@ -10679,7 +10846,7 @@ async function trackGameProcess(id, exeName, startedAt, attempts = 8) {
   }
   launching.delete(id);
   if (!pid) {
-    writeLaunchLog(`launch ${id}: process ${exeName} not detected after ${attempts * 1.2}s`);
+    writeLaunchLog(`launch ${id}: process ${exeName} not detected after ${(attempts * 1.2).toFixed(1)}s`);
     return;
   }
   if (running.has(id)) return;
@@ -10688,28 +10855,39 @@ async function trackGameProcess(id, exeName, startedAt, attempts = 8) {
   pushState(true);
   clearProcessMonitor(id);
   /*
-   * 按具体 pid 探活，而不是按进程名。
-   * 异环走官方启动器时，游戏窗口关掉后官方启动器还会留一个同名 HTGame.exe
-   * 残留子进程，按名字找永远找得到，计时就停不下来（要关掉官方启动器才停）。
-   * 认住启动时抓到的那个 pid，它退出才算本局结束。
+   * 按具体 pid 探活，串行防重入 + 连续 2 次确认退出：
+   * 高负载瞬间 tasklist 可能超时或偶发报错（返回 null），跳过本轮不误判退出。
    */
+  let checking = false;
+  let missCount = 0;
   const timer = setInterval(async () => {
+    if (checking) return;
     if (!running.has(id)) {
       clearProcessMonitor(id);
       return;
     }
-    const knownPid = Number(running.get(id)?.pid) || 0;
-    const alive = knownPid > 0 ? await isPidAlive(knownPid) : false;
-    if (!alive) {
-      writeLaunchLog(`launch ${id}: pid=${knownPid} 已退出，结束计时`);
-      clearProcessMonitor(id);
-      await finishGame(id);
+    checking = true;
+    try {
+      const knownPid = Number(running.get(id)?.pid) || 0;
+      const alive = knownPid > 0 ? await isPidAlive(knownPid) : false;
+      if (alive === true) {
+        missCount = 0;
+      } else if (alive === false) {
+        missCount += 1;
+        if (missCount >= 2) {
+          writeLaunchLog(`launch ${id}: pid=${knownPid} 已退出，结束计时`);
+          clearProcessMonitor(id);
+          await finishGame(id);
+        }
+      }
+    } finally {
+      checking = false;
     }
   }, 3000);
   processMonitors.set(id, timer);
 }
 
-/** 用 tasklist 按 pid 精确探活；查不到（进程没了）返回 false，查询本身出错按 false 处理。 */
+/** 用 tasklist 按 pid 精确探活；返回 true/false，查询本身超时或异常时返回 null。 */
 async function isPidAlive(pid) {
   try {
     const stdout = await new Promise((resolve, reject) => {
@@ -10725,7 +10903,7 @@ async function isPidAlive(pid) {
     });
     return String(stdout).includes(`","${pid}"`);
   } catch {
-    return false;
+    return null;
   }
 }
 
@@ -10985,7 +11163,8 @@ function installArtProtocol() {
       if (!ART_PACK_NAMES.has(name)) return new Response('forbidden', { status: 403 });
       const userData = app.getPath('userData');
       const packId = store && store.data && store.data.settings ? store.data.settings.themePack : '';
-      const bundled = path.join(ROOT, 'src', 'assets');
+      const esmAssets = path.join(ROOT, 'src-esm', 'assets');
+      const bundled = fs.existsSync(esmAssets) ? esmAssets : path.join(ROOT, 'src', 'assets');
       /*
        * ?builtin=1：这个位置固定用内置素材，不跟主题包（2026-11-22 用户反馈：
        * 首页 hero 背景和方形立绘位要保持「没装主题」时的样子）。
@@ -11393,14 +11572,26 @@ function installIpc() {
    */
   installPassportIpc({ store, win });
 
-  installSklandIpc({
+  const sklandBridge = installSklandIpc({
     passport,
     skland,
     win,
+    userData: () => app.getPath('userData'),
+  });
+
+  const kuroBridge = installKuroIpc({
+    kuro,
+    win,
+  });
+
+  installBh3ScannerIpc({
+    win,
+    userData: () => app.getPath('userData'),
   });
 
   installGachaIpc({
     getStore: () => store,
+    adoptSklandToken: sklandBridge && sklandBridge.adoptToken,
     gachaBackupSnapshot,
     gachaBackupCredentials,
     pushState,
@@ -11610,7 +11801,7 @@ function installIpc() {
    * 数据全落 userData/codex/（设计文档 §11.1 第 4 条的数据目录隔离），
    * 不碰 GameFile.db、不改 launcher-data 既有键。
    */
-  installCodexIpc({ getStore: () => store, readHoyolabStore, pickHoyolabAccount });
+  installCodexIpc({ getStore: () => store, readHoyolabStore, pickHoyolabAccount, sklandBridge, kuroBridge });
   // 原神成就自动读取（YaeAchievement.exe → UIAF），不改其它模块
   installYaeIpc({ userData: () => app.getPath('userData'), getStore: () => store, writeLog: writeLaunchLog });
   // 星铁成就清单：achv:meta（公开资料表，只读缓存）+ 米游社星铁「成就攻略」同步
@@ -12727,6 +12918,14 @@ globalThis.__hxlNeteaseWarmup = () => startNeteaseService(normalizeNeteaseBase()
       server.runtimeLinked = true;
       server.legacyRuntime = false;
       server.incomplete = false;
+      try {
+        const azurSwitch = require('./azur-switch');
+        const azurLauncher = require('./azur-launcher');
+        const code = azurSwitch.channelToCode(channel);
+        if (code) azurLauncher.ensureInstallRegistry(code, runtime.target, (m) => writeLaunchLog(m));
+      } catch (regErr) {
+        writeLaunchLog(`[azur] 硬链接后补写注册表异常：${regErr.message}`);
+      }
       game.activeServerId = server.id;
       game.target = exe;
       game.workDir = runtime.target;
@@ -12916,22 +13115,41 @@ globalThis.__hxlNeteaseWarmup = () => startNeteaseService(normalizeNeteaseBase()
       const rel = needFix[i];
       const from = path.join(sourceRoot, rel);
       const to = path.join(targetRoot, rel);
+      const stamp = `${process.pid}-${Date.now()}-${i}`;
+      const tmp = `${to}.hxl-new-${stamp}`;
+      const bak = `${to}.hxl-old-${stamp}`;
+      let usedLink = false;
+      let backedUp = false;
       try {
         fs.mkdirSync(path.dirname(to), { recursive: true });
         try {
-          fs.unlinkSync(to);
+          fs.linkSync(from, tmp);
+          usedLink = true;
         } catch {
-          /* 不存在就算了 */
+          fs.copyFileSync(from, tmp);
         }
         try {
-          fs.linkSync(from, to);
-          linked += 1;
-        } catch (linkError) {
-          fs.copyFileSync(from, to);
-          copied += 1;
+          fs.renameSync(to, bak);
+          backedUp = true;
+        } catch (renErr) {
+          if (renErr && renErr.code !== 'ENOENT') throw renErr;
         }
+        try {
+          fs.renameSync(tmp, to);
+        } catch (commitErr) {
+          if (backedUp) {
+            try { fs.renameSync(bak, to); } catch {}
+          }
+          throw commitErr;
+        }
+        if (backedUp) {
+          try { fs.unlinkSync(bak); } catch {}
+        }
+        if (usedLink) linked += 1;
+        else copied += 1;
         fixed += 1;
       } catch (error) {
+        try { fs.unlinkSync(tmp); } catch {}
         errors.push(`${rel}: ${error.message}`);
       }
       if (i % 200 === 0 || i === needFix.length - 1) {
@@ -13959,11 +14177,25 @@ globalThis.__hxlNeteaseWarmup = () => startNeteaseService(normalizeNeteaseBase()
     return synced;
   }
 
-  async function invalidateRuntimesAfterUpdate(game) {
+  const runtimeAutoSyncInFlight = new Set();
+
+  async function invalidateRuntimesAfterUpdate(game, opts = {}) {
     const stamp = new Date().toISOString();
     const autoSync = store?.data?.settings?.hardlinkAutoSync === true;
+    const excludeServerId = String(opts?.excludeServerId || '');
+    const excludeRootNorm = opts?.excludeRoot ? path.resolve(String(opts.excludeRoot)).toLowerCase() : '';
+    const markedStale = [];
     const pending = [];
     for (const server of game.servers || []) {
+      const runtimeDir = String(server.root || '').trim();
+      const runtimeNorm = runtimeDir ? path.resolve(runtimeDir).toLowerCase() : '';
+      const isJustUpdated =
+        (excludeServerId && server.id === excludeServerId) ||
+        (excludeRootNorm && runtimeNorm && runtimeNorm === excludeRootNorm);
+      if (isJustUpdated) {
+        if (runtimeDir) await runtimeState.clearRuntimeStale(runtimeDir).catch(() => {});
+        continue;
+      }
       for (const dir of [server.root, server.originalRoot]) {
         if (!dir) continue;
         if (!isEndfieldRuntimeDir(dir)) continue;
@@ -13972,7 +14204,6 @@ globalThis.__hxlNeteaseWarmup = () => startNeteaseService(normalizeNeteaseBase()
           writeEndfieldRuntimeMarker(dir, { ...marker, base: '', updatedAt: stamp });
         }
       }
-      const runtimeDir = String(server.root || '').trim();
       if (runtimeDir && server.runtimeLinked === true && fs.existsSync(runtimeDir)) {
         const sourceRoot = runtimeSourceRootOf(server, runtimeDir);
         /* 审计 B6：先等标记落盘，再让同步去清除，避免刚写的标记被竞态删掉 */
@@ -13983,26 +14214,98 @@ globalThis.__hxlNeteaseWarmup = () => startNeteaseService(normalizeNeteaseBase()
           sourceRoot: sourceRoot || server.originalRoot || '',
           sourceUpdatedAt: stamp,
         }).catch(() => {});
+        const entry = { server, runtimeDir, runtimeNorm, sourceRoot };
+        markedStale.push(entry);
         if (autoSync) {
-          pending.push({ server, runtimeDir, sourceRoot });
+          pending.push(entry);
         }
       }
     }
+    if (markedStale.length) {
+      pushState();
+      const staleNames = markedStale
+        .map((item) => item.server.name || item.server.channel || '其他渠道')
+        .join('、');
+      if (!autoSync) {
+        send('toast', {
+          type: 'info',
+          message: `${game.name} 已更新，另 ${markedStale.length} 个硬链接渠道（${staleNames}）需要同步到新版本`,
+          action:
+            markedStale.length === 1
+              ? {
+                  kind: 'open-sophon-update',
+                  gameId: game.id,
+                  serverId: markedStale[0].server.id,
+                  label: '立即同步',
+                }
+              : {
+                  kind: 'open-server-manager',
+                  gameId: game.id,
+                  label: '去同步',
+                },
+        });
+      }
+    }
     if (!pending.length) return;
-    // 串行执行：多个渠道运行时同时下载/写盘既抢带宽也容易互相占用文件
+    const pendingNames = pending
+      .map((item) => item.server.name || item.server.channel || '其他渠道')
+      .join('、');
+    send('toast', {
+      type: 'info',
+      message: `正在后台自动同步 ${game.name} 的 ${pending.length} 个硬链接渠道（${pendingNames}）…`,
+    });
+    // 串行执行 + 目录级互斥锁：防止重复触发并发抢写，并先用 hardlink-guard 检查外部进程占用
     (async () => {
+      const hardlinkGuard = require('./hardlink-guard');
+      let okCount = 0;
+      let failCount = 0;
       for (const item of pending) {
-        if (running.has(game.id)) {
-          writeLaunchLog(`[runtime-sync] ${game.builtinKey}/${item.server.name || ''} 正在运行，跳过自动同步`);
+        if (runtimeAutoSyncInFlight.has(item.runtimeNorm)) {
+          writeLaunchLog(`[runtime-sync] ${game.builtinKey}/${item.server.name || ''} 已有同步任务在跑，跳过重复触发`);
           continue;
         }
+        if (running.has(game.id) || launching.has(game.id)) {
+          writeLaunchLog(`[runtime-sync] ${game.builtinKey}/${item.server.name || ''} 正在运行或启动中，跳过自动同步`);
+          failCount += 1;
+          continue;
+        }
+        const externalProcs = hardlinkGuard.findRunningProcesses([item.runtimeDir, item.sourceRoot].filter(Boolean));
+        if (externalProcs.length) {
+          const names = [...new Set(externalProcs.map((p) => p.name || `PID ${p.pid}`))].join('、');
+          writeLaunchLog(`[runtime-sync] 检测到外部游戏进程（${names}），跳过自动同步 ${game.builtinKey}/${item.server.name || ''}`);
+          failCount += 1;
+          continue;
+        }
+        runtimeAutoSyncInFlight.add(item.runtimeNorm);
         try {
-          await autoSyncRuntimeAfterUpdate(game, item.server, item.runtimeDir, item.sourceRoot);
+          const synced = await autoSyncRuntimeAfterUpdate(game, item.server, item.runtimeDir, item.sourceRoot);
+          if (synced && synced.ok) okCount += 1;
+          else failCount += 1;
         } catch (error) {
+          failCount += 1;
           writeLaunchLog(
             `[runtime-sync] 更新后自动同步失败 ${game.builtinKey}/${item.server.name || item.server.channel || ''}：${error.message}`
           );
+        } finally {
+          runtimeAutoSyncInFlight.delete(item.runtimeNorm);
         }
+      }
+      pushState();
+      if (okCount > 0 && failCount === 0) {
+        send('toast', {
+          type: 'success',
+          message: `${game.name} 的 ${okCount} 个硬链接渠道已自动同步到新版本`,
+        });
+      } else if (failCount > 0) {
+        send('toast', {
+          type: 'warning',
+          message: `${game.name} 渠道自动同步结束（成功 ${okCount}，跳过或失败 ${failCount}），可在多服管理中手动同步`,
+          action: {
+            kind: 'open-server-manager',
+            gameId: game.id,
+            label: '查看多服',
+          },
+        });
       }
     })();
   }
@@ -14999,6 +15302,10 @@ function startMihoyoGachaWatcher() {
         // 签名按「游戏 + 渠道目录」记，多渠道时互不干扰
         const key = `${game.id}\u0000${root}`;
         if (signature === mihoyoGachaSignatures.get(key)) continue;
+        // 持久化过期签名：上次已经确认这份缓存里的链接过期了，重启后不再空打，
+        // 直到用户在游戏里重新打开抽卡记录页（mtime 变化导致 signature 变化）才重新同步。
+        const expiredSigs = readExpiredGachaSigs();
+        if (expiredSigs[key] === signature) continue;
         // 这份缓存刚试过且失败了，冷却期内不再重复打网络；签名一变（用户重新
         // 打开抽卡记录页）自然就走下一条，冷却带的是旧签名，不会误伤。
         // 限流时冷却会更长（error.cooldownMs），所以这里按记录里存的时长判。
@@ -15019,6 +15326,7 @@ function startMihoyoGachaWatcher() {
           const result = await syncGacha({ game: game.builtinKey, installRoot: root, userData: app.getPath('userData'), api });
           mihoyoGachaSignatures.set(key, signature); // 只有真的同步成功，才把这份缓存记为已处理
           mihoyoGachaFailures.delete(key);
+          clearExpiredGachaSig(key);
           if (result.imported > 0) {
             send('gacha:updated', result);
             send('toast', { type: 'success', message: `${game.name || game.builtinKey} 抽卡记录已自动同步 ${result.imported} 条` });
@@ -15034,18 +15342,18 @@ function startMihoyoGachaWatcher() {
            */
           const cooldownMs = Number(error?.cooldownMs) || MIHOYO_GACHA_FAIL_COOLDOWN;
           mihoyoGachaFailures.set(key, { signature, at: Date.now(), cooldownMs });
-          writeLaunchLog(
-            `gacha ${game.builtinKey}: 自动同步失败（${error?.message || error}），这份缓存 ${Math.round(cooldownMs / 60000)} 分钟内不再重试`
-          );
-          /*
-           * 链接过期是唯一一种「用户必须动手才能解决」的失败（进游戏点一次抽卡
-           * 记录页）。把它单独发到前端，抽卡记录页顶部挂一条常驻提醒；同步成功
-           * 或链接刷新（签名变化触发重试）后由前端自动撤掉。限流 / 忙这类不用
-           * 用户动手的失败不发这条，免得提醒常驻却无事可做。
-           */
           const messageText = String(error?.message || error || '');
-          if (messageText.includes('过期')) {
+          const isExpiredLink = messageText.includes('过期') || /auth\s*key\s*time\s*out/i.test(messageText);
+          if (isExpiredLink) {
+            saveExpiredGachaSig(key, signature);
+            writeLaunchLog(
+              `gacha ${game.builtinKey}: 抽卡链接已过期（${messageText}），已记录该缓存签名，下次游戏内刷新抽卡页后自动恢复同步`
+            );
             send('gacha:link-expired', { game: game.builtinKey, message: messageText });
+          } else {
+            writeLaunchLog(
+              `gacha ${game.builtinKey}: 自动同步失败（${messageText}），这份缓存 ${Math.round(cooldownMs / 60000)} 分钟内不再重试`
+            );
           }
         } finally {
           mihoyoGachaWatching = false;
@@ -16107,7 +16415,14 @@ app.whenReady().then(async () => {
   app.quit();
 });
 
-app.on('second-instance', showWindow);
+app.on('second-instance', (_event, commandLine) => {
+  const arg = Array.isArray(commandLine) ? commandLine.find((a) => String(a).startsWith('--quick-launch=')) : '';
+  if (arg) {
+    const gid = arg.slice('--quick-launch='.length).trim();
+    if (gid) { triggerQuickLaunchGame(gid); return; }
+  }
+  showWindow();
+});
 
 app.on('before-quit', () => {
   quitting = true;
@@ -16151,8 +16466,54 @@ app.on('window-all-closed', (event) => {
   if (process.platform !== 'darwin' && store?.data?.settings?.closeAction !== 'tray') app.quit();
 });
 
+let sandboxRelaunchTriggered = false;
+/**
+ * 运行期沙箱启动失败自愈（exitCode=18 / systemErrorCode=740）：
+ * 即使启动前没命中提权探测（如网络共享路径、AppLocker/WDAC 或安全软件拦截沙箱），
+ * 只要 GPU/渲染子进程首次报 launch-failed (18 / 740)，立刻落盘 no-sandbox.flag
+ * 并带 --no-sandbox 重拉一次自身，避免黑屏/无窗口死循环。
+ */
+function tryRecoverSandboxLaunchFailure(source, details) {
+  if (SANDBOX_DISABLED || sandboxRelaunchTriggered || !app.isPackaged) return false;
+  if (!details || details.reason !== 'launch-failed') return false;
+  const exitCode = Number(details.exitCode);
+  const sysErr = Number(details.systemErrorCode);
+  if (exitCode !== 18 && sysErr !== 740) return false;
+  sandboxRelaunchTriggered = true;
+  try {
+    const flagPath = sandboxFallbackFlagPath();
+    fs.mkdirSync(path.dirname(flagPath), { recursive: true });
+    fs.writeFileSync(
+      flagPath,
+      JSON.stringify({ createdAt: new Date().toISOString(), source, exitCode, systemErrorCode: sysErr }, null, 2),
+      'utf8'
+    );
+  } catch {
+    /* ignore */
+  }
+  try {
+    app.releaseSingleInstanceLock();
+  } catch {
+    /* ignore */
+  }
+  try {
+    const passthrough = process.argv.slice(1).filter((arg) => arg !== '--no-sandbox');
+    const child = spawn(process.execPath, [...passthrough, '--no-sandbox'], {
+      detached: true,
+      stdio: 'ignore',
+    });
+    child.unref();
+  } catch (err) {
+    writeCrashLog('sandbox-relaunch-failed', err);
+    return false;
+  }
+  app.exit(0);
+  return true;
+}
+
 app.on('child-process-gone', (_event, details) => {
   writeCrashLog('child-process-gone', JSON.stringify(details));
+  if (tryRecoverSandboxLaunchFailure('child-process-gone', details)) return;
   /*
    * GPU 进程崩溃后 Chromium 会试着重启，连续失败最终切成软件渲染。
    * 这里等它落定再复查一次，状态真的变了就通知渲染层（它会换成静态背景）。
@@ -16162,8 +16523,33 @@ app.on('child-process-gone', (_event, details) => {
   }
 });
 
-app.on('render-process-gone', (_event, _contents, details) => {
+const expiredGachaSigStore = createExpiredGachaSigStore(() => app.getPath('userData'));
+const readExpiredGachaSigs = () => expiredGachaSigStore.read();
+const saveExpiredGachaSig = (key, signature) => expiredGachaSigStore.save(key, signature);
+const clearExpiredGachaSig = (key) => expiredGachaSigStore.clear(key);
+
+const renderCrashReloadTimes = [];
+app.on('render-process-gone', (_event, contents, details) => {
   writeCrashLog('render-process-gone', JSON.stringify(details));
+  if (tryRecoverSandboxLaunchFailure('render-process-gone', details)) return;
+  const reason = details && details.reason;
+  if ((reason === 'crashed' || reason === 'oom') && contents && !contents.isDestroyed()) {
+    const now = Date.now();
+    while (renderCrashReloadTimes.length && now - renderCrashReloadTimes[0] > 60000) {
+      renderCrashReloadTimes.shift();
+    }
+    if (renderCrashReloadTimes.length < 2) {
+      renderCrashReloadTimes.push(now);
+      writeLaunchLog(`render-process-gone (${reason}): 自动重载窗口恢复界面`);
+      setTimeout(() => {
+        try {
+          if (!contents.isDestroyed()) contents.reload();
+        } catch {
+          /* ignore */
+        }
+      }, 600);
+    }
+  }
 });
 
 /*

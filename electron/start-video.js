@@ -209,10 +209,16 @@ async function cacheStartVideo(source, relativePath, local = false) {
   if (local) {
     await fsp.copyFile(source, temporary);
   } else {
+    let videoReferer = '';
+    try {
+      videoReferer = `${new URL(source).origin}/`;
+    } catch {
+      videoReferer = '';
+    }
     const videoHeaders = {
       'user-agent': BROWSER_UA,
       accept: 'video/mp4,video/webm,video/*;q=0.9,*/*;q=0.5',
-      referer: 'https://endfield.hypergryph.com/',
+      ...(videoReferer ? { referer: videoReferer } : {}),
     };
     /*
      * 动图都是一二十兆的大文件，先走 Node 的 https 栈（独立连接、不受 Chromium
