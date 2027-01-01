@@ -31,8 +31,10 @@ const TOKEN = (process.env.GITEE_TOKEN || '').trim();
 const DRY = process.env.DRY === '1';
 
 // 要同步的顶层项：源码 + 说明文档；★排除 latest.json（Gitee 镜像版由别的脚本维护）
-// PRIVACY.md 与 docs/（README 里引用的截图）必须一起推，否则线上 404。
-const TOPS = ['electron', 'src', 'build', 'scripts', 'package.json', 'LICENSE', 'README.md', 'PRIVACY.md', 'AUTHORS.md', 'docs', '启动-安全模式.bat', '更新说明.md'];
+// PRIVACY.md 与 docs/screenshots（README 里引用的截图）必须一起推，否则线上 404。
+// ★2027-01-01：docs 下的工作日志 / 交接文档 / 计划（docs/superpowers 等）不进公开源码仓，
+//   只推 README 用到的 docs/screenshots；克隆里遗留的 docs 杂项在 reset 后统一清掉。
+const TOPS = ['electron', 'src', 'build', 'scripts', 'package.json', 'LICENSE', 'README.md', 'PRIVACY.md', 'AUTHORS.md', 'docs/screenshots', '启动-安全模式.bat', '更新说明.md'];
 const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', '.tmp', 'shots', '.cache', '.build-tools']);
 const SKIP_EXT = /\.(log|lnk)$/i;
 const SKIP_NAME = /(^|\.)(bak|old)(\.|$|-)|\.bak-/i;
@@ -91,6 +93,20 @@ function walk(dir, relBase, out) {
   if (!r.ok) { console.error('reset 失败:', safe(r.out).slice(0, 500)); process.exit(1); }
   const headBefore = git(['rev-parse', 'HEAD']).out.trim();
   console.log('  HEAD =', headBefore.slice(0, 10));
+
+  // 1-b. 清掉克隆里 docs 下的旧日志 / 交接文档 / 计划（只保留 screenshots），git add -A 会自动记为删除
+  {
+    const docsDir = path.join(CLONE, 'docs');
+    let removed = 0;
+    if (fs.existsSync(docsDir)) {
+      for (const ent of fs.readdirSync(docsDir, { withFileTypes: true })) {
+        if (ent.isDirectory() && ent.name === 'screenshots') continue;
+        fs.rmSync(path.join(docsDir, ent.name), { recursive: true, force: true });
+        removed++;
+      }
+    }
+    if (removed) console.log(`  清理克隆 docs 杂项 ${removed} 项（保留 docs/screenshots）`);
+  }
 
   // 2. 收集源码文件
   const files = [];

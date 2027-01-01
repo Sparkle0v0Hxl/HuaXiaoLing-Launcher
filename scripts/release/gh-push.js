@@ -58,8 +58,10 @@ function repoPathOf(rel) {
 const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', '.tmp', 'shots', '.cache', '.build-tools']);
 const SKIP_EXT = /\.(log|lnk)$/i;
 const SKIP_NAME = /(^|\.)(bak|old)(\.|$|-)|\.bak-/i;
-// PRIVACY.md 与 docs/（README 里引用的截图）必须一起推，否则线上 404。
-const TOPS = ['electron', 'src', 'build', 'scripts', 'package.json', 'LICENSE', 'README.md', 'PRIVACY.md', 'AUTHORS.md', 'docs', '启动-安全模式.bat','更新说明.md','latest.json'];
+// PRIVACY.md 与 docs/screenshots（README 引用的截图）必须一起推，否则线上 404。
+// ★2027-01-01：docs 下的工作日志 / 交接文档 / 计划（docs/superpowers 等）不进公开源码仓，
+//   只推 README 用到的 docs/screenshots。远端遗留的旧日志由下面的 docDeletes 顺手删掉。
+const TOPS = ['electron', 'src', 'build', 'scripts', 'package.json', 'LICENSE', 'README.md', 'PRIVACY.md', 'AUTHORS.md', 'docs/screenshots', '启动-安全模式.bat','更新说明.md','latest.json'];
 /*
  * EXCLUDE=latest.json —— 发版链路的第 ① 步必须带上它。
  *
@@ -161,11 +163,21 @@ function walk(dir, out) {
   const total = changes.reduce((a, c) => a + c.buf.length, 0);
   console.log('总计', (total / 1024).toFixed(0), 'KB');
 
+  // 远端 docs 下除 screenshots 以外的旧文件（工作日志 / 交接文档 / 计划）一并删除
+  const docDeletes = [];
+  if (!ONLY.length) {
+    for (const rp of remote.keys()) {
+      if ((rp === 'docs' || rp.startsWith('docs/')) && !rp.startsWith('docs/screenshots/')) docDeletes.push(rp);
+    }
+  }
+  if (docDeletes.length) console.log('将删除远端 docs 杂项', docDeletes.length, '个（保留 docs/screenshots）');
+
   if (DRY) { console.log('\nDRY 模式，不写入'); return; }
-  if (!changes.length) { console.log('没有差异，无需提交'); return; }
+  if (!changes.length && !docDeletes.length) { console.log('没有差异，无需提交'); return; }
 
   // 4. 建 blob
   const entries = [];
+  for (const rp of docDeletes) entries.push({ path: rp, mode: '100644', type: 'blob', sha: null });
   for (const c of changes) {
     if (remote.get(c.rp) === c.sha) { entries.push({ path: c.rp, mode: '100644', type: 'blob', sha: c.sha }); continue; }
     const r = await api('POST', `/repos/${REPO}/git/blobs`, {

@@ -1,8 +1,3 @@
-> **交付包阅读顺序（2026-12-25）**：本源码包是「花筱灵启动器」v2.16.0 在 2026-12-25 的中途交接快照。建议先读
-> [`docs/交接文档-2026-12-25-游戏页整体升级方案与接手说明.md`](docs/交接文档-2026-12-25-游戏页整体升级方案与接手说明.md)（第六节是 round32–33i 最新进展、第七节是打包清单），
-> 再看 `docs/日志-明日方舟图鉴接入与游戏页补齐-20261223.md` 第三十九~四十六节。本包不含 `node_modules`、`resources/endfield-packs`、`installer/payload` 与本机用户数据（`data` 下仅带 `covers` 与 `codex`）；需要运行请先 `npm install`（electron 45.0.0）。
-> 未完成项：P2② 崩坏3、P3 非米系（见交接文档）。同步运行副本脚本 `.tmp/sync-runtime-asar.js` 顶部硬编码了 H 盘源码/运行目录，换机器需改。
-
 <p align="center">
   <img src="build/icon.png" alt="花筱灵启动器" width="160" />
 </p>
