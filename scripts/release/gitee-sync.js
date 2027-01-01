@@ -27,7 +27,7 @@ const OWNER = 'SparkleHxl';
 const REPO = 'hxl-update';
 const FILE = 'latest.json';
 const BRANCH = 'master';
-const DEFAULT_MIRROR = 'https://ghfast.top/';
+const DEFAULT_MIRROR = 'https://ghproxy.net/';
 
 const SRC_MANIFEST = path.join(__dirname, '..', '..', 'latest.json');
 const OUT_COPY = 'H:\\HXL-pack\\gitee-latest.json';

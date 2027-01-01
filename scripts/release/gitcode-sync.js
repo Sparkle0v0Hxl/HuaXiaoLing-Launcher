@@ -34,7 +34,7 @@ const OWNER = 'huahuozuikeai';
 const REPO = 'hxl-update';
 const FILE = 'latest.json';
 const BRANCH = 'master';
-const DEFAULT_MIRROR = 'https://ghfast.top/';
+const DEFAULT_MIRROR = 'https://ghproxy.net/';
 
 const token = (process.env.GITCODE_TOKEN || '').trim();
 const mirror = (process.env.MIRROR || DEFAULT_MIRROR).replace(/\/$/, '') + '/';

@@ -19,12 +19,58 @@ const passport = require('./passport-login');
 function installPassportIpc(ctx) {
   const { store, win } = ctx;
 
+  /**
+   * 尝试从内置登录分区自动接管有效 cookie（例如用户之前已在弹窗里完成登录，
+   * 或升级前因为 loginKeys 不匹配没落盘）。
+   */
+  async function adoptFromSession(providerId) {
+    const provider = passport.PROVIDERS[providerId];
+    if (!provider) return null;
+    try {
+      const ses = session.fromPartition(`persist:passport-${providerId}`);
+      const all = await ses.cookies.get({});
+      const picked = passport.filterCookies(all, provider.cookieDomains);
+      if (!passport.hasLoginCookie(picked, provider.loginKeys)) return null;
+      if (providerId === 'perfectworld') {
+        const parsed = passport.parsePerfectWorldCookies(picked);
+        if (!parsed.ok) return null;
+        const cookieStr = passport.cookieHeader(parsed.validCookies);
+        const record = {
+          cookie: cookieStr,
+          savedAt: Date.now(),
+          provider: providerId,
+          uid: parsed.uid,
+          username: parsed.username,
+          avatarUrl: parsed.avatarUrl,
+          expiresAt: parsed.expiresAt,
+        };
+        await saveSecret(`passport-${providerId}`, JSON.stringify(record));
+        return record;
+      }
+      const cookieStr = passport.cookieHeader(picked);
+      const record = { cookie: cookieStr, savedAt: Date.now(), provider: providerId };
+      await saveSecret(`passport-${providerId}`, JSON.stringify(record));
+      return record;
+    } catch {
+      return null;
+    }
+  }
+
     ipcMain.handle('passport:login', async (_event, input = {}) => {
       const providerId = String(input.provider || '');
       const provider = passport.PROVIDERS[providerId];
       if (!provider) return { ok: false, reason: `未知的通行证渠道：${providerId}` };
 
       const ses = session.fromPartition(`persist:passport-${providerId}`);
+      if (input.clearSession || input.addAccount) {
+        try {
+          await ses.clearStorageData({
+            storages: ['cookies', 'localstorage', 'indexdb', 'serviceworkers', 'cachestorage'],
+          });
+        } catch {
+          /* ignore */
+        }
+      }
 
       return new Promise((resolve) => {
         let settled = false;
@@ -45,8 +91,8 @@ function installPassportIpc(ctx) {
         };
 
         const loginWindow = new BrowserWindow({
-          width: 520,
-          height: 720,
+          width: 560,
+          height: 740,
           parent: win && !win.isDestroyed() ? win : undefined,
           modal: false,
           show: true,
@@ -62,10 +108,6 @@ function installPassportIpc(ctx) {
         loginWindow.setMenuBarVisibility(false);
         loginWindow.webContents.setUserAgent(passport.UA);
 
-        /*
-         * 和米游社那条路一样：只认主框架加载完成，子框架（通行证页自己嵌的登录 iframe）
-         * 的加载不再触发注入，否则同样会把已经打开的登录框关掉重开。
-         */
         const inject = () => {
           if (!provider.openDialogScript) return;
           loginWindow.webContents.executeJavaScript(provider.openDialogScript, true).catch(() => {});
@@ -80,16 +122,39 @@ function installPassportIpc(ctx) {
 
         loginWindow.loadURL(provider.home).catch(() => {});
 
-        /*
-         * 轮询 cookie。不用「用户点完成」按钮，是因为各家的登录完成页
-         * 五花八门，而且有的会直接跳回站点首页；盯着 cookie 变最可靠。
-         */
         poll = setInterval(async () => {
           if (settled || !loginWindow || loginWindow.isDestroyed()) return;
           try {
             const all = await ses.cookies.get({});
             const picked = passport.filterCookies(all, provider.cookieDomains);
             if (!passport.hasLoginCookie(picked, provider.loginKeys)) return;
+            if (providerId === 'perfectworld') {
+              const parsed = passport.parsePerfectWorldCookies(picked);
+              if (!parsed.ok) return;
+              const cookieStr = passport.cookieHeader(parsed.validCookies);
+              const record = {
+                cookie: cookieStr,
+                savedAt: Date.now(),
+                provider: providerId,
+                uid: parsed.uid,
+                username: parsed.username,
+                avatarUrl: parsed.avatarUrl,
+                expiresAt: parsed.expiresAt,
+              };
+              await saveSecret(`passport-${providerId}`, JSON.stringify(record));
+              finish({
+                ok: true,
+                provider: providerId,
+                cookie: cookieStr,
+                roles: null,
+                uid: parsed.uid,
+                username: parsed.username,
+                avatarUrl: parsed.avatarUrl,
+                expiresAt: parsed.expiresAt,
+                verified: true,
+              });
+              return;
+            }
             const cookieStr = passport.cookieHeader(picked);
             const roles = await passport.fetchRoles(providerId, cookieStr);
             await saveSecret(
@@ -112,25 +177,67 @@ function installPassportIpc(ctx) {
       const providerId = String(input.provider || '');
       const provider = passport.PROVIDERS[providerId];
       if (!provider) return { ok: false, loggedIn: false, roles: null, reason: `未知的通行证渠道：${providerId}` };
+
+      let saved = null;
       const raw = await loadSecret(`passport-${providerId}`);
-      if (!raw) return { ok: true, loggedIn: false, roles: null };
-      try {
-        const saved = JSON.parse(raw);
-        /*
-         * 鹰角 / 完美的 cookie 没有能直接验证有效性的公开接口，
-         * 所以这里只报告「存过凭据」，真正的失效会在下次调用业务接口时暴露。
-         * 米家那套有 roleList 可以验，所以走的是 miyoushe 分支。
-         */
+      if (raw) {
+        try {
+          saved = JSON.parse(raw);
+        } catch {
+          saved = null;
+        }
+      }
+
+      if (providerId === 'perfectworld') {
+        let check = saved ? passport.verifyPerfectWorldSaved(saved) : { ok: false, expired: false };
+        if (!saved || !check.ok || !check.uid || !check.username) {
+          const adopted = await adoptFromSession('perfectworld');
+          if (adopted) {
+            saved = adopted;
+            check = passport.verifyPerfectWorldSaved(saved);
+          }
+        }
+        if (!saved) return { ok: true, loggedIn: false, verified: false, roles: null };
+        if (!check.ok) {
+          return {
+            ok: true,
+            loggedIn: false,
+            verified: false,
+            expired: Boolean(check.expired),
+            reason: check.reason || '完美通行证登录已过期，请重新登录',
+            savedAt: Number(saved.savedAt) || 0,
+            uid: String(saved.uid || ''),
+            username: String(saved.username || ''),
+            avatarUrl: String(saved.avatarUrl || ''),
+            roles: null,
+          };
+        }
         return {
           ok: true,
-          loggedIn: Boolean(saved.cookie),
+          loggedIn: true,
+          verified: Boolean(check.verified),
+          expired: false,
+          uid: check.uid,
+          username: check.username,
+          avatarUrl: check.avatarUrl,
+          savedAt: Number(saved.savedAt) || 0,
+          expiresAt: Number(check.expiresAt || saved.expiresAt) || 0,
           roles: null,
-          savedAt: saved.savedAt || 0,
-          verified: false,
         };
-      } catch (error) {
-        return { ok: true, loggedIn: false, roles: null, reason: String(error.message || error) };
       }
+
+      if (!saved) {
+        const adopted = await adoptFromSession(providerId);
+        if (adopted) saved = adopted;
+      }
+      if (!saved || !saved.cookie) return { ok: true, loggedIn: false, roles: null };
+      return {
+        ok: true,
+        loggedIn: Boolean(saved.cookie),
+        roles: null,
+        savedAt: saved.savedAt || 0,
+        verified: false,
+      };
     });
 
     ipcMain.handle('passport:logout', async (_event, input = {}) => {
@@ -138,7 +245,7 @@ function installPassportIpc(ctx) {
       await saveSecret(`passport-${providerId}`, '');
       try {
         const ses = session.fromPartition(`persist:passport-${providerId}`);
-        await ses.clearStorageData({ storages: ['cookies', 'localstorage', 'cachestorage'] });
+        await ses.clearStorageData({ storages: ['cookies', 'localstorage', 'indexdb', 'serviceworkers', 'cachestorage'] });
       } catch {
         /* ignore */
       }

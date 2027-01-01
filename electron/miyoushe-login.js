@@ -35,6 +35,7 @@ const PROVIDERS = {
       starrail: 'https://www.miyoushe.com/sr/',
       zzz: 'https://www.miyoushe.com/zzz/',
       bh3: 'https://www.miyoushe.com/bh3/',
+      hyg: 'https://www.miyoushe.com/planet/',
     },
     cookieDomains: ['miyoushe.com', 'mihoyo.com'],
     /*
@@ -77,7 +78,7 @@ const PROVIDERS = {
       refererRecord: 'https://webstatic.mihoyo.com/',
       refererAct: 'https://act.mihoyo.com/',
     },
-    gameBiz: { genshin: 'hk4e_cn', starrail: 'hkrpg_cn', zzz: 'nap_cn', bh3: 'bh3_cn' },
+    gameBiz: { genshin: 'hk4e_cn', starrail: 'hkrpg_cn', zzz: 'nap_cn', bh3: 'bh3_cn', hyg: 'hyg_cn' },
   },
   hoyolab: {
     id: 'hoyolab',
@@ -109,7 +110,7 @@ const PROVIDERS = {
     api: {
       roleList: 'https://sg-public-api.hoyolab.com/binding/api/getUserGameRolesByCookieToken',
       record: 'https://sg-public-api.hoyolab.com',
-      salt2: 'okr4obncj8bw5a65hbnn5oo6ixjc3l9w',
+      salt2: 'h4c1d6ywfq5bsbnbhm1bzq7bxzzv6srt',
       refererRecord: 'https://act.hoyolab.com/',
       refererAct: 'https://act.hoyolab.com/',
     },

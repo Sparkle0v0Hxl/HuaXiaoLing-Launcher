@@ -328,16 +328,74 @@ function installKuroIpc(ctx) {
     return upsertKuroAccount({ token, did, source: 'ios' });
   });
 
-  ipcMain.handle('kuro:status', async () => {
+  ipcMain.handle('kuro:status', async (_event, input = {}) => {
     const store = await readKuroStore();
-    const active = pickKuroAccount(store, store.activeId);
+    const active = pickKuroAccount(store, input && input.accountId ? input.accountId : store.activeId);
+    if (!active) {
+      return {
+        ok: true,
+        loggedIn: false,
+        verified: false,
+        activeId: '',
+        account: null,
+        accounts: [],
+        roles: [],
+      };
+    }
+    if (input && input.verify === true) {
+      const rr = await kuro.fetchRoleList(active.token, active.did, { source: active.source }).catch((e) => ({
+        ok: false,
+        error: String((e && e.message) || e || '网络校验失败'),
+      }));
+      if (rr && rr.ok) {
+        active.roles = Array.isArray(rr.roles) ? rr.roles : (active.roles || []);
+        store.accounts = store.accounts.map((a) => (a.id === active.id ? { ...a, roles: active.roles } : a));
+        await writeKuroStore(store).catch(() => {});
+        return {
+          ok: true,
+          loggedIn: true,
+          verified: true,
+          expired: false,
+          activeId: store.activeId,
+          account: publicKuroAccount(active),
+          accounts: store.accounts.map(publicKuroAccount),
+          roles: active.roles || [],
+        };
+      }
+      if (rr && (rr.tokenInvalid || Number(rr.code) === 220 || Number(rr.code) === 10901)) {
+        return {
+          ok: true,
+          loggedIn: false,
+          verified: false,
+          expired: true,
+          tokenInvalid: true,
+          reason: '库街区登录已过期，请重新登录',
+          activeId: store.activeId,
+          account: publicKuroAccount(active),
+          accounts: store.accounts.map(publicKuroAccount),
+          roles: [],
+        };
+      }
+      return {
+        ok: true,
+        loggedIn: true,
+        verified: false,
+        expired: false,
+        reason: String((rr && rr.error) || ''),
+        activeId: store.activeId,
+        account: publicKuroAccount(active),
+        accounts: store.accounts.map(publicKuroAccount),
+        roles: active.roles || [],
+      };
+    }
     return {
       ok: true,
-      loggedIn: Boolean(active),
+      loggedIn: true,
+      verified: false,
       activeId: store.activeId,
-      account: active ? publicKuroAccount(active) : null,
+      account: publicKuroAccount(active),
       accounts: store.accounts.map(publicKuroAccount),
-      roles: active ? (active.roles || []) : [],
+      roles: active.roles || [],
     };
   });
 
@@ -371,8 +429,12 @@ function installKuroIpc(ctx) {
 
   ipcMain.handle('kuro:logout', async (_event, input = {}) => {
     const store = await readKuroStore();
-    const id = String(input.accountId || input.id || store.activeId || '').trim();
-    const nextAccounts = id ? store.accounts.filter((a) => a.id !== id) : [];
+    const nextAccounts = input && input.all === true
+      ? []
+      : (() => {
+          const id = String(input.accountId || input.id || store.activeId || '').trim();
+          return id ? store.accounts.filter((a) => a.id !== id) : [];
+        })();
     const nextActive = nextAccounts[0] ? nextAccounts[0].id : '';
     await writeKuroStore({ version: KURO_STORE_VERSION, accounts: nextAccounts, activeId: nextActive });
     return {

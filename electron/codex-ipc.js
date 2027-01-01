@@ -58,6 +58,78 @@ function indexPath(game) {
   return path.join(codexDir(), `${String(game).replace(/[^\w-]/g, '')}.json`);
 }
 
+/**
+ * 异环旧缓存兼容升级：将 `*_Normal.png` 全身立绘拆分为 `icon: *_Icon.png`（256×256 正脸头像）
+ * 与 `splash/portrait: *_Normal.png`（全身立绘），无需用户手动清缓存即可立即生效。
+ */
+function upgradeNevernessArt(ch) {
+  if (!ch || typeof ch !== 'object') return ch;
+  const rawIcon = String(ch.icon || '');
+  const rawSplash = String(ch.splash || ch.portrait || '');
+  const m = /\/([^/]+_normal\.png)(?:\/|$)/i.exec(rawIcon);
+  if (!m) return ch;
+  const normalFile = decodeURIComponent(m[1]).replace(/ /g, '_');
+  const iconFile = normalFile.replace(/_normal\.png$/i, '_Icon.png');
+  const h = require('node:crypto').createHash('md5').update(iconFile).digest('hex');
+  const headIcon = `https://www.ntestation.com/images/${h[0]}/${h.slice(0, 2)}/${encodeURIComponent(iconFile)}`;
+  return {
+    ...ch,
+    icon: headIcon,
+    splash: rawSplash || rawIcon,
+    portrait: String(ch.portrait || '') || rawSplash || rawIcon,
+  };
+}
+
+const NTE_ZERO_ART = {
+  female: {
+    icon: 'https://www.ntestation.com/images/e/eb/ZeroFemale_Icon.png',
+    splash: 'https://www.ntestation.com/images/thumb/6/66/ZeroFemale_Normal.png/600px-ZeroFemale_Normal.png.webp',
+    portrait: 'https://www.ntestation.com/images/thumb/6/66/ZeroFemale_Normal.png/600px-ZeroFemale_Normal.png.webp',
+  },
+  male: {
+    icon: 'https://www.ntestation.com/images/7/75/ZeroMale_Icon.png',
+    splash: 'https://www.ntestation.com/images/thumb/8/89/ZeroMale_Normal.png/600px-ZeroMale_Normal.png.webp',
+    portrait: 'https://www.ntestation.com/images/thumb/8/89/ZeroMale_Normal.png/600px-ZeroMale_Normal.png.webp',
+  },
+};
+
+function isNevernessMc(ch) {
+  if (!ch || typeof ch !== 'object') return false;
+  const name = String(ch.name || '').trim();
+  const key = String(ch.key || '').trim();
+  const id = String(ch.id || '').trim();
+  return name === '异能者·零' || key === 'neverness:14' || id === '14' || id === '1051';
+}
+
+function applyNevernessMcGender(ch, mcGender) {
+  if (!ch || (mcGender !== 'female' && mcGender !== 'male')) return ch;
+  if (!isNevernessMc(ch)) return ch;
+  return {
+    ...ch,
+    ...NTE_ZERO_ART[mcGender],
+    mcGender,
+  };
+}
+
+function upgradeNevernessList(list, mcGender = '') {
+  return Array.isArray(list) ? list.map((item) => applyNevernessMcGender(upgradeNevernessArt(item), mcGender)) : [];
+}
+
+function upgradeGenshinList(list) {
+  if (!Array.isArray(list)) return [];
+  return list.map((c) => {
+    if (!c) return c;
+    const id = String(c.id || '');
+    if (id === '10000005') {
+      return { ...c, mcGroup: 'traveler', gender: 'male', genderLabel: '空', altGenderKey: 'genshin:10000007', displayName: '旅行者·空' };
+    }
+    if (id === '10000007') {
+      return { ...c, mcGroup: 'traveler', gender: 'female', genderLabel: '荧', altGenderKey: 'genshin:10000005', displayName: '旅行者·荧' };
+    }
+    return c;
+  });
+}
+
 /** 读盘上的索引（没有就 null）。 */
 async function readIndexFile(game) {
   try {
@@ -161,9 +233,10 @@ function applyOfficialOverrides(chars, owned, game) {
     return chars.map((c) => {
       const o = byId.get(String(c.id));
       if (!o) return c;
+      const keepFormName = game === 'starrail' && (c.mcGroup === 'trailblazer' || c.mcGroup === 'march7th' || /^开拓者·|^三月七·/.test(String(c.name || '')));
       return {
         ...c,
-        name: o.name || c.name,
+        name: keepFormName ? c.name : (o.name || c.name),
         nameIsInternal: false,
         rarity: Number(o.rarity) || c.rarity,
         // 绝区零图鉴/养成统一保留圆框大头头像（IconRoleCircle），避免被米游社方形头像覆盖成混搭
@@ -325,7 +398,7 @@ function installCodexIpc(ctx) {
    *   pickHoyolabAccount —— 多账号时挑一个（默认第一个）
    * 这两个由 main.js 传进来，和 roster-ipc.js 用的是同一套。
    */
-  const { getStore, readHoyolabStore, pickHoyolabAccount, sklandBridge, kuroBridge } = ctx || {};
+  const { getStore, readHoyolabStore, pickHoyolabAccount, sklandBridge, kuroBridge, tajiduoBridge } = ctx || {};
 
   /**
    * 取「这个游戏现在该读哪个 UID」。
@@ -392,13 +465,20 @@ function installCodexIpc(ctx) {
      * 不用等用户手点「重新拉取」，也不用等 TTL 过期。
      */
     const gameVersion = await resolveGameVersion(game).catch(() => '');
+    const nteMcGender = (game === 'neverness' && tajiduoBridge && typeof tajiduoBridge.getPlayerGender === 'function')
+      ? await tajiduoBridge.getPlayerGender().catch(() => '')
+      : '';
     if (!force) {
       const cached = await readIndexFile(game);
-      if (isIndexFresh(cached, gameVersion)) {
+      const needsMultiFormRefresh = cached && Array.isArray(cached.chars) && (
+        (game === 'starrail' && !cached.chars.some((c) => c && /^80\d\d$/.test(String(c.id || ''))))
+        || (game === 'arknights' && !cached.chars.some((c) => c && String(c.id || '') === 'char_1001_amiya2'))
+      );
+      if (isIndexFresh(cached, gameVersion) && !needsMultiFormRefresh) {
         // ★ 2026-12-18：缓存里的老数据没有 nameCard/新角色，读盘后也补一遍胡桃元数据
         const chars = enrichCodexChars(
           game,
-          game === 'genshin' ? sources.applySnapMeta(cached.chars) : cached.chars,
+          game === 'genshin' ? upgradeGenshinList(sources.applySnapMeta(cached.chars)) : (game === 'neverness' ? upgradeNevernessList(cached.chars, nteMcGender) : cached.chars),
           await officialOwnedOf(game),
         );
         return {
@@ -429,7 +509,11 @@ function installCodexIpc(ctx) {
       };
       // 落盘失败不影响本次返回（只是下次还得重拉）
       await writeIndexFile(game, payload).catch(() => {});
-      const chars = enrichCodexChars(game, payload.chars, await officialOwnedOf(game));
+      const chars = enrichCodexChars(
+        game,
+        game === 'neverness' ? upgradeNevernessList(payload.chars, nteMcGender) : payload.chars,
+        await officialOwnedOf(game),
+      );
       return { ok: true, ...payload, chars, count: chars.length, fromCache: false };
     } catch (error) {
       /*
@@ -442,7 +526,7 @@ function installCodexIpc(ctx) {
       if (stale && Array.isArray(stale.chars) && stale.chars.length) {
         const chars = enrichCodexChars(
           game,
-          game === 'genshin' ? sources.applySnapMeta(stale.chars) : stale.chars,
+          game === 'genshin' ? sources.applySnapMeta(stale.chars) : (game === 'neverness' ? upgradeNevernessList(stale.chars, nteMcGender) : stale.chars),
           await officialOwnedOf(game),
         );
         return {
@@ -496,9 +580,10 @@ function installCodexIpc(ctx) {
     if (game !== 'starrail') return { ok: false, error: '这款游戏的养成建议还没接入' };
     try {
       const idx = await sources.codexIndex(game);
-      const char = (idx.chars || []).find((c) => c.key === key) || null;
-      if (!char) return { ok: false, error: '图鉴里没有这个角色' };
+      let char = (idx.chars || []).find((c) => c.key === key) || null;
       const detail = await sources.codexDetail(key).catch(() => null);
+      if (!char && detail) char = detail;
+      if (!char) return { ok: false, error: '图鉴里没有这个角色' };
       const merged = { ...char, ...(detail || {}) };
       const growth = await sources.hsrGrowth(merged);
       /*
@@ -672,6 +757,8 @@ function installCodexIpc(ctx) {
         game,
         key,
         char: {
+          key: char.key || key,
+          id: char.id || String(key).split(':')[1] || '',
           name: char.name,
           /* 星铁的「命途」存在 weaponType 里（索引字段名统一），pathName 常为空 */
           pathName: char.pathName || char.weaponType || '',
@@ -681,6 +768,9 @@ function installCodexIpc(ctx) {
           preview: char.preview || '',
           portrait: char.portrait || '',
           splash: char.splash || '',
+          ...(char.mcGroup ? { mcGroup: char.mcGroup } : {}),
+          ...(char.gender ? { gender: char.gender, genderLabel: char.genderLabel, altGenderKey: char.altGenderKey } : {}),
+          ...(Array.isArray(char.variants) && char.variants.length ? { variants: char.variants } : {}),
         },
         growth: { ...growth, teammates, guideTeams, guideNote, guideAsOf, modes, sheets: growth.sheets || null },
       };
@@ -726,12 +816,18 @@ function installCodexIpc(ctx) {
       }
     };
 
+    const nteMcGender = (key.startsWith('neverness:') && tajiduoBridge && typeof tajiduoBridge.getPlayerGender === 'function')
+      ? await tajiduoBridge.getPlayerGender().catch(() => '')
+      : '';
     try {
-      const char = await Promise.race([
+      const rawChar = await Promise.race([
         sources.codexDetail(key),
         new Promise((_, reject) => setTimeout(() => reject(new Error('TIMEOUT')), 30000)),
       ]);
-      await writeCachedDetail(char);
+      await writeCachedDetail(rawChar);
+      const char = key.startsWith('neverness:')
+        ? applyNevernessMcGender(upgradeNevernessArt(rawChar), nteMcGender)
+        : rawChar;
       return { ok: true, char };
     } catch (error) {
       const cached = await readCachedDetail();
@@ -739,7 +835,8 @@ function installCodexIpc(ctx) {
         const char = key.startsWith('arknights:') ? applyArknightsArt(cached.char)
           : key.startsWith('zzz:') ? applyZzzArt(cached.char)
             : key.startsWith('endfield:') ? applyEndfieldCacheText(cached.char)
-              : cached.char;
+              : key.startsWith('neverness:') ? applyNevernessMcGender(upgradeNevernessArt(cached.char), nteMcGender)
+                : cached.char;
         return { ok: true, char, stale: true, error: humanizeCodexError(error), key };
       }
       const msg = error && error.message === 'TIMEOUT'
@@ -1146,8 +1243,117 @@ function installCodexIpc(ctx) {
       }
     }
 
-    /* 2026-12-23：目前只有原神 / 星铁 / 绝区零 / 终末地 / 鸣潮有玩家数据接口；其余游戏先如实说明，避免前端误显示「正在读取」。 */
-    if (!['genshin', 'starrail', 'zzz'].includes(game)) {
+    /* ── 异环（塔吉多官方异能者列表与面板）── */
+    if (game === 'neverness') {
+      const accountId = String((bound && bound.accountId) || input.accountId || '').trim();
+      const liveMemoKey = `tajiduo:neverness|${accountId || 'active'}`;
+      const liveHit = playerMemo.get(liveMemoKey);
+      if (!force && liveHit && Date.now() - liveHit.at < PLAYER_TTL_MS) {
+        return { ok: true, ...liveHit.data, fromCache: true };
+      }
+      if (!tajiduoBridge || typeof tajiduoBridge.fetchNteRoleList !== 'function') {
+        return { ok: false, needLogin: true, error: '塔吉多模块未就绪，请重启启动器后再试' };
+      }
+      try {
+        const res = await tajiduoBridge.fetchNteRoleList({ accountId });
+        if (!res || !res.ok || !Array.isArray(res.data)) {
+          return {
+            ok: false,
+            needLogin: Boolean(res && res.needLogin),
+            error: (res && res.error) || '请先登录塔吉多账号，即可读取异环异能者面板、弧盘与卡带数据',
+          };
+        }
+        let codexChars = [];
+        try {
+          const idxCached = await readIndexFile('neverness');
+          if (idxCached && Array.isArray(idxCached.chars) && idxCached.chars.length) {
+            codexChars = idxCached.chars;
+          } else {
+            const freshIdx = await sources.codexIndex('neverness');
+            codexChars = Array.isArray(freshIdx && freshIdx.chars) ? freshIdx.chars : [];
+          }
+        } catch { /* ignore */ }
+        const mcGender = String(res.gender || '').trim();
+        const byName = new Map();
+        for (const rawCh of codexChars) {
+          const ch = applyNevernessMcGender(upgradeNevernessArt(rawCh), mcGender);
+          if (ch && ch.name) byName.set(String(ch.name).trim(), ch);
+        }
+        const elemMap = { 1: '光', 2: '灵', 3: '咒', 4: '混沌', 5: '冽', 6: '幸' };
+        const owned = res.data.map((ch) => {
+          const name = String((ch && ch.name) || '').trim();
+          const meta = byName.get(name) || null;
+          const id = String((ch && ch.id) || (meta && meta.id) || name);
+          const key = String((meta && meta.key) || id);
+          const fork = (ch && ch.fork && typeof ch.fork === 'object' && ch.fork.name) ? ch.fork : null;
+          const suit = (ch && ch.suit && typeof ch.suit === 'object') ? ch.suit : null;
+          const suitItems = [
+            ...(Array.isArray(suit && suit.core) ? suit.core.map((x) => ({ ...x, slotName: '核心卡带' })) : []),
+            ...(Array.isArray(suit && suit.pie) ? suit.pie.map((x) => ({ ...x, slotName: '切片卡带' })) : []),
+          ];
+          const qualityNum = Number(ch && ch.quality) || 0;
+          const rarity = (meta && meta.rarity) || (qualityNum >= 4 ? 5 : 4);
+          const item = {
+            id,
+            key,
+            name,
+            level: Number(ch && ch.alev) || 1,
+            cons: Number(ch && ch.awakenLev) || 0,
+            slev: Number(ch && ch.slev) || 0,
+            element: (meta && meta.element) || elemMap[Number(ch && ch.elementType)] || String((ch && ch.elementType) || ''),
+            weaponType: (meta && meta.weaponType) || String((ch && ch.groupType) || ''),
+            rarity,
+            icon: (meta && meta.icon) || String((ch && (ch.icon || ch.avatar || ch.headImg || ch.pic)) || ''),
+            portrait: (meta && (meta.portrait || meta.splash || meta.icon)) || String((ch && (ch.portrait || ch.pic || ch.icon || ch.avatar)) || ''),
+            weapon: fork ? {
+              id: String(fork.id || ''),
+              name: String(fork.name || ''),
+              level: Number(fork.alev) || 1,
+              refine: Number(fork.slev) || 1,
+              buffName: String(fork.buffName || ''),
+              properties: Array.isArray(fork.properties) ? fork.properties : [],
+            } : null,
+            suit: suit ? {
+              name: String(suit.name || ''),
+              des2: String(suit.des2 || ''),
+              des4: String(suit.des4 || ''),
+              activeNum: Number(suit.suitActivateNum) || 0,
+              items: suitItems,
+            } : null,
+            properties: Array.isArray(ch && ch.properties) ? ch.properties : [],
+            skills: Array.isArray(ch && ch.skills) ? ch.skills : [],
+            citySkills: Array.isArray(ch && ch.citySkills) ? ch.citySkills : [],
+          };
+          const chRawGender = ch && (ch.gender ?? ch.sex);
+          const itemGender = (String(chRawGender ?? '') === '2' || /^f|女/i.test(String(chRawGender ?? '')))
+            ? 'female'
+            : (String(chRawGender ?? '') === '1' || /^m|男/i.test(String(chRawGender ?? '')))
+              ? 'male'
+              : mcGender;
+          return applyNevernessMcGender(item, itemGender);
+        });
+        const role = res.role || {};
+        const data = {
+          uid: String(role.roleId || role.uid || ''),
+          nickname: String(role.roleName || ''),
+          level: Number(role.roleLevel) || 0,
+          playerGender: mcGender,
+          source: 'tajiduo',
+          owned,
+          accountKey: `tajiduo:${res.accountId || accountId || 'active'}`,
+          updatedAt: Date.now(),
+        };
+        playerMemo.set(liveMemoKey, { data, at: Date.now() });
+        const roleKey = String(data.uid || '0');
+        await writePlayerFile('neverness', roleKey, data);
+        return { ok: true, ...data, fromCache: false };
+      } catch (error) {
+        return { ok: false, error: humanizeCodexError(error) };
+      }
+    }
+
+    /* 2026-12-23：目前只有原神 / 星铁 / 绝区零 / 崩坏3 / 终末地 / 鸣潮 / 异环有玩家数据接口；其余游戏先如实说明，避免前端误显示「正在读取」。 */
+    if (!['genshin', 'starrail', 'zzz', 'bh3'].includes(game)) {
       return { ok: false, error: '这款游戏暂不支持读取玩家数据（官方没有开放对外接口）' };
     }
 
@@ -1551,30 +1757,57 @@ function fromEndfieldCard(detail, codexChars = [], role = null) {
 /**
  * 把库街区 roleData（aki/roleBox/akiBox/roleData）里的 roleList[] 归一化为 codex:player 的 owned[] 结构。
  */
+const WUWA_ROVER_MALE_IDS = new Set(['1501', '1604', '1406', '1307']);
+const WUWA_ROVER_FEMALE_IDS = new Set(['1502', '1605', '1408', '1308']);
+
+function detectWuwaRoverGender(roleId, roleName) {
+  const rid = String(roleId || '').trim();
+  if (WUWA_ROVER_FEMALE_IDS.has(rid)) return 'female';
+  if (WUWA_ROVER_MALE_IDS.has(rid)) return 'male';
+  const nm = String(roleName || '');
+  if (nm.includes('女')) return 'female';
+  if (nm.includes('男')) return 'male';
+  return '';
+}
+
 function fromWuwaRoleList(rawData, codexChars = [], role = null) {
   const d = (rawData && typeof rawData === 'object') ? rawData : {};
   const list = Array.isArray(d.roleList) ? d.roleList : (Array.isArray(rawData) ? rawData : []);
-  const norm = (s) => String(s || '').trim().replace(/[·•・．.\s]/g, '');
+  const norm = (s) => String(s || '').trim().replace(/[·•・．.\s-]/g, '');
   const byName = new Map();
   for (const ch of (Array.isArray(codexChars) ? codexChars : [])) {
     if (ch && ch.name) byName.set(norm(ch.name), ch);
   }
   const uid = String((role && (role.roleId || role.uid)) || '');
+  let playerGender = '';
   const owned = list.map((r) => {
     const name = String((r && r.roleName) || '').trim();
-    const matched = byName.get(norm(name)) || null;
+    const attrName = String((r && r.attributeName) || '').trim();
+    const rid = String((r && r.roleId) || '');
+    let matched = byName.get(norm(name)) || null;
+    if (!matched && name.startsWith('漂泊者')) {
+      const g = detectWuwaRoverGender(rid, name) || playerGender || 'female';
+      if (g) playerGender = g;
+      const gZh = g === 'male' ? '男' : '女';
+      matched = byName.get(norm(`漂泊者-${gZh}-${attrName}`))
+        || (Array.isArray(codexChars) ? codexChars.find((ch) => ch && String(ch.name || '').includes(`漂泊者-${gZh}`) && (!attrName || String(ch.element || '') === attrName)) : null)
+        || null;
+    } else if (name.startsWith('漂泊者')) {
+      const g = detectWuwaRoverGender(rid, name);
+      if (g) playerGender = g;
+    }
     const skin = (r && r.roleSkin && typeof r.roleSkin === 'object') ? r.roleSkin : null;
     const pic = String((skin && skin.picUrl) || (r && r.rolePicUrl) || (matched && matched.splash) || '');
     const ico = String((skin && skin.skinIcon) || (r && r.roleIconUrl) || (matched && matched.icon) || '');
     return {
-      key: matched ? matched.key : `wutheringwaves:${(r && r.roleId) || name}`,
-      id: matched ? matched.id : String((r && r.roleId) || name),
-      avatarId: String((r && r.roleId) || ''),
-      charId: String((r && r.roleId) || ''),
+      key: matched ? matched.key : `wutheringwaves:${rid || name}`,
+      id: matched ? matched.id : (rid || name),
+      avatarId: rid,
+      charId: rid,
       uid,
-      name,
+      name: matched ? matched.name : name,
       rarity: Number(r && r.starLevel) || (matched ? matched.rarity : 5),
-      element: String((r && r.attributeName) || (matched && matched.element) || ''),
+      element: attrName || (matched && matched.element) || '',
       weaponType: String((r && r.weaponTypeName) || (matched && matched.weaponType) || ''),
       level: Number(r && r.level) || 1,
       breach: Number(r && r.breach) || 0,
@@ -1594,6 +1827,7 @@ function fromWuwaRoleList(rawData, codexChars = [], role = null) {
     uid,
     nickname: String((role && (role.roleName || role.nickname)) || ''),
     level: Number(role && role.roleLevel) || 0,
+    playerGender: playerGender || 'female',
     owned,
     source: 'kuro',
     fromOfficial: true,

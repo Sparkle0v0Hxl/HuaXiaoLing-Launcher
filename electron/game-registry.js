@@ -110,7 +110,7 @@ const CAPS = {
    * 依据是 game-features.js 里 login.provider === 'miyoushe' 的那几款，
    * 星布谷地暂无米游社 gameBiz，所以不在表内。
    */
-  miyousheLogin: ['genshin', 'starrail', 'zzz', 'bh3'],
+  miyousheLogin: ['genshin', 'starrail', 'zzz', 'bh3', 'hyg'],
 
   /*
    * HoYoPlay 预下载（提前拉下一版本的分块）。

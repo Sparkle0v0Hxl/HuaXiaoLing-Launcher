@@ -773,7 +773,7 @@ async function ensureManifests(manifests, cacheDir, onProgress, options = {}) {
   const relay = (event) =>
     onProgress?.({ ...(event || {}), phase: 'manifest', processed: done, total: list.length });
   relay({ current: `${label} 0/${list.length}` });
-  return mapLimit(list, MANIFEST_CONCURRENCY, async (manifest, index) => {
+  const results = await mapLimit(list, MANIFEST_CONCURRENCY, async (manifest, index) => {
     if (signal?.cancelled) return [];
     const files = await ensureManifest(
       manifest,
@@ -786,6 +786,11 @@ async function ensureManifests(manifests, cacheDir, onProgress, options = {}) {
     relay({ current: `${label} ${done}/${list.length}` });
     return files;
   });
+  if (cacheDir && !signal?.cancelled) {
+    const keepIds = list.map((m) => m?.manifest?.id).filter(Boolean);
+    pruneManifestCache(cacheDir, { protect: keepIds }).catch(() => {});
+  }
+  return results;
 }
 
 async function waitIfPaused(signal) {
@@ -1020,8 +1025,13 @@ async function clearChunkCache(chunkCacheDir) {
  *     但后面 Expand-Archive 还要读它，删了这次安装就废了；
  *   - 失败一律吞掉：缓存残留只是占盘，不能让它把安装搞失败。
  */
-async function pruneChannelSdkCache(cacheDir, { keep = 3, maxAgeDays = 30, protect = [] } = {}) {
-  if (!cacheDir) return;
+async function pruneChannelSdkCache(
+  cacheDir,
+  { keep = 1, maxAgeDays = 14, minAgeMs = 3600000, protect = [] } = {}
+) {
+  if (!cacheDir) return { removed: 0, freed: 0 };
+  let removed = 0;
+  let freed = 0;
   try {
     const entries = await fsp.readdir(cacheDir, { withFileTypes: true });
     const protectedNames = new Set(
@@ -1032,26 +1042,126 @@ async function pruneChannelSdkCache(cacheDir, { keep = 3, maxAgeDays = 30, prote
       // 只认根目录里的普通 zip 文件：chunks 之类的子目录、manifest_* 都不在此列
       if (!entry.isFile() || !/\.zip$/i.test(entry.name)) continue;
       try {
-        const stat = await fsp.stat(path.join(cacheDir, entry.name));
-        zips.push({ name: entry.name, mtimeMs: stat.mtimeMs });
+        const full = path.join(cacheDir, entry.name);
+        const stat = await fsp.stat(full);
+        zips.push({ name: entry.name, full, size: stat.size || 0, mtimeMs: stat.mtimeMs });
       } catch {
         /* 拿不到 mtime 的条目跳过，不做无依据的删除 */
       }
     }
-    // 新的在前：前 keep 个保留
+    // 新的在前：最多保留最新 keep 份（且在 maxAgeDays 内），超出 keep 的旧版 zip 满 minAgeMs 即清理
     zips.sort((left, right) => right.mtimeMs - left.mtimeMs);
-    const cutoff = Date.now() - maxAgeDays * 86400000;
+    const now = Date.now();
+    const maxAgeCutoff = now - maxAgeDays * 86400000;
+    const minAgeCutoff = now - minAgeMs;
     const tasks = [];
-    for (let index = keep; index < zips.length; index += 1) {
+    for (let index = 0; index < zips.length; index += 1) {
       const item = zips[index];
       if (protectedNames.has(item.name)) continue;
-      if (item.mtimeMs >= cutoff) continue;
-      tasks.push(fsp.unlink(path.join(cacheDir, item.name)).catch(() => {}));
+      const expired = item.mtimeMs < maxAgeCutoff;
+      const excessOld = index >= keep && item.mtimeMs < minAgeCutoff;
+      if (!expired && !excessOld) continue;
+      tasks.push(
+        fsp
+          .unlink(item.full)
+          .then(() => {
+            removed += 1;
+            freed += item.size;
+          })
+          .catch(() => {})
+      );
     }
     await Promise.all(tasks);
   } catch {
     /* 清理失败不影响安装 */
   }
+  return { removed, freed };
+}
+
+/*
+ * 清单缓存（sophon-cache/manifest_*）的老化清理。
+ * 每次更新/预下载/修复都会写新的 manifest_<id>_<hash>，长期不清理会堆积数十份（近百 MB）。
+ * 保留最新 maxFiles 份且累计不超过 maxBytes 且不超过 maxAgeDays 天；同时清掉超过 10 分钟的 .part/.tmp/0字节残骸。
+ */
+async function pruneManifestCache(
+  cacheDir,
+  { maxFiles = 6, maxAgeDays = 14, maxBytes = 40 * 1024 * 1024, protect = [] } = {}
+) {
+  if (!cacheDir) return { removed: 0, freed: 0 };
+  let removed = 0;
+  let freed = 0;
+  try {
+    const entries = await fsp.readdir(cacheDir, { withFileTypes: true });
+    const protectedNames = new Set(
+      (Array.isArray(protect) ? protect : [protect]).filter(Boolean).map((name) => String(name))
+    );
+    const now = Date.now();
+    const recentCutoff = now - 10 * 60 * 1000;
+    const ageCutoff = now - maxAgeDays * 86400000;
+    const manifests = [];
+    const tasks = [];
+
+    for (const entry of entries) {
+      if (!entry.isFile()) continue;
+      const full = path.join(cacheDir, entry.name);
+      let stat;
+      try {
+        stat = await fsp.stat(full);
+      } catch {
+        continue;
+      }
+      const lower = entry.name.toLowerCase();
+      if (lower.endsWith('.part') || lower.endsWith('.tmp') || stat.size === 0) {
+        if (!protectedNames.has(entry.name) && stat.mtimeMs < recentCutoff) {
+          tasks.push(
+            fsp
+              .unlink(full)
+              .then(() => {
+                removed += 1;
+                freed += stat.size || 0;
+              })
+              .catch(() => {})
+          );
+        }
+        continue;
+      }
+      if (!entry.name.startsWith('manifest_')) continue;
+      manifests.push({ name: entry.name, full, size: stat.size || 0, mtimeMs: stat.mtimeMs });
+    }
+
+    manifests.sort((a, b) => b.mtimeMs - a.mtimeMs);
+    let keptCount = 0;
+    let keptBytes = 0;
+    for (const item of manifests) {
+      const isProtected = protectedNames.has(item.name) || item.mtimeMs >= recentCutoff;
+      if (isProtected) {
+        keptCount += 1;
+        keptBytes += item.size;
+        continue;
+      }
+      const tooOld = item.mtimeMs < ageCutoff;
+      const overCount = keptCount >= maxFiles;
+      const overBytes = keptCount > 0 && keptBytes + item.size > maxBytes;
+      if (tooOld || overCount || overBytes) {
+        tasks.push(
+          fsp
+            .unlink(item.full)
+            .then(() => {
+              removed += 1;
+              freed += item.size;
+            })
+            .catch(() => {})
+        );
+      } else {
+        keptCount += 1;
+        keptBytes += item.size;
+      }
+    }
+    await Promise.all(tasks);
+  } catch {
+    /* 清理失败不影响安装 */
+  }
+  return { removed, freed };
 }
 
 async function installChannelSdk(info, targetRoot, cacheDir, onProgress, signal) {
@@ -2006,4 +2116,7 @@ module.exports = {
   // 官方「这次不用下」的黑名单：预下载/更新/补丁三条链路共用这一套读写
   loadDeletedAssets,
   isDeletedAsset,
+  // 游戏下载缓存老化清理（供启动自动清理复用）
+  pruneChannelSdkCache,
+  pruneManifestCache,
 };

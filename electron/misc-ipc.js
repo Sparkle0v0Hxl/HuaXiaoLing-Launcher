@@ -1,6 +1,6 @@
 'use strict';
 
-const { ipcMain, app, shell, dialog, net } = require('electron');
+const { ipcMain, app, shell, dialog, net, session } = require('electron');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const fsp = require('node:fs/promises');
@@ -31,6 +31,7 @@ function installMiscIpc(ctx) {
     minisign,                             // 诊断信息里的清单签名公钥
     os,
     setBh3OfficialRetry,
+    isDownloadBusy,
   } = ctx;
 
   /*
@@ -38,9 +39,52 @@ function installMiscIpc(ctx) {
    * app-ipc.js 里有一份同名同构的实现（那边是模块内局部的），这里自己留一份，
    * 免得为了一个两行的小函数再往 ctx 里加一条。
    */
-  const storageOptions = () => ({
-    bundleCovers: path.join(app.getAppPath(), 'data', 'covers'),
-  });
+  const storageOptions = () => {
+    const settings = storeRef()?.data?.settings || {};
+    return {
+      bundleCovers: path.join(app.getAppPath(), 'data', 'covers'),
+      musicLimitMB: settings.musicCacheLimitMB != null ? Number(settings.musicCacheLimitMB) : 0,
+      isBusy: typeof isDownloadBusy === 'function' ? isDownloadBusy : undefined,
+    };
+  };
+
+  /* 文件管理统计缓存（60s TTL + 并发去重）：开机后台预热后点开设置页 0ms 出结果 */
+  const STORAGE_TTL_MS = 60 * 1000;
+  let storageCache = null;
+  let storageCacheAt = 0;
+  let storageInflight = null;
+
+  function invalidateStorageCache() {
+    storageCache = null;
+    storageCacheAt = 0;
+  }
+
+  async function getStorageUsage(force = false) {
+    if (!force && storageCache && Date.now() - storageCacheAt < STORAGE_TTL_MS) {
+      return storageCache;
+    }
+    if (storageInflight && !force) return storageInflight;
+    const task = (async () => {
+      const result = await describeStorage(
+        app.getPath('userData'),
+        storeRef()?.data?.games || [],
+        storageOptions()
+      );
+      storageCache = result;
+      storageCacheAt = Date.now();
+      return result;
+    })();
+    storageInflight = task;
+    try {
+      return await task;
+    } finally {
+      if (storageInflight === task) storageInflight = null;
+    }
+  }
+
+  function primeStorageCache() {
+    getStorageUsage(false).catch(() => null);
+  }
 
   /*
    * 渲染层日志桥（2026-11-18）。
@@ -75,29 +119,57 @@ function installMiscIpc(ctx) {
   /* store 在 main.js 是模块级 let，随时可能重建，必须每次现取 */
   const storeRef = () => (typeof getStore === 'function' ? getStore() : null);
 
-    ipcMain.handle('fs:usage', () =>
-      describeStorage(app.getPath('userData'), storeRef()?.data?.games || [], storageOptions())
+    ipcMain.handle('fs:usage', async (_event, opts = {}) =>
+      getStorageUsage(Boolean(opts && opts.force))
     );
     ipcMain.handle('fs:clean', async (_event, input = {}) => {
       const id = String(input.id || '');
       const userData = app.getPath('userData');
       const games = storeRef()?.data?.games || [];
+      const opts = storageOptions();
+      // 清理前先通过 Electron Session API 释放活跃的 HTTP/媒体或离线存储缓存句柄，
+      // 显式排除 cookies 与 localstorage，确保账号登录态、收藏书签与历史记录不受影响。
+      if (id === 'webcache' || id === 'all') {
+        await session.defaultSession.clearCache().catch(() => {});
+      }
+      if (id === 'mini_browser_cache' || id === 'mini_browser' || id === 'all') {
+        await session.fromPartition('persist:mini-browser').clearCache().catch(() => {});
+      }
+      if (id === 'mini_browser_site_data') {
+        await session
+          .fromPartition('persist:mini-browser')
+          .clearStorageData({
+            storages: ['indexdb', 'serviceworkers', 'cachestorage', 'shadercache', 'filesystem'],
+          })
+          .catch(() => {});
+      }
+      let result;
       if (id === 'all') {
-        const result = await cleanSafe(userData, games, storageOptions());
+        result = await cleanSafe(userData, games, opts);
         console.log(`[文件管理] 一键清理释放 ${(result.freed / 1048576).toFixed(1)}MB`);
         if (repairMissingBackgrounds(games)) {
           await getStore().saveNow();
           pushState(true);
         }
-        return result;
+      } else {
+        result = await cleanGroup(userData, games, id, opts);
+        console.log(`[文件管理] ${id} 释放 ${(result.freed / 1048576).toFixed(1)}MB`);
+        if (
+          (id === 'backgrounds' || id === 'bg_videos' || id === 'bg_official') &&
+          repairMissingBackgrounds(games)
+        ) {
+          await getStore().saveNow();
+          pushState(true);
+        }
       }
-      const result = await cleanGroup(userData, games, id, storageOptions());
-      console.log(`[文件管理] ${id} 释放 ${(result.freed / 1048576).toFixed(1)}MB`);
-      if (id === 'backgrounds' && repairMissingBackgrounds(games)) {
-        await getStore().saveNow();
-        pushState(true);
+      invalidateStorageCache();
+      let usage = null;
+      try {
+        usage = await getStorageUsage(true);
+      } catch {
+        usage = null;
       }
-      return result;
+      return { ...result, usage };
     });
 
     ipcMain.handle('starrail:fps:set', async (_event, fps) => {
@@ -756,6 +828,8 @@ function installMiscIpc(ctx) {
         return [];
       }
     });
+
+    return { primeStorageCache, invalidateStorageCache };
 }
 
 module.exports = { installMiscIpc };

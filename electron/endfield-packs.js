@@ -665,7 +665,7 @@ async function rawManifest(directory) {
 }
 
 async function downloadFile(url, destination) {
-  const response = await fetch(url, {
+  const response = await httpFetch(url, {
     headers: { 'user-agent': UA },
     signal: AbortSignal.timeout(300000),
   });
@@ -698,6 +698,7 @@ async function downloadFile(url, destination) {
  * @param {(bytes:number)=>void} [options.onChunk] 每收到一块就报一次增量字节（用于进度条）
  */
 const DOWNLOAD_STALL_MS = 60 * 1000;
+const DOWNLOAD_CONNECT_MS = 30 * 1000;
 
 async function downloadToFile(url, destination, options = {}) {
   const { Readable, Transform } = require('node:stream');
@@ -717,16 +718,40 @@ async function downloadToFile(url, destination, options = {}) {
   if (start > 0) headers.range = `bytes=${start}-`;
 
   /*
-   * 走 segmentFetch 而不是裸 fetch：小文件现在会 6 个一起下，而 Chromium 对
-   * 同一个 host 只有 6 条 socket，全挤在里面等于没有余量；node 侧每条都是
-   * 独立连接，6 个并发就是实打实的 6 条。
+   * 用内部 AbortController 同时覆盖三件事：
+   *   1) 外部用户取消（options.signal）
+   *   2) 建连阶段 30 秒拿不到响应头（connectTimer，拿到响应立刻清掉）
+   *   3) 传输中途超过 60 秒无新字节（stallTimer）
+   * 不再设固定 10 分钟总时长上限：终末地国际服有 1.5 GB 的单个 .chk 文件，
+   * 跨海低速（200 KB/s）正常下载要超过 10 分钟，只要有数据持续进来就不该强杀。
    */
-  const response = await segmentFetch(url, {
-    headers,
-    // 取消信号优先；单次尝试超时 10 分钟，卡顿检测会在更早（60s）就接管
-    signal: options.signal || AbortSignal.timeout(10 * 60 * 1000),
-  });
+  const innerController = new AbortController();
+  const extSignal = options.signal || null;
+  const onExtAbort = () => innerController.abort(extSignal.reason || abortedError());
+  if (extSignal) {
+    if (extSignal.aborted) throw abortedError();
+    extSignal.addEventListener('abort', onExtAbort, { once: true });
+  }
+  const connectTimer = setTimeout(() => {
+    innerController.abort(new Error('连接超时（30 秒未收到响应）'));
+  }, DOWNLOAD_CONNECT_MS);
+
+  let response;
+  try {
+    response = await segmentFetch(url, {
+      headers,
+      signal: innerController.signal,
+    });
+  } catch (error) {
+    clearTimeout(connectTimer);
+    if (extSignal) extSignal.removeEventListener('abort', onExtAbort);
+    if (extSignal?.aborted) throw abortedError();
+    throw error;
+  }
+  clearTimeout(connectTimer);
+
   if (!response.ok && response.status !== 206) {
+    if (extSignal) extSignal.removeEventListener('abort', onExtAbort);
     throw new Error(`下载失败 HTTP ${response.status}`);
   }
   const resumed = response.status === 206;
@@ -749,13 +774,6 @@ async function downloadToFile(url, destination, options = {}) {
     });
   }
 
-  /*
-   * 限速：这条链路走 pipeline + 'data' 事件，回调里没法 await，所以用
-   * Transform 做背压——把等待放在 _transform 里，下游自然慢下来，pipeline
-   * 的流控语义完全不变（不会丢数据、也不会把内存撑爆）。
-   *
-   * 不限速（默认）时直接把 source 接到 file，与改动前逐行等价。
-   */
   const throttleStream = netThrottle.getLimit() > 0
     ? new Transform({
       transform(chunk, _encoding, callback) {
@@ -771,8 +789,14 @@ async function downloadToFile(url, destination, options = {}) {
   // 让上层以退避重试（续传会从半截文件继续，不会从头重下）。
   const stallTimer = setInterval(() => {
     if (Date.now() - lastDataAt > DOWNLOAD_STALL_MS) {
+      const stallErr = new Error('下载卡顿（长时间无数据）');
       try {
-        source.destroy(new Error('下载卡顿（长时间无数据）'));
+        innerController.abort(stallErr);
+      } catch {
+        /* ignore */
+      }
+      try {
+        source.destroy(stallErr);
       } catch {
         /* 已结束 */
       }
@@ -784,10 +808,13 @@ async function downloadToFile(url, destination, options = {}) {
     else await pipeline(source, file);
   } catch (error) {
     clearInterval(stallTimer);
+    if (extSignal) extSignal.removeEventListener('abort', onExtAbort);
+    if (extSignal?.aborted) throw abortedError();
     // 半截文件留着：续传时接着下，校验阶段会发现坏文件
     throw error;
   }
   clearInterval(stallTimer);
+  if (extSignal) extSignal.removeEventListener('abort', onExtAbort);
   return destination;
 }
 
@@ -845,8 +872,16 @@ const PACK_MIN_SEGMENT_SIZE = 1 * 1024 * 1024;
  * @param {(bytes:number)=>void} [options.onChunk]
  */
 async function downloadPackFile(url, destination, options = {}) {
-  const { size = 0, signal, onChunk } = options;
-  if (size >= PACK_MIN_SEGMENT_SIZE) {
+  const { size = 0, signal, onChunk, preferSingle = false } = options;
+  let hasPartial = false;
+  if (preferSingle) {
+    try {
+      hasPartial = (await fsp.stat(destination)).size > 0;
+    } catch {
+      hasPartial = false;
+    }
+  }
+  if (!preferSingle && !hasPartial && size >= PACK_MIN_SEGMENT_SIZE) {
     const plan = packSegmentPlan(size);
     let sent = 0;
     try {
@@ -869,7 +904,7 @@ async function downloadPackFile(url, destination, options = {}) {
       });
       return destination;
     } catch (error) {
-      if (signal?.aborted) throw abortedError();
+      if (signal?.aborted || error?.code === 'ABORTED') throw abortedError();
       await fsp.rm(destination, { force: true }).catch(() => {});
     }
   }
@@ -1339,7 +1374,27 @@ async function pruneStaleVfsBlocks(root, remoteFiles, onProgress) {
   return { removed, bytes };
 }
 
-async function updateEndfieldGame({ root, channel, onProgress, force, linkSources = [] } = {}) {
+function isSignalCancelled(signal) {
+  return Boolean(signal && (signal.cancelled || signal.aborted));
+}
+
+function toAbortSignal(signal) {
+  if (!signal) return undefined;
+  if (typeof signal.aborted === 'boolean' && typeof signal.addEventListener === 'function') return signal;
+  if (typeof signal.abortSignal === 'object' && signal.abortSignal) return signal.abortSignal;
+  const ctrl = new AbortController();
+  const poll = setInterval(() => {
+    if (signal.cancelled || signal.aborted) {
+      clearInterval(poll);
+      ctrl.abort(abortedError());
+    }
+  }, 250);
+  if (typeof poll.unref === 'function') poll.unref();
+  ctrl.signal.__stopPoll = () => clearInterval(poll);
+  return ctrl.signal;
+}
+
+async function updateEndfieldGame({ root, channel, onProgress, force, linkSources = [], signal } = {}) {
   const profile = profileForChannel(channel);
   if (!profile) throw new Error('没有对应的终末地渠道');
   const remote = await loadRemoteManifest(profile, true);
@@ -1360,36 +1415,14 @@ async function updateEndfieldGame({ root, channel, onProgress, force, linkSource
   }
   let updated = 0;
   let downloadedBytes = 0;
-  /*
-   * 「已就位」字节：md5 命中、跨渠道硬链接复用、真下载，三条路都要算进来。
-   * 以前只有 downloadedBytes（真下网的量），前两条路完全不增长，于是进度计量器
-   * 认为「这一趟根本没动」→ 速度恒为 0，界面像卡死。两个数含义不同，都要报。
-   */
   let doneBytes = 0;
+  let inFlightBytes = 0;
   let linkedFiles = 0;
-  /*
-   * 总量算一次就够。以前写在循环里的每次进度回调上，1688 个文件就是 1688 次
-   * 全表求和（约 285 万次加法），纯属白烧 CPU —— 进度条卡顿有一部分就是它。
-   */
+  let completedCount = 0;
+  const totalFiles = remote.files.length;
   const totalBytes = remote.files.reduce((sum, item) => sum + (item.size || 0), 0);
-  /*
-   * 同机另一份终末地（官服 / B服 / 国际服三份很常见）已经在目标版本时，
-   * 内容相同的文件直接硬链接过来，不必再为同一份字节走一遍网络。
-   * 判定口径与「本地是否已就位」一致：size + 整份 md5。
-   */
   const usableSources = linkSource.usableSources(linkSources, { targetRoot: root });
-  /*
-   * 开跑前先算「这次到底还要写多少」，空间不够就先清掉没用的旧资源块。
-   *
-   * 为什么必须先清而不是直接开跑（2026-11-25 真实故障）：
-   *   本函数只增不删，旧清单删掉的 .chk 会一直躺在盘上。1.7.2 相对 1.6.4 删了
-   *   469 个文件，盘上残留 341 个旧 .chk 共 52.9 GB；而这次要补 35.9 GB，
-   *   盘只剩 32.5 GB。没有这一手，就会一路下到 ~90% 才 ENOSPC 中断，
-   *   留下半成品，客户端报「获取资源失败，请检查网络状态重试」并退出。
-   *
-   * 清的是「块索引（.blc）已对齐目标版本」目录里、目标清单之外的块 ——
-   * 正是鹰角官方下载器每次启动自己也在做的 [RemoveUselessFiles]。
-   */
+
   let pruned = null;
   try {
     const needBytes = await measureUpdateGap(root, remote.files);
@@ -1409,103 +1442,180 @@ async function updateEndfieldGame({ root, channel, onProgress, force, linkSource
       }
     }
   } catch (error) {
-    // 预检只是优化，绝不能因为它失败而挡住更新
     console.warn('[endfield] 更新前空间预检跳过：' + (error && error.message));
   }
-  /*
-   * 空间守卫：每个要下的文件都先写 `.vela-download` 临时文件再 rename，临时文件在时
-   * 新旧两份同时存在，所以要按文件大小预留。空间不够就在这个文件开始前停下，
-   * 而不是写到一半让系统抛 ENOSPC。
-   */
+
   const spaceGuard = diskSpace.createSpaceGuard({
     dirs: [root],
     label: '游戏所在盘',
     reserveBytes: 256 * 1024 ** 2,
   });
-  for (let index = 0; index < remote.files.length; index += 1) {
-    const file = remote.files[index];
-    const target = path.resolve(root, file.path);
-    if (!target.startsWith(path.resolve(root) + path.sep)) throw new Error('游戏清单路径非法');
-    let current = false;
-    try {
-      const stat = await fsp.stat(target);
-      if (stat.size === file.size) current = (await md5File(target)) === file.md5;
-    } catch {
-      current = false;
-    }
-    if (current) {
-      doneBytes += file.size || 0;
-      onProgress?.({
-        phase: 'verify',
-        current: file.path,
-        processed: index + 1,
-        total: remote.files.length,
-        percent: remote.files.length > 0 ? Math.min(100, Math.round(((index + 1) / remote.files.length) * 1000) / 10) : 0,
-        bytesDone: doneBytes,
-        downloadedBytes,
-        totalBytes,
-      });
-      continue;
-    }
-    if (usableSources.length) {
-      const reused = await linkSource.reuseFromSources({
-        /*
-         * 注意字段名：终末地清单项是 { path, urlPath, size, md5 }，而复用函数统一读
-         * item.file。直接把 file 传进去会拿不到相对路径 → 永远命中不了（表现为
-         * 「明明有源还是全量下载」）。这里显式把 path 映射成 file。
-         */
-        file: { ...file, file: file.path },
-        target,
-        gameKey: 'endfield',
-        sources: usableSources,
-        match: async (candidate) => {
-          const stat = await fsp.stat(candidate);
-          if (stat.size !== file.size) return false;
-          return (await md5File(candidate)) === file.md5;
-        },
-      });
-      if (reused.ok) {
-        linkedFiles += 1;
-        doneBytes += file.size || 0;
-        onProgress?.({
-          phase: 'link',
-          current: file.path,
-          processed: index + 1,
-          total: remote.files.length,
-          bytesDone: doneBytes,
-          downloadedBytes,
-          totalBytes,
-        });
-        continue;
-      }
-    }
-    const temporary = `${target}.vela-download`;
-    // 真要从网络下来的文件才需要额外空间：临时文件 + 原文件会同时存在
-    await spaceGuard.check(file.size || 0);
-    // 大文件同样走多连接；小文件由 downloadPackFile 自己判断走单连接
-    await downloadPackFile(`${remote.base}/${file.urlPath}`, temporary, { size: file.size || 0 });
-    const actual = await md5File(temporary);
-    if (actual !== file.md5) {
-      await fsp.rm(temporary, { force: true });
-      throw new Error(`文件校验失败：${file.path}`);
-    }
-    await fsp.mkdir(path.dirname(target), { recursive: true });
-    await fsp.rm(target, { force: true });
-    await fsp.rename(temporary, target);
-    updated += 1;
-    downloadedBytes += file.size;
-    doneBytes += file.size || 0;
+
+  const abortSignal = toAbortSignal(signal);
+  let lastProgressAt = 0;
+  let pendingReportBytes = 0;
+
+  const emitProgress = (phase, current, forceEmit = false) => {
+    const now = Date.now();
+    if (!forceEmit && now - lastProgressAt < 200 && pendingReportBytes < 256 * 1024) return;
+    lastProgressAt = now;
+    pendingReportBytes = 0;
+    const curBytes = Math.min(totalBytes, doneBytes + inFlightBytes);
+    const percent =
+      totalBytes > 0
+        ? Math.min(100, Math.round((curBytes / totalBytes) * 1000) / 10)
+        : totalFiles > 0
+          ? Math.min(100, Math.round((completedCount / totalFiles) * 1000) / 10)
+          : 0;
     onProgress?.({
-      phase: 'download',
-      current: file.path,
-      processed: index + 1,
-      total: remote.files.length,
-      percent: remote.files.length > 0 ? Math.min(100, Math.round(((index + 1) / remote.files.length) * 1000) / 10) : 0,
-      bytesDone: doneBytes,
-      downloadedBytes,
+      phase,
+      current,
+      processed: completedCount,
+      total: totalFiles,
+      percent,
+      bytesDone: curBytes,
+      downloadedBytes: downloadedBytes + inFlightBytes,
       totalBytes,
     });
+  };
+
+  /*
+   * 先把本地已就位与跨服可硬链接复用的文件扫完，收集真正需要联网下载的文件，
+   * 按体积拆成小文件（6 路并发）与大文件（串行多连接分段），彻底避免跨海 1673 个文件
+   * 逐个串行握手，以及 1.5 GB 大文件无实时进度/无重试/10 分钟强杀死循环。
+   */
+  const pendingSmall = [];
+  const pendingBig = [];
+
+  try {
+    for (let index = 0; index < remote.files.length; index += 1) {
+      if (isSignalCancelled(signal)) throw abortedError();
+      const file = remote.files[index];
+      const target = path.resolve(root, file.path);
+      if (!target.startsWith(path.resolve(root) + path.sep)) throw new Error('游戏清单路径非法');
+      let current = false;
+      try {
+        const stat = await fsp.stat(target);
+        if (stat.size === file.size) current = (await md5File(target)) === file.md5;
+      } catch {
+        current = false;
+      }
+      if (current) {
+        doneBytes += file.size || 0;
+        completedCount += 1;
+        emitProgress('verify', file.path, completedCount === totalFiles);
+        continue;
+      }
+      if (usableSources.length) {
+        const reused = await linkSource.reuseFromSources({
+          file: { ...file, file: file.path },
+          target,
+          gameKey: 'endfield',
+          sources: usableSources,
+          match: async (candidate) => {
+            const stat = await fsp.stat(candidate);
+            if (stat.size !== file.size) return false;
+            return (await md5File(candidate)) === file.md5;
+          },
+        });
+        if (reused.ok) {
+          linkedFiles += 1;
+          doneBytes += file.size || 0;
+          completedCount += 1;
+          emitProgress('link', file.path, completedCount === totalFiles);
+          continue;
+        }
+      }
+      if ((file.size || 0) >= MIN_PARALLEL_SIZE) pendingBig.push({ file, target });
+      else pendingSmall.push({ file, target });
+    }
+
+    const downloadOneRemoteFile = async ({ file, target }) => {
+      if (isSignalCancelled(signal)) throw abortedError();
+      const temporary = `${target}.vela-download`;
+      await spaceGuard.check(file.size || 0);
+      const url = `${remote.base}/${file.urlPath}`;
+      let lastError = null;
+      for (let attempt = 1; attempt <= 5; attempt += 1) {
+        if (isSignalCancelled(signal)) throw abortedError();
+        let fileStreamed = 0;
+        // 前两次允许分段并发，分段失败后切到单连接断点续传，不再删掉已下好的半截大文件
+        const preferSingle = attempt >= 3;
+        try {
+          await downloadPackFile(url, temporary, {
+            size: file.size || 0,
+            signal: abortSignal,
+            preferSingle,
+            onChunk: (chunkBytes) => {
+              fileStreamed += chunkBytes;
+              inFlightBytes += chunkBytes;
+              pendingReportBytes += chunkBytes;
+              emitProgress('download', file.path, false);
+            },
+          });
+          const actual = await md5File(temporary);
+          if (actual !== file.md5) {
+            await fsp.rm(temporary, { force: true }).catch(() => {});
+            throw new Error(`文件校验失败：${file.path}`);
+          }
+          inFlightBytes = Math.max(0, inFlightBytes - fileStreamed);
+          lastError = null;
+          break;
+        } catch (error) {
+          inFlightBytes = Math.max(0, inFlightBytes - fileStreamed);
+          if (isSignalCancelled(signal) || error?.code === 'ABORTED') throw abortedError();
+          lastError = error;
+          if (attempt < 5) {
+            await new Promise((resolve) => setTimeout(resolve, Math.min(2000 * attempt, 10000)));
+          }
+        }
+      }
+      if (lastError) {
+        throw new Error(`${file.path} 多次下载失败：${lastError.message}`);
+      }
+      await fsp.mkdir(path.dirname(target), { recursive: true });
+      await fsp.rm(target, { force: true });
+      await fsp.rename(temporary, target);
+      updated += 1;
+      downloadedBytes += file.size || 0;
+      doneBytes += file.size || 0;
+      completedCount += 1;
+      emitProgress('download', file.path, true);
+    };
+
+    // ① 小文件 6 路并发
+    if (pendingSmall.length) {
+      let cursor = 0;
+      let firstErr = null;
+      const smallWorkers = Math.min(6, pendingSmall.length);
+      const runSmall = async () => {
+        while (cursor < pendingSmall.length && !firstErr) {
+          if (isSignalCancelled(signal)) {
+            firstErr = abortedError();
+            return;
+          }
+          const job = pendingSmall[cursor];
+          cursor += 1;
+          try {
+            await downloadOneRemoteFile(job);
+          } catch (err) {
+            if (!firstErr) firstErr = err;
+            return;
+          }
+        }
+      };
+      await Promise.all(Array.from({ length: smallWorkers }, () => runSmall()));
+      if (firstErr) throw firstErr;
+    }
+
+    // ② 大文件串行分段（单文件内部已开 10~16 路）
+    for (const job of pendingBig) {
+      await downloadOneRemoteFile(job);
+    }
+  } finally {
+    if (abortSignal && typeof abortSignal.__stopPoll === 'function') abortSignal.__stopPoll();
   }
+
   await fsp.writeFile(
     statePath,
     JSON.stringify(

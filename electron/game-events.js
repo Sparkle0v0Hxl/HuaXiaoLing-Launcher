@@ -74,6 +74,7 @@ const GAME_SOURCES = {
     { key: 'bili', kind: 'bili_zzz' },
   ],
   bh3: [{ key: 'sra', kind: 'sra', id: 'bh3' }],
+  hyg: [{ key: 'hyp_hyg', kind: 'hyp_hyg' }],
   wutheringwaves: [
     { key: 'sra', kind: 'sra', id: 'ww' },
     { key: 'bh', kind: 'bh' },
@@ -94,6 +95,7 @@ const GAME_LABEL = {
   starrail: '星穹铁道',
   zzz: '绝区零',
   bh3: '崩坏3',
+  hyg: '星布谷地',
   wutheringwaves: '鸣潮',
   neverness: '异环',
   endfield: '终末地',
@@ -150,6 +152,7 @@ const SOURCE_LABEL = {
   bili_ys: 'BWIKI · 原神往期祈愿',
   bili_zzz: 'BWIKI · 绝区零往期调频',
   bh: 'BannerHistory · 鸣潮卡池时间表（社区）',
+  hyp_hyg: '星布谷地 · HoYoPlay 官方活动与公告',
 };
 
 function loadElectron() {
@@ -1461,7 +1464,52 @@ function createGameEvents(options = {}) {
     return { items, meta: {} };
   }
 
+  async function fetchHypHyg() {
+    const url = 'https://hyp-api.mihoyo.com/hyp/hyp-connect/api/getGameContent?launcher_id=jGHBHlcOq1&game_id=ERYDdvf0w8&language=zh-cn';
+    const json = await fetchJson(url);
+    const content = (json && json.data && json.data.content) || {};
+    const posts = Array.isArray(content.posts) ? content.posts : [];
+    const banners = Array.isArray(content.banners) ? content.banners : [];
+    const firstBanner = safeUrl(banners[0] && banners[0].image && banners[0].image.url);
+    const now = nowFn();
+    const curYear = new Date(now + 8 * 3600 * 1000).getUTCFullYear();
+    const items = [];
+    for (const p of posts) {
+      const title = cleanText(p && p.title);
+      if (!title) continue;
+      const isAct = String(p && p.type || '') === 'POST_TYPE_ACTIVITY';
+      let start = now - 3 * 86400 * 1000;
+      const dm = String(p && p.date || '').match(/^(\d{1,2})\/(\d{1,2})$/);
+      if (dm) {
+        const m = Number(dm[1]);
+        const d = Number(dm[2]);
+        let y = curYear;
+        const cand = Date.UTC(y, m - 1, d, 0, 0, 0) - 8 * 3600 * 1000;
+        if (cand > now + 45 * 86400 * 1000) y -= 1;
+        start = Date.UTC(y, m - 1, d, 0, 0, 0) - 8 * 3600 * 1000;
+      }
+      const end = isAct ? Math.max(now + 14 * 86400 * 1000, start + 30 * 86400 * 1000) : LONG_TERM_FROM;
+      items.push({
+        id: `hyg:activity:hyp:${shortHash(`${title}|${p.link || ''}`)}`,
+        game: 'hyg',
+        kind: 'activity',
+        title,
+        start,
+        end,
+        longTerm: !isAct,
+        banner: firstBanner || '',
+        link: safeUrl(p && p.link),
+        tag: isAct ? '官方活动' : '官方公告',
+        kindLabel: isAct ? '社区/版本活动' : '公测公告',
+        desc: isAct ? '点击查看米游社星布谷地官方活动详情与参与方式' : '点击查看星布谷地官方公告全文',
+        source: 'hyp_hyg',
+      });
+    }
+    return { items, meta: {} };
+  }
+
   async function fetchSource(game, def) {
+    if (def.kind === 'hyp_hyg') return await fetchHypHyg();
     if (def.kind === 'bili') return await fetchBili(game);
     if (def.kind === 'bili_ys') return await fetchBiliGenshin();
     if (def.kind === 'bili_zzz') return await fetchBiliZzz();

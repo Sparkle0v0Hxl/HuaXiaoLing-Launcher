@@ -28,6 +28,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const fsp = require('node:fs/promises');
 const path = require('node:path');
+const { httpFetch } = require('./http-fetch');
 
 /* ── 常量 ──────────────────────────────────────────────────────────── */
 
@@ -182,7 +183,7 @@ async function getWithFallback(relPath, { timeout = 30000, expectJson = false, n
   for (const node of nodes) {
     const url = node + relPath;
     try {
-      const res = await fetch(url, {
+      const res = await httpFetch(url, {
         headers: { 'user-agent': UA, accept: '*/*' },
         signal: AbortSignal.timeout(timeout),
       });
@@ -294,7 +295,7 @@ async function probeRemote(channel = 'official') {
   };
   for (const node of snap.cdnNodes) {
     try {
-      const res = await fetch(node + rel, {
+      const res = await httpFetch(node + rel, {
         headers: { 'user-agent': UA },
         signal: AbortSignal.timeout(15000),
       });
@@ -443,7 +444,7 @@ async function downloadOne(file, dest, opts = {}) {
       }
       const headers = { 'user-agent': UA, accept: '*/*' };
       if (have > 0) headers.range = `bytes=${have}-`;
-      const res = await fetch(url, { headers, signal: abort });
+      const res = await httpFetch(url, { headers, signal: abort });
       if (!res.ok && res.status !== 206) {
         lastErr.push(`${node} HTTP ${res.status}`);
         continue;

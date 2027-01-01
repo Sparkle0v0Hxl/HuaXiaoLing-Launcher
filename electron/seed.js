@@ -475,8 +475,8 @@ const BUILTIN_GAMES = [
     target: '',
     args: '',
     workDir: '',
-    cover: 'covers/builtin-neverness.svg',
-    coverUrl: 'https://nte.perfectworld.com/en/images/cover260930/slide2.jpg',
+    cover: 'covers/official-neverness.jpg',
+    coverUrl: 'https://yh.wanmei.com/images/cover261217/box3Slide1.jpg',
     accent: '#67d7ff',
     favorite: false,
     demo: false,
@@ -1097,6 +1097,7 @@ async function ensureSeedData(store, userData) {
   const AZUR_LEGACY = new Set([
     'covers/builtin-azurpromilia.svg',
     'covers/official-azurpromilia-clean3.jpg',
+    'covers/official-azurpromilia.png',
     AZUR_COVER,
   ]);
   let azurCoverFixed = false;
@@ -1112,8 +1113,76 @@ async function ensureSeedData(store, userData) {
       game.startCover = AZUR_COVER;
       azurCoverFixed = true;
     }
+    if (
+      azurCoverFixed &&
+      typeof game.artUrl === 'string' &&
+      (game.artUrl.includes('azurpromilia.manjuu.com') || /\.png(?:\?|$)/i.test(game.artUrl))
+    ) {
+      game.artUrl = '';
+    }
+    if (game.cover === AZUR_COVER) {
+      try {
+        const dst = path.join(coversDir, 'official-azurpromilia.jpg');
+        const src = path.join(app.getAppPath(), 'data', 'covers', 'official-azurpromilia.jpg');
+        let dstSize = 0;
+        try {
+          dstSize = fs.statSync(dst).size;
+        } catch {
+          dstSize = 0;
+        }
+        if (dstSize < 4096 && fs.existsSync(src)) {
+          const buf = fs.readFileSync(src);
+          fs.writeFileSync(dst, buf);
+          const m = readSeedManifest(coversDir);
+          m['official-azurpromilia.jpg'] = sha1OfBuffer(buf);
+          writeSeedManifest(coversDir, m);
+        }
+        const stalePng = path.join(coversDir, 'official-azurpromilia.png');
+        if (fs.existsSync(stalePng)) fs.unlinkSync(stalePng);
+      } catch {
+        /* 不阻塞启动 */
+      }
+    }
   }
   if (azurCoverFixed) await store.saveNow();
+
+  /*
+   * 异环封面修正：旧版抓了英文官网的暗红文字图（nte.perfectworld.com/.../slide2.jpg），
+   * 换成国服官网无字高清主视觉（https://yh.wanmei.com/images/cover261217/box3Slide1.jpg）。
+   * 用户自己换过封面（非 builtin / official-neverness.jpg）一律不动。
+   */
+  const NEVERNESS_COVER = 'covers/official-neverness.jpg';
+  const NEVERNESS_CN_URL = 'https://yh.wanmei.com/images/cover261217/box3Slide1.jpg';
+  let nevernessCoverFixed = false;
+  for (const game of Array.isArray(store.data.games) ? store.data.games : []) {
+    if (game.builtinKey !== 'neverness') continue;
+    const cover = String(game.cover || '');
+    const refs = `${game.nevernessCoverUrl || ''} ${game.artUrl || ''} ${game.coverUrl || ''}`;
+    const isLegacyEn = refs.includes('nte.perfectworld.com');
+    const shouldMigrate =
+      cover === 'covers/builtin-neverness.svg' ||
+      (cover === NEVERNESS_COVER && isLegacyEn);
+    if (!shouldMigrate) continue;
+    try {
+      const src = path.join(app.getAppPath(), 'data', 'covers', 'official-neverness.jpg');
+      const dst = path.join(coversDir, 'official-neverness.jpg');
+      if (fs.existsSync(src)) {
+        const buf = fs.readFileSync(src);
+        fs.writeFileSync(dst, buf);
+        const m = readSeedManifest(coversDir);
+        m['official-neverness.jpg'] = sha1OfBuffer(buf);
+        writeSeedManifest(coversDir, m);
+      }
+    } catch {
+      /* 不阻塞启动 */
+    }
+    game.cover = NEVERNESS_COVER;
+    game.coverUrl = NEVERNESS_CN_URL;
+    game.nevernessCoverUrl = NEVERNESS_CN_URL;
+    game.artUrl = NEVERNESS_CN_URL;
+    nevernessCoverFixed = true;
+  }
+  if (nevernessCoverFixed) await store.saveNow();
 
   /*
    * 白银之城封面 / 官网修正（2026-12-12）。

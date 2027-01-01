@@ -59,7 +59,8 @@ const PROVIDERS = {
    * 完美世界通行证：异环。
    *
    * 异环官网 https://yh.wanmei.com/ 点「登录」弹出完美通行证弹窗，
-   * 支持手机验证码 + 账号密码。跨域登录页在 passport.wanmei.com。
+   * 支持手机验证码 + 账号密码。登录后在 .wanmei.com 种下 showLogon / wmLogon / logon
+   * 以及头像 wmHeadImg / headImg（见官网 wmpoplogin0.0.2.js）。
    */
   perfectworld: {
     id: 'perfectworld',
@@ -67,22 +68,23 @@ const PROVIDERS = {
     home: 'https://yh.wanmei.com/',
     methods: ['sms', 'password'],
     cookieDomains: ['wanmei.com', 'perfectworld.com'],
-    loginKeys: ['passport', 'accessToken', 'wwwtoken', 'atoken', 'login_uid'],
-    /*
-     * 完美世界没有给第三方用的角色列表接口，
-     * 完成后只保存 cookie，供将来可能的战绩抓取使用。
-     */
+    loginKeys: ['showLogon', 'wmLogon', 'logon'],
     roleApi: null,
-    /*
-     * 异环官网首页的登录按钮没有稳定 class，
-     * 用文本匹配兜，兜不到也不报错（用户自己点一下就行）。
-     */
     openDialogScript: `
       (function () {
+        if (window.__hxlPwLoginClicked) return;
+        window.__hxlPwLoginClicked = true;
         var tries = 0;
         var id = setInterval(function () {
           tries += 1;
-          if (tries > 60) { clearInterval(id); return; }
+          if (tries > 40) { clearInterval(id); return; }
+          if (typeof window.showLogin === 'function') {
+            try { window.showLogin(); clearInterval(id); return; } catch (e) {}
+          }
+          var btn = document.querySelector('.loginBeforeBtn');
+          if (btn && btn.offsetParent !== null) {
+            try { btn.click(); clearInterval(id); return; } catch (e) {}
+          }
           var nodes = document.querySelectorAll('a, button, span, div');
           for (var i = 0; i < nodes.length; i++) {
             var t = (nodes[i].textContent || '').trim();
@@ -151,6 +153,104 @@ function pickFromHeader(header, names = []) {
   return '';
 }
 
+function safeDecode(raw) {
+  try { return decodeURIComponent(String(raw || '')); } catch { return String(raw || ''); }
+}
+
+function safeBase64(raw) {
+  try {
+    const s = String(raw || '').trim();
+    if (!s) return '';
+    return Buffer.from(s, 'base64').toString('utf8').replace(/\0/g, '').trim();
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * 解析完美世界通行证（.wanmei.com）的登录 cookie。
+ *
+ * 官网 wmpoplogin0.0.2.js 协议：
+ *   showLogon = encodeURIComponent(base64(uid) + '|' + base64(username) + '|' + base64(token) + ...)
+ *   wmHeadImg / headImg = encodeURIComponent(avatarUrl)
+ */
+function parsePerfectWorldCookies(items = []) {
+  const now = Date.now();
+  const valid = (Array.isArray(items) ? items : []).filter((item) => {
+    if (!item || !item.name) return false;
+    if (typeof item.expirationDate === 'number' && item.expirationDate > 0 && item.expirationDate * 1000 <= now) {
+      return false;
+    }
+    return true;
+  });
+  const byName = new Map();
+  for (const item of valid) {
+    byName.set(String(item.name), item);
+  }
+  const showItem = byName.get('showLogon');
+  const wmLogonItem = byName.get('wmLogon') || byName.get('logon');
+  const headItem = byName.get('wmHeadImg') || byName.get('headImg');
+
+  let uid = '';
+  let username = '';
+  let token = '';
+  if (showItem && showItem.value) {
+    const parts = safeDecode(showItem.value).split('|');
+    uid = safeBase64(parts[0]);
+    username = safeBase64(parts[1]);
+    token = safeBase64(parts[2]);
+  }
+  const rawAvatar = headItem && headItem.value ? safeDecode(headItem.value).trim() : '';
+  const avatarUrl = /^https?:\/\//i.test(rawAvatar) ? rawAvatar : '';
+  const expSec = Number(showItem?.expirationDate || wmLogonItem?.expirationDate || 0);
+  const expiresAt = expSec > 0 ? Math.round(expSec * 1000) : 0;
+  const hasToken = Boolean(token || (wmLogonItem && wmLogonItem.value));
+  const ok = Boolean((uid && username && token) || (uid && hasToken));
+  return { ok, uid, username, avatarUrl, expiresAt, hasToken, validCookies: valid };
+}
+
+/** 校验已保存的完美世界通行证记录是否完整且未过期。 */
+function verifyPerfectWorldSaved(saved) {
+  if (!saved || typeof saved !== 'object' || !saved.cookie) {
+    return { ok: false, expired: false, reason: '未登录完美通行证' };
+  }
+  const expiresAt = Number(saved.expiresAt || 0);
+  if (expiresAt > 0 && expiresAt <= Date.now()) {
+    return { ok: false, expired: true, reason: '完美通行证登录已过期，请重新登录' };
+  }
+  const showRaw = pickFromHeader(saved.cookie, ['showLogon']);
+  const wmLogonRaw = pickFromHeader(saved.cookie, ['wmLogon', 'logon']);
+  const headRaw = pickFromHeader(saved.cookie, ['wmHeadImg', 'headImg']);
+  let uid = String(saved.uid || '');
+  let username = String(saved.username || '');
+  let token = '';
+  if (showRaw) {
+    const parts = safeDecode(showRaw).split('|');
+    uid = uid || safeBase64(parts[0]);
+    username = username || safeBase64(parts[1]);
+    token = safeBase64(parts[2]);
+  }
+  let avatarUrl = String(saved.avatarUrl || '');
+  if (!avatarUrl && headRaw) {
+    const decoded = safeDecode(headRaw).trim();
+    if (/^https?:\/\//i.test(decoded)) avatarUrl = decoded;
+  }
+  if (!showRaw && !wmLogonRaw) {
+    return { ok: false, expired: true, reason: '完美通行证凭据不完整，请重新登录' };
+  }
+  if (!uid && !token && !wmLogonRaw) {
+    return { ok: false, expired: true, reason: '完美通行证凭据已失效，请重新登录' };
+  }
+  return {
+    ok: true,
+    verified: Boolean(uid && (token || wmLogonRaw)),
+    uid,
+    username,
+    avatarUrl,
+    expiresAt,
+  };
+}
+
 /* ------------------------------------------------------------------ */
 /* 角色列表（目前只有米家有公开接口，留函数位给以后）                     */
 /* ------------------------------------------------------------------ */
@@ -182,6 +282,8 @@ module.exports = {
   filterCookies,
   hasLoginCookie,
   pickFromHeader,
+  parsePerfectWorldCookies,
+  verifyPerfectWorldSaved,
   fetchRoles,
   createDs2: (url, salt2) => {
     // 只有米系接口要 DS2，这里保留是为了让调用方少引一个模块

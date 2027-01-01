@@ -336,10 +336,16 @@ async function giIndex() {
   for (const [baseId, it] of byBase) {
     const variants = it.variants || [];
     const snap = SNAP_BY_ID.get(String(baseId));
+    const giMcMeta = baseId === '10000005'
+      ? { mcGroup: 'traveler', gender: 'male', genderLabel: '空', altGenderKey: 'genshin:10000007', displayName: '旅行者·空' }
+      : baseId === '10000007'
+        ? { mcGroup: 'traveler', gender: 'female', genderLabel: '荧', altGenderKey: 'genshin:10000005', displayName: '旅行者·荧' }
+        : {};
     chars.push({
       key: `genshin:${baseId}`,
       id: baseId,
       name: it.name,
+      ...giMcMeta,
       rarity: it.rarity,
       element: it.element,
       elementRaw: it.elementRaw,
@@ -609,12 +615,15 @@ async function giDetail(id) {
 
   // 用 baseId 匹配索引里的那一行（旅行者传进来的是 10000005-geo 这种）
   const baseId = String(id).split('-')[0];
+  const reqVariant = String(id).includes('-') ? String(id).split('-')[1] : '';
   const base = (await giIndex()).find((c) => c.id === baseId) || {};
 
   return {
     ...base,
-    key: `genshin:${baseId}`,
+    baseKey: `genshin:${baseId}`,
+    key: `genshin:${String(id)}`,
     id: String(id),
+    activeVariant: reqVariant || String(d.element || base.elementRaw || '').toLowerCase(),
     // variants 要带出来，详情页可以切元素形态
     variants: base.variants || [],
     name: String(d.name || base.name || ''),
@@ -851,28 +860,81 @@ const HSR_PATH = {
   Elation: '欢愉',
 };
 
+const HSR_MARCH7_VARIANTS = [
+  { key: 'starrail:1001', id: '1001', label: '存护', element: '冰', path: '存护' },
+  { key: 'starrail:1224', id: '1224', label: '巡猎', element: '虚数', path: '巡猎' },
+];
+
+function hsrMultiFormMeta(id, rawName, pathZh, elementZh) {
+  const sid = String(id || '');
+  if (/^80\d\d$/.test(sid)) {
+    const num = Number(sid);
+    const gender = num % 2 === 0 ? 'female' : 'male';
+    const genderLabel = gender === 'female' ? '星' : '穹';
+    const altId = String(gender === 'female' ? num - 1 : num + 1);
+    return {
+      isTrailblazer: true,
+      name: pathZh ? `开拓者·${pathZh}` : '开拓者',
+      mcGroup: 'trailblazer',
+      gender,
+      genderLabel,
+      altGenderKey: `starrail:${altId}`,
+      label: pathZh || elementZh || '',
+    };
+  }
+  if (sid === '1001') {
+    return {
+      name: '三月七·存护',
+      mcGroup: 'march7th',
+      variants: HSR_MARCH7_VARIANTS,
+    };
+  }
+  if (sid === '1224') {
+    return {
+      name: '三月七·巡猎',
+      mcGroup: 'march7th',
+      variants: HSR_MARCH7_VARIANTS,
+    };
+  }
+  return { name: String(rawName || '') };
+}
+
 async function hsrIndex() {
   const base = await hsrBase();
   const raw = await fetchJson(`${base}/characters.json`);
   const chars = [];
+  const tbVariants = [];
   for (const [id, it] of Object.entries(raw || {})) {
     if (!it || !it.name) continue;
-    /*
-     * ★ 2026-12-08：过滤开拓者占位条目。
-     *   80xx 是「开拓者」按命途/属性拆出来的占位，名字是 `{NICKNAME}` 模板
-     *   （玩家自定义名，官方表里不解），铺到列表里就是 7 个「{NICKNAME}」。
-     *   同时过滤掉名字里含未替换占位符的条目。
-     */
-    if (/^\{.*\}$/.test(String(it.name).trim())) continue;
+    const sid = String(id);
+    const isTb = /^80\d\d$/.test(sid);
+    if (!isTb && /^\{.*\}$/.test(String(it.name).trim())) continue;
+    const elementZh = ELEMENT_ZH[it.element] || String(it.element || '');
+    const pathZh = HSR_PATH[it.path] || String(it.path || '');
+    const mf = hsrMultiFormMeta(sid, it.name, pathZh, elementZh);
+    if (mf.isTrailblazer) {
+      tbVariants.push({
+        key: `starrail:${sid}`,
+        id: sid,
+        label: pathZh || elementZh,
+        element: elementZh,
+        path: pathZh,
+        gender: mf.gender,
+        genderLabel: mf.genderLabel,
+      });
+    }
     chars.push({
-      key: `starrail:${id}`,
-      id: String(id),
-      name: String(it.name),
+      key: `starrail:${sid}`,
+      id: sid,
+      name: mf.name,
+      ...(mf.mcGroup ? { mcGroup: mf.mcGroup } : {}),
+      ...(mf.gender ? { gender: mf.gender, genderLabel: mf.genderLabel, altGenderKey: mf.altGenderKey } : {}),
+      ...(mf.variants ? { variants: mf.variants } : {}),
       rarity: Number(it.rarity) || 0,
-      element: ELEMENT_ZH[it.element] || String(it.element || ''),
+      element: elementZh,
       elementRaw: String(it.element || ''),
       // 星铁叫「命途」不叫武器；放在同一字段里让卡片组件统一处理
-      weaponType: HSR_PATH[it.path] || String(it.path || ''),
+      weaponType: pathZh,
       weaponTypeRaw: String(it.path || ''),
       icon: String(it.icon || ''),
       preview: String(it.preview || ''),
@@ -881,6 +943,10 @@ async function hsrIndex() {
       skillIds: Array.isArray(it.skills) ? it.skills.map(String) : [],
       rankIds: Array.isArray(it.ranks) ? it.ranks.map(String) : [],
     });
+  }
+  tbVariants.sort((a, b) => Number(a.id) - Number(b.id));
+  for (const c of chars) {
+    if (c.mcGroup === 'trailblazer') c.variants = tbVariants;
   }
   chars.sort((a, b) => b.rarity - a.rarity || Number(a.id) - Number(b.id));
   return chars;
@@ -971,8 +1037,16 @@ async function hsrDetail(id) {
   ]);
   const ch = (idx || {})[String(id)] || {};
   const base = (await hsrIndex()).find((c) => c.id === String(id)) || {};
-  const charName = String(ch.name || base.name || '');
-  const wiki = await hsrWikiProfile(charName);
+  const pathZh = HSR_PATH[ch.path] || base.weaponType || '';
+  const elZh = ELEMENT_ZH[ch.element] || base.element || '';
+  const mf = hsrMultiFormMeta(String(id), ch.name || base.name || '', pathZh, elZh);
+  const charName = base.name || mf.name || String(ch.name || '');
+  let wiki = null;
+  if (mf.isTrailblazer) {
+    wiki = (pathZh ? await hsrWikiProfile(`开拓者（${pathZh}）`) : null) || await hsrWikiProfile('开拓者');
+  } else {
+    wiki = await hsrWikiProfile(charName.replace(/^三月七·.+$/, '三月七'));
+  }
 
   const skills = (ch.skills || [])
     .map((sid) => (skillsAll || {})[String(sid)])
@@ -2000,12 +2074,32 @@ function akEnsure() {
   if (akMemo && akMemo.at && Date.now() - akMemo.at < 10 * 60 * 1000) return akMemo;
   const m = { at: 0 };
   m.charsP = akFetchTable('character_table.json').then((t) => { m.chars = t; return t; });
+  m.patchP = akFetchTable('char_patch_table.json').then((t) => { m.patch = (t && t.patchChars) || {}; return m.patch; }).catch(() => { m.patch = {}; return {}; });
   m.skillsP = akFetchTable('skill_table.json').then((t) => { m.skills = t; return t; });
-  m.ready = Promise.all([m.charsP, m.skillsP]).then(() => { m.at = Date.now(); return m; });
+  m.ready = Promise.all([m.charsP, m.patchP, m.skillsP]).then(() => {
+    if (m.chars && m.patch) {
+      for (const [pid, pch] of Object.entries(m.patch)) {
+        if (pch && !m.chars[pid]) m.chars[pid] = { ...pch, isNotObtainable: false };
+      }
+    }
+    m.at = Date.now();
+    return m;
+  });
   m.ready.catch(() => { if (akMemo === m) akMemo = null; });
   akMemo = m;
   return m;
 }
+
+const AK_AMIYA_VARIANTS = [
+  { key: 'arknights:char_002_amiya', id: 'char_002_amiya', label: '术师', element: '术师' },
+  { key: 'arknights:char_1001_amiya2', id: 'char_1001_amiya2', label: '近卫', element: '近卫' },
+  { key: 'arknights:char_1037_amiya3', id: 'char_1037_amiya3', label: '医疗', element: '医疗' },
+];
+const AK_AMIYA_NAME = {
+  char_002_amiya: '阿米娅·术师',
+  char_1001_amiya2: '阿米娅·近卫',
+  char_1037_amiya3: '阿米娅·医疗',
+};
 
 function akRarityOf(ch) {
   const m = /TIER_(\d+)/.exec(String((ch && ch.rarity) || ''));
@@ -2061,10 +2155,12 @@ async function akIndex() {
     const ch = table[id];
     if (!akIsOperator(ch)) continue;
     const rarity = akRarityOf(ch);
+    const amiyaName = AK_AMIYA_NAME[id];
     chars.push({
       key: 'arknights:' + id,
       id,
-      name: String(ch.name || id),
+      name: amiyaName || String(ch.name || id),
+      ...(amiyaName ? { mcGroup: 'amiya', variants: AK_AMIYA_VARIANTS } : {}),
       rarity,
       element: AK_PROF_CN[ch.profession] || ch.profession || '',
       elementRaw: String(ch.profession || ''),
@@ -2164,10 +2260,12 @@ async function akDetail(id) {
     .map((r) => ({ label: r[0], value: typeof r[1] === 'number' && !Number.isInteger(r[1]) ? Number(r[1].toFixed(2)) : r[1] }));
   const maxLevel = finalFrame.level ? String(finalFrame.level) : '';
 
+  const amiyaName = AK_AMIYA_NAME[id];
   return {
     key: 'arknights:' + id,
     id,
-    name: String(ch.name || id),
+    name: amiyaName || String(ch.name || id),
+    ...(amiyaName ? { mcGroup: 'amiya', variants: AK_AMIYA_VARIANTS } : {}),
     rarity: akRarityOf(ch),
     element: AK_PROF_CN[ch.profession] || ch.profession || '',
     elementRaw: String(ch.profession || ''),
@@ -3353,6 +3451,15 @@ function neThumb(file, width) {
   return NE_BASE + '/images/thumb/' + h[0] + '/' + h.slice(0, 2) + '/' + encodeURIComponent(clean) + '/' + w + 'px-' + encodeURIComponent(clean) + '.webp';
 }
 
+/** 异环社区 WIKI 官方 256×256 正脸头像（*_Normal.png → *_Icon.png）。 */
+function neIconFromFile(file) {
+  const clean = String(file || '').trim().replace(/ /g, '_');
+  if (!/_normal\.png$/i.test(clean)) return '';
+  const iconFile = clean.replace(/_normal\.png$/i, '_Icon.png');
+  const h = require('node:crypto').createHash('md5').update(iconFile).digest('hex');
+  return NE_BASE + '/images/' + h[0] + '/' + h.slice(0, 2) + '/' + encodeURIComponent(iconFile);
+}
+
 async function neApi(params) {
   const q = new URLSearchParams(Object.assign({ format: 'json', formatversion: '2' }, params));
   const res = await httpFetch(NE_API + '?' + q.toString(), { headers: { 'user-agent': UA }, signal: AbortSignal.timeout(30000) });
@@ -3671,6 +3778,7 @@ function neParsePage(page) {
   const release = relM ? Number(relM[1]) : 0;
   const file1 = neFileFromRef(info['图片1'] || '');
   const splash = neThumb(file1, 600);
+  const iconUrl = neIconFromFile(file1) || splash;
   const className = neInline(info['定位'] || '').replace(/\s+/g, ' ').trim();
   const honor = neInline(info['能力'] || info['契约'] || '').trim();
   const cv = neInline(info['中文配音'] || '').trim();
@@ -3707,7 +3815,7 @@ function neParsePage(page) {
     rarity: rarity, rarityLabel: rarityLabel, element: element, elementRaw: element,
     weaponType: weaponType, className: className, honor: honor, version: version, release: release,
     gender: gender, birthday: birthday,
-    icon: splash, splash: splash,
+    icon: iconUrl, splash: splash, portrait: splash,
     facts: facts, skills: skills, constellations: constellations, resonance: resonance, stories: stories,
     hasSkills: skills.length > 0, hasCons: constellations.length > 0, hasStories: stories.length > 0,
     gapNote: skills.length ? '' : '这份资料暂时还没有收录技能数据',
@@ -3875,7 +3983,7 @@ async function neIndex() {
     return {
       key: detail.key, id: detail.id, name: detail.name, rarity: detail.rarity, rarityLabel: detail.rarityLabel,
       element: detail.element, elementRaw: detail.element, weaponType: detail.weaponType, className: detail.className,
-      honor: detail.honor, icon: detail.icon, splash: '', release: detail.release, sortIndex: pos,
+      honor: detail.honor, icon: detail.icon, splash: detail.splash || '', portrait: detail.splash || '', release: detail.release, sortIndex: pos,
       tags: [detail.rarityLabel + '级', detail.element, detail.weaponType].filter(Boolean),
     };
   }).filter(Boolean);
@@ -4521,11 +4629,285 @@ async function zzzDetail(id) {
 /* 统一的对外接口                                                      */
 /* ------------------------------------------------------------------ */
 
+/* ------------------------------------------------------------------ */
+/* 崩坏3（米游社官方圣芙蕾雅档案馆 bh3_wiki）                           */
+/* ------------------------------------------------------------------ */
+
+const BH3_WIKI_LIST = 'https://api-takumi-static.mihoyo.com/common/blackboard/bh3_wiki/v1/home/content/list?app_sn=bh3_wiki&channel_id=18';
+const BH3_WIKI_INFO = 'https://api-takumi-static.mihoyo.com/common/blackboard/bh3_wiki/v1/content/info?app_sn=bh3_wiki&content_id=';
+
+function bh3ParseFilterTags(extStr) {
+  const tags = [];
+  try {
+    const ext = JSON.parse(String(extStr || '{}'));
+    const c18 = ext && ext.c_18 && ext.c_18.filter && ext.c_18.filter.text;
+    const arr = typeof c18 === 'string' ? JSON.parse(c18) : (Array.isArray(c18) ? c18 : []);
+    for (const t of arr) if (typeof t === 'string' && t.trim()) tags.push(t.trim());
+  } catch { /* ignore */ }
+  return tags;
+}
+
+function bh3HtmlText(html) {
+  return String(html || '')
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/(p|div|li|tr|h[1-6])>/gi, '\n')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/[ \t]+/g, ' ')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+let bh3IndexMemo = null;
+
+async function bh3Index() {
+  const data = await fetchJson(BH3_WIKI_LIST, { timeout: 15000 });
+  const ch = data && data.data && Array.isArray(data.data.list) ? data.data.list[0] : null;
+  const list = (ch && Array.isArray(ch.list)) ? ch.list : [];
+  const chars = list.map((it, idx) => {
+    const id = String(it.content_id || '');
+    const tags = bh3ParseFilterTags(it.ext);
+    const pickTag = (prefix) => {
+      const hit = tags.find((t) => t.startsWith(prefix + '/'));
+      return hit ? hit.slice(prefix.length + 1).trim() : '';
+    };
+    const element = pickTag('属性') || '';
+    const initRank = pickTag('初始阶级') || '';
+    const roleName = pickTag('角色') || '';
+    const dmgTags = tags.filter((t) => t.startsWith('装甲特性/')).map((t) => t.slice(5).trim());
+    const ringDiv = pickTag('星之环分野') || '';
+    const ringTraits = tags.filter((t) => t.startsWith('星之环特性/')).map((t) => t.slice(6).trim());
+    const rarity = /^S/i.test(initRank) ? 5 : 4;
+    const weaponType = [dmgTags[0], ringDiv].filter(Boolean).join(' · ') || roleName || initRank || '';
+    return {
+      key: `bh3:${id}`,
+      id,
+      name: String(it.title || '').trim(),
+      rarity,
+      element,
+      weaponType,
+      honor: roleName,
+      icon: String(it.icon || ''),
+      splash: String(it.icon || ''),
+      summary: String(it.summary || '').trim(),
+      ringDiv,
+      ringTraits,
+      dmgTags,
+      tags,
+      sortIndex: idx,
+      release: list.length - idx,
+      wikiUrl: `https://baike.mihoyo.com/bh3/wiki/content/${id}/detail`,
+    };
+  }).filter((c) => c.id && c.name);
+  bh3IndexMemo = chars;
+  return chars;
+}
+
+async function bh3Detail(id) {
+  const sid = String(id || '').trim();
+  const baseList = bh3IndexMemo || await bh3Index().catch(() => []);
+  const base = baseList.find((c) => c.id === sid) || { key: `bh3:${sid}`, id: sid, name: sid };
+  const data = await fetchJson(`${BH3_WIKI_INFO}${encodeURIComponent(sid)}`, { timeout: 15000 });
+  const c = (data && data.data && data.data.content) || {};
+  const sections = Array.isArray(c.contents) ? c.contents : [];
+  const sec0 = sections.find((s) => s && s.name === '基本介绍') || sections[0] || {};
+  const sec1 = sections.find((s) => s && s.name === '技能介绍') || sections[1] || {};
+  const html0 = String(sec0.text || '');
+  const html1 = String(sec1.text || '');
+
+  // 提取高清立绘（跳过 data:image base64 占位图）
+  const imgUrls = [...html0.matchAll(/<img[^>]+src="(https:\/\/act-upload\.mihoyo\.com\/bh3-wiki\/[^"]+)"/gi)].map((m) => m[1]);
+  const portrait = imgUrls.find((u) => u && u !== c.icon) || String(c.icon || base.icon || '');
+
+  // 提取角色档案键值
+  const plain0 = bh3HtmlText(html0);
+  const facts = [];
+  const extractField = (label, nextStop) => {
+    const re = new RegExp(`${label}[\\s：:]+([^\\n]{1,60})`);
+    const m = re.exec(plain0);
+    if (!m) return '';
+    let v = m[1].trim();
+    if (nextStop) v = v.split(nextStop)[0].trim();
+    return v;
+  };
+  const pushF = (k, v) => { if (v && v !== '—' && !facts.some((f) => f[0] === k)) facts.push([k, v]); };
+  pushF('角色', base.honor);
+  pushF('属性', base.element || extractField('角色属性'));
+  pushF('武器类型', extractField('武器类型'));
+  pushF('角色定位', extractField('角色定位'));
+  if (base.ringDiv) pushF('星之环分野', base.ringDiv);
+  if (Array.isArray(base.ringTraits) && base.ringTraits.length) pushF('星之环特性', base.ringTraits.slice(0, 4).join(' / '));
+  pushF('中文CV', extractField('CV'));
+  pushF('外文名', extractField('外文名'));
+
+  // 解析技能条目（从技能介绍 HTML 中提取标题与段落，限制 8 条保持一屏紧凑）
+  const skills = [];
+  const plain1 = bh3HtmlText(html1);
+  const blocks = plain1.split(/\n+/).map((l) => l.trim()).filter((l) => l.length >= 2);
+  let curTitle = '';
+  let curLines = [];
+  const flushSkill = () => {
+    if (!curTitle || !curLines.length) return;
+    const desc = curLines.join('\n').trim();
+    if (desc.length >= 8 && skills.length < 8) {
+      skills.push({
+        id: `sk_${skills.length + 1}`,
+        name: curTitle.slice(0, 24),
+        kindLabel: /星之环|星环/.test(curTitle) ? '星之环' : /必杀|大招/.test(curTitle) ? '必杀技' : /武器/.test(curTitle) ? '武器技' : /闪避/.test(curTitle) ? '闪避' : /特殊|分支|蓄力/.test(curTitle) ? '特殊攻击' : /队长/.test(curTitle) ? '队长技' : '技能',
+        desc: desc.slice(0, 480),
+        icon: '',
+      });
+    }
+    curTitle = '';
+    curLines = [];
+  };
+  for (const line of blocks.slice(0, 120)) {
+    if (line.length <= 18 && !/[。！？，；：]$/.test(line) && !/^\d/.test(line)) {
+      flushSkill();
+      curTitle = line;
+    } else if (curTitle) {
+      if (curLines.join('\n').length < 460) curLines.push(line);
+    }
+  }
+  flushSkill();
+
+  return {
+    ...base,
+    key: `bh3:${sid}`,
+    id: sid,
+    name: String(c.title || base.name || ''),
+    icon: String(c.icon || base.icon || ''),
+    splash: portrait,
+    portrait,
+    desc: String(c.summary || base.summary || ''),
+    facts,
+    skills,
+    constellations: [],
+    materials: [],
+    wikiUrl: `https://baike.mihoyo.com/bh3/wiki/content/${sid}/detail`,
+    hasSkills: skills.length > 0,
+    hasCons: false,
+    hasMaterials: false,
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* 星布谷地（米游社官方观测枢百科 hyg_wiki 全图鉴 600+ 词条）              */
+/* ------------------------------------------------------------------ */
+
+const HYG_WIKI_CHANNELS = [
+  { id: 12, label: '友邻', baseRarity: 5 },
+  { id: 35, label: '作物', baseRarity: 4 },
+  { id: 37, label: '菜肴', baseRarity: 4 },
+  { id: 32, label: '水生生物', baseRarity: 4 },
+  { id: 34, label: '陆地生物', baseRarity: 4 },
+  { id: 33, label: '海岸生物', baseRarity: 4 },
+  { id: 39, label: '花卉', baseRarity: 4 },
+  { id: 40, label: '环境植物', baseRarity: 4 },
+  { id: 41, label: '采摘材料', baseRarity: 4 },
+  { id: 42, label: '杂物', baseRarity: 4 },
+];
+
+let hygIndexMemo = null;
+
+async function hygIndex() {
+  const results = await Promise.all(
+    HYG_WIKI_CHANNELS.map(async (ch) => {
+      try {
+        const url = `https://api-takumi-static.mihoyo.com/common/blackboard/hyg_wiki/v1/home/content/list?app_sn=hyg_wiki&channel_id=${ch.id}`;
+        const j = await fetchJson(url, { timeout: 12000 });
+        const grp = j && j.data && Array.isArray(j.data.list) ? j.data.list[0] : null;
+        return { ch, list: (grp && Array.isArray(grp.list)) ? grp.list : [] };
+      } catch {
+        return { ch, list: [] };
+      }
+    }),
+  );
+  const chars = [];
+  const seen = new Set();
+  let sortIdx = 0;
+  for (const { ch, list } of results) {
+    for (const it of list) {
+      const id = String(it && it.content_id || '').trim();
+      const name = String(it && it.title || '').trim();
+      if (!id || !name || seen.has(id)) continue;
+      seen.add(id);
+      const tags = [];
+      try {
+        const ext = JSON.parse(String(it.ext || '{}'));
+        const fText = ext && ext[`c_${ch.id}`] && ext[`c_${ch.id}`].filter && ext[`c_${ch.id}`].filter.text;
+        const arr = typeof fText === 'string' ? JSON.parse(fText) : (Array.isArray(fText) ? fText : []);
+        for (const t of arr) if (typeof t === 'string' && t.trim()) tags.push(t.trim());
+      } catch { /* ignore */ }
+      const subParts = tags.map((t) => (t.includes('/') ? t.split('/').slice(1).join('/') : t)).filter(Boolean);
+      const isRare = ch.baseRarity >= 5 || /果王|奇异|传奇|稀有|限定/.test(name + ' ' + subParts.join(' '));
+      chars.push({
+        key: `hyg:${id}`,
+        id,
+        name,
+        rarity: isRare ? 5 : 4,
+        element: ch.label,
+        weaponType: subParts.slice(0, 2).join(' · '),
+        icon: String(it.icon || ''),
+        splash: String(it.icon || ''),
+        portrait: String(it.icon || ''),
+        summary: String(it.summary || '').trim(),
+        tags,
+        sortIndex: sortIdx++,
+        release: 0,
+        wikiUrl: `https://baike.mihoyo.com/planet/wiki/content/${id}/detail`,
+      });
+    }
+  }
+  hygIndexMemo = chars;
+  return chars;
+}
+
+async function hygDetail(id) {
+  const sid = String(id || '').trim();
+  const list = hygIndexMemo || await hygIndex().catch(() => []);
+  const item = list.find((c) => c.id === sid);
+  if (!item) throw new Error(`未找到星布谷地词条：${sid}`);
+  const facts = [['图鉴分类', item.element]];
+  for (const t of (Array.isArray(item.tags) ? item.tags : [])) {
+    const slash = t.indexOf('/');
+    if (slash > 0) {
+      const k = t.slice(0, slash).trim();
+      const v = t.slice(slash + 1).trim();
+      if (k && v) facts.push([k, v]);
+    }
+  }
+  const summaryParts = String(item.summary || '')
+    .split(/[,，]+/)
+    .map((s) => s.trim())
+    .filter((s) => s && s !== item.name && !/^星布谷地/.test(s) && s !== item.element);
+  const desc = summaryParts.length ? summaryParts.join(' · ') : (item.summary || `${item.name}（${item.element}）`);
+  return {
+    ...item,
+    facts,
+    desc,
+    skills: [],
+    constellations: [],
+    materials: [],
+    hasSkills: false,
+    hasCons: false,
+    hasMaterials: false,
+  };
+}
+
 /** 支持图鉴的游戏 → 索引函数。 */
 const INDEXERS = {
   genshin: giIndex,
   starrail: hsrIndex,
   zzz: zzzIndex,
+  bh3: bh3Index,
+  hyg: hygIndex,
   arknights: akIndex,
   endfield: efIndex,
   azurpromilia: azIndex,
@@ -4537,6 +4919,8 @@ const INDEXERS = {
 const DETAILERS = {
   genshin: giDetail,
   starrail: hsrDetail,
+  bh3: bh3Detail,
+  hyg: hygDetail,
   arknights: akDetail,
   endfield: efDetail,
   azurpromilia: azDetail,

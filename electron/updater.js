@@ -72,8 +72,8 @@ const DEFAULT_TIMEOUT = 15000;
  * 卡满超时，用户在「正在连接下载服务器…」上干等十几秒。
  */
 const MANIFEST_TIMEOUT = 6000;
-/** 已经拿到一份可用清单后，最多再等别的源这么久（等更高版本的那份）。 */
-const MANIFEST_GRACE = 1800;
+/** 已经拿到一份可用远端清单后，最多再等别的源这么久（等更高版本的那份）。 */
+const MANIFEST_GRACE = 3000;
 /** 下载断线时最多重试几次（不含第一次）。 */
 const DOWNLOAD_RETRIES = 2;
 
@@ -344,6 +344,7 @@ async function resolveManifest(candidates) {
   let index = 0;
   for (const candidate of list) {
     const order = index;
+    const isRemote = isHttpLocation(candidate);
     index += 1;
     readManifest(candidate)
       .then(
@@ -366,11 +367,11 @@ async function resolveManifest(candidates) {
             }
           }
           /*
-           * 已经有可用结果了，就别让剩下那条死链再把用户拖满一个超时。
-           * 留一点宽限，是为了让「本地那份旧清单先到、线上新清单后到」这种情况下
-           * 还能取到版本更高的那份。
+           * 只有「远端清单」返回成功时才启动宽限计时：本地 latest.json 往往 1ms 就读完，
+           * 如果让本地文件启动 1.8s~3s 倒计时，国内网络稍慢时远端新版还没返回就会被提前掐断，
+           * 用户永远看到「已是最新」。
            */
-          if (!graceTimer) {
+          if (isRemote && !graceTimer) {
             graceTimer = setTimeout(() => {
               if (best) settle();
             }, MANIFEST_GRACE);
@@ -637,10 +638,10 @@ async function downloadOne({ url, dest, expectedSize, report, minSpeed = 0 }) {
  * sha256 仍由清单把关，中间人改不了包的内容。
  */
 const ACCEL_PREFIXES = [
-  'https://ghfast.top/',
-  'https://gh-proxy.com/',
-  'https://gh.llkk.cc/',
   'https://ghproxy.net/',
+  'https://gh.nxnow.top/',
+  'https://cdn.gh-proxy.com/',
+  'https://gh-proxy.org/',
 ];
 
 /** 探测时每条线路要多少字节。太小测不出速度，太大白等。 */
@@ -652,16 +653,38 @@ const PROBE_MIN_SIZE = 2 * 1024 * 1024;
 /** 直连比最快的镜像慢不超过这个比例时，仍然优先直连。 */
 const DIRECT_PREFERENCE = 0.8;
 
-/** 由官方地址派生出候选线路：官方直连在最前，后面是各加速前缀。 */
+const GITHUB_URL_RE = /^https:\/\/(www\.)?(github\.com|(raw\.|objects\.)?githubusercontent\.com)\//i;
+const WRAPPED_GITHUB_RE = /^https?:\/\/[^/]+\/(https:\/\/(?:www\.)?(?:github\.com|(?:raw\.|objects\.)?githubusercontent\.com)\/.+)$/i;
+
+/**
+ * 如果下载地址已经被套了一层转发镜像前缀（例如 Gitee/GitCode 清单里写的
+ * `https://ghfast.top/https://github.com/...`），先把内层的 GitHub 原始地址剥出来。
+ * 这样即便那条默认镜像挂了，客户端也能正常展开其他可用镜像 + 官方直连，不再锁死在单一死链上。
+ */
+function unwrapGithubUrl(url) {
+  let cur = String(url || '').trim();
+  for (let i = 0; i < 3; i += 1) {
+    if (GITHUB_URL_RE.test(cur)) return cur;
+    const m = WRAPPED_GITHUB_RE.exec(cur);
+    if (!m) break;
+    cur = m[1];
+  }
+  return GITHUB_URL_RE.test(cur) ? cur : '';
+}
+
+/** 由官方地址（或已被镜像包装的地址）派生出完整候选线路：官方直连 + 全部可用加速前缀。 */
 function accelerateCandidates(url) {
   const raw = String(url || '').trim();
   if (!raw) return [];
-  const list = [raw];
-  if (/^https:\/\/(www\.)?(github\.com|githubusercontent\.com|raw\.githubusercontent\.com|objects\.githubusercontent\.com)\//i.test(raw)) {
-    for (const prefix of ACCEL_PREFIXES) {
-      const candidate = prefix + raw;
-      if (!list.includes(candidate)) list.push(candidate);
-    }
+  const canonical = unwrapGithubUrl(raw);
+  if (!canonical) return [raw];
+  const list = [canonical];
+  for (const prefix of ACCEL_PREFIXES) {
+    const candidate = prefix + canonical;
+    if (!list.includes(candidate)) list.push(candidate);
+  }
+  if (raw !== canonical && !list.includes(raw)) {
+    list.push(raw);
   }
   return list;
 }
@@ -765,19 +788,20 @@ async function rankSources(url, expectedSize = 0, options = {}) {
   if (!usable.length) return applyStartIndex(list, options.startIndex);
 
   usable.sort((a, b) => b.speed - a.speed);
+  const canonical = unwrapGithubUrl(url) || url;
   const fastest = usable[0];
-  const direct = usable.find((item) => item.url === url);
+  const direct = usable.find((item) => item.url === canonical);
 
   // 直连能用，且没比最快的镜像慢太多，就还是走直连
   if (direct && direct.speed >= fastest.speed * DIRECT_PREFERENCE) {
     return applyStartIndex(
-      [url, ...usable.filter((item) => item.url !== url).map((item) => item.url)],
+      [canonical, ...usable.filter((item) => item.url !== canonical).map((item) => item.url)],
       options.startIndex
     );
   }
   const ordered = usable.map((item) => item.url);
   // 没测通的官方地址留在最后兜底：万一最快的那条中途断了还有原路可退
-  if (!ordered.includes(url)) ordered.push(url);
+  if (!ordered.includes(canonical)) ordered.push(canonical);
   return applyStartIndex(ordered, options.startIndex);
 }
 
@@ -791,6 +815,7 @@ async function rankSources(url, expectedSize = 0, options = {}) {
 async function downloadHttp({ url, dest, expectedSize, report, sourceStartIndex = 0, directFirst = false }) {
   const official = String(url || '').trim();
   if (!official) throw new Error('没有可用的下载地址');
+  const canonical = unwrapGithubUrl(official) || official;
   const sources = await rankSources(official, expectedSize, { startIndex: sourceStartIndex, directFirst });
   let lastError = null;
   for (const source of sources) {
@@ -798,7 +823,7 @@ async function downloadHttp({ url, dest, expectedSize, report, sourceStartIndex 
       return await downloadOne({ url: source, dest, expectedSize, report });
     } catch (error) {
       // 只有官方直连地址返回 4xx 才说明发布物本身不存在；免费代理镜像经常 403/404，必须继续尝试下一条线路
-      if (error && error.retryable === false && source === official) throw error;
+      if (error && error.retryable === false && source === canonical) throw error;
       lastError = error;
       console.warn(`[update] 这条线路下载失败，换下一条：${source} — ${error && error.message}`);
     }
@@ -1943,10 +1968,17 @@ async function prepareRollback({ tempBase }) {
   };
 }
 
-/** 清理上一次留下的临时目录（尽力而为，备份目录不动）。 */
+/** 清理上一次留下的临时目录（尽力而为，备份目录不动；用 original-fs 绕开 Electron ASAR 虚拟层）。 */
 async function cleanTemp(tempBase) {
+  let rawFsp = fsp;
   try {
-    const entries = await fsp.readdir(tempBase, { withFileTypes: true });
+    const origFs = require('original-fs');
+    if (origFs && origFs.promises) rawFsp = origFs.promises;
+  } catch {
+    /* ignore */
+  }
+  try {
+    const entries = await rawFsp.readdir(tempBase, { withFileTypes: true });
     await Promise.all(
       entries
         .filter(
@@ -1954,7 +1986,7 @@ async function cleanTemp(tempBase) {
             entry.isDirectory() && entry.name.startsWith('vela-update-') && !entry.name.includes('staging')
         )
         .map((entry) =>
-          fsp.rm(path.join(tempBase, entry.name), { recursive: true, force: true }).catch(() => {})
+          rawFsp.rm(path.join(tempBase, entry.name), { recursive: true, force: true, maxRetries: 2, retryDelay: 120 }).catch(() => {})
         )
     );
   } catch {

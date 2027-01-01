@@ -54,14 +54,15 @@ const GAMES = {
   zzz: {
     key: 'zzz',
     name: '绝区零',
-    /*
-     * ★ 2026-12-18 修「我的角色只有 1 个」：
-     *   /zzz/index 的 avatar_list 只返回**展柜**（is_chosen 的那 1 个角色），
-     *   而 stats.avatar_num 明明是 43。实测 /zzz/avatar/basic 返回全部 43 个，
-     *   字段结构与 index 的 avatar_list 完全相同（id/level/name_mi18n/...），
-     *   normZzz 可直接复用。切到 basic 才能读到全量角色。
-     */
     listPath: '/event/game_record_zzz/api/zzz/avatar/basic',
+    listMethod: 'GET',
+    detailPath: '',
+    needsDetail: false,
+  },
+  bh3: {
+    key: 'bh3',
+    name: '崩坏3',
+    listPath: '/game_record/app/honkai3rd/api/characters',
     listMethod: 'GET',
     detailPath: '',
     needsDetail: false,
@@ -507,10 +508,63 @@ function normZzz(item) {
   };
 }
 
+const BH3_ATTR_CN = {
+  1: '生物', 2: '异能', 3: '机械', 4: '量子', 5: '虚数', 6: '星尘',
+};
+const BH3_RANK_CN = {
+  1: 'B', 2: 'A', 3: 'S', 4: 'SS', 5: 'SSS',
+};
+const BH3_STIG_POS = ['上位', '中位', '下位'];
+
+function normBh3(item) {
+  const wrap = (item && item.character) ? item.character : (item || {});
+  const av = wrap.avatar || wrap;
+  if (!av || !av.id) return null;
+  const star = Number(av.star) || 0;
+  const rarity = star >= 3 ? 5 : (star === 2 ? 4 : 3);
+  const w = wrap.weapon || null;
+  const weapon = w && w.name ? {
+    id: String(w.id || ''),
+    name: String(w.name || ''),
+    icon: String(w.icon || ''),
+    level: Number(w.level) || 1,
+    rarity: Number(w.rarity) || Number(w.max_rarity) || 5,
+    refine: 1,
+  } : null;
+  const stigs = Array.isArray(wrap.stigmatas) ? wrap.stigmatas : [];
+  const relics = stigs.filter((s) => s && s.name).map((s, idx) => ({
+    id: String(s.id || ''),
+    name: String(s.name || ''),
+    icon: String(s.icon || ''),
+    level: Number(s.level) || 0,
+    rarity: Number(s.rarity) || 5,
+    posName: BH3_STIG_POS[idx] || `圣痕 ${idx + 1}`,
+    set: '',
+    subs: [],
+  }));
+  return {
+    id: String(av.id),
+    name: String(av.name || ''),
+    icon: String(av.icon || ''),
+    splash: String(av.image || av.avatar_background_path || av.icon || ''),
+    rarity,
+    level: Number(av.level) || 1,
+    element: BH3_ATTR_CN[Number(av.attribute)] || '',
+    rank: star,
+    rankLabel: BH3_RANK_CN[star] || (star >= 3 ? 'S' : 'A'),
+    weapon,
+    relics,
+    properties: [],
+    skills: [],
+    hasDetail: Boolean(weapon || relics.length),
+  };
+}
+
 function normOne(game, item, propMap) {
   if (game === 'genshin') return normGenshin(item);
   if (game === 'starrail') return normStarrail(item, propMap);
   if (game === 'zzz') return normZzz(item);
+  if (game === 'bh3') return normBh3(item);
   return null;
 }
 
@@ -609,8 +663,13 @@ async function fetchList(miyoushe, { game, uid, server, cookie, providerId }) {
     });
     return { items: Array.isArray(data.list) ? data.list : [], propMap: {} };
   }
-  const api = `${def.listPath}?role_id=${encodeURIComponent(uid)}&server=${encodeURIComponent(server)}&need_wiki=false`;
+  const api = game === 'bh3'
+    ? `${def.listPath}?role_id=${encodeURIComponent(uid)}&server=${encodeURIComponent(server)}`
+    : `${def.listPath}?role_id=${encodeURIComponent(uid)}&server=${encodeURIComponent(server)}&need_wiki=false`;
   const data = await callRecord(miyoushe, cookie, providerId, game, api, 'GET');
+  if (game === 'bh3') {
+    return { items: Array.isArray(data.characters) ? data.characters : [], propMap: {} };
+  }
   /*
    * 星铁的 avatar/info 顺带回了 property_info（56 条词条定义），
    * 拿它把遗器里那些数字 type 翻成名字，比在代码里抄一张表可靠。

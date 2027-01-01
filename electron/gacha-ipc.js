@@ -446,8 +446,15 @@ function installGachaIpc(ctx) {
       }
     });
 
-    ipcMain.handle('gacha:ak-login', async () => {
+    ipcMain.handle('gacha:ak-login', async (_event, input = {}) => {
       const ses = session.fromPartition('persist:hypergryph');
+      if (input && input.addAccount) {
+        try {
+          await ses.clearStorageData({
+            storages: ['cookies', 'localstorage', 'indexdb', 'serviceworkers', 'cachestorage'],
+          });
+        } catch {}
+      }
       return new Promise((resolve) => {
         let settled = false;
         let polling = false;

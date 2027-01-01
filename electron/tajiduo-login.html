@@ -1,0 +1,306 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>登录塔吉多（异环）</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      font-family: "Microsoft YaHei", "PingFang SC", system-ui, -apple-system, sans-serif;
+      background: linear-gradient(145deg, #101622 0%, #172330 52%, #1d2d34 100%);
+      color: #f1f5f9;
+      user-select: none;
+    }
+    .wrap {
+      min-height: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+    .card {
+      width: 100%;
+      max-width: 420px;
+      background: rgba(15, 23, 34, 0.9);
+      border: 1px solid rgba(137, 194, 168, 0.28);
+      border-radius: 18px;
+      padding: 24px 24px 20px;
+      box-shadow: 0 22px 48px rgba(0, 0, 0, 0.44);
+      backdrop-filter: blur(16px);
+    }
+    .head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 12px;
+    }
+    .head h1 {
+      margin: 0;
+      font-size: 19px;
+      font-weight: 700;
+    }
+    .badge {
+      font-size: 11px;
+      padding: 3px 9px;
+      border-radius: 999px;
+      background: rgba(137, 194, 168, 0.18);
+      color: #9ce8cb;
+      border: 1px solid rgba(137, 194, 168, 0.38);
+      font-weight: 600;
+    }
+    .sub {
+      margin: 0 0 16px;
+      font-size: 12.5px;
+      line-height: 1.55;
+      color: #94a3b8;
+    }
+    .tabs {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+      padding: 4px;
+      border-radius: 12px;
+      background: rgba(30, 41, 59, 0.8);
+      margin-bottom: 18px;
+    }
+    .tab {
+      border: 0;
+      border-radius: 9px;
+      padding: 8px 10px;
+      font-size: 13px;
+      font-weight: 600;
+      color: #94a3b8;
+      background: transparent;
+      cursor: pointer;
+    }
+    .tab.is-on {
+      background: rgba(137, 194, 168, 0.22);
+      color: #e6fff5;
+      box-shadow: inset 0 0 0 1px rgba(137, 194, 168, 0.42);
+    }
+    .pane { display: none; }
+    .pane.is-on { display: block; }
+    .field { margin-bottom: 13px; }
+    .field label {
+      display: block;
+      font-size: 12px;
+      color: #cbd5e1;
+      margin-bottom: 6px;
+      font-weight: 600;
+    }
+    .row { display: flex; gap: 8px; }
+    input, textarea {
+      width: 100%;
+      border-radius: 10px;
+      border: 1px solid rgba(148, 163, 184, 0.26);
+      background: rgba(15, 23, 42, 0.72);
+      color: #f8fafc;
+      font-size: 13.5px;
+      padding: 10px 12px;
+      outline: none;
+      font-family: inherit;
+    }
+    input:focus, textarea:focus { border-color: #89c2a8; }
+    textarea { resize: vertical; min-height: 86px; font-family: Consolas, monospace; font-size: 12px; }
+    .btn {
+      border: 0;
+      border-radius: 10px;
+      padding: 10px 14px;
+      font-size: 13.5px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: opacity 0.15s ease;
+    }
+    .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+    .btn-primary {
+      width: 100%;
+      background: linear-gradient(135deg, #6fd6b0 0%, #48a98a 100%);
+      color: #0b241c;
+    }
+    .btn-ghost {
+      flex: none;
+      background: rgba(148, 163, 184, 0.15);
+      color: #e2e8f0;
+      border: 1px solid rgba(148, 163, 184, 0.28);
+      white-space: nowrap;
+    }
+    .msg {
+      margin-top: 12px;
+      padding: 9px 11px;
+      border-radius: 10px;
+      font-size: 12.5px;
+      line-height: 1.5;
+      display: none;
+    }
+    .msg.is-show { display: block; }
+    .msg.is-err { background: rgba(239, 68, 68, 0.16); color: #fecaca; border: 1px solid rgba(239, 68, 68, 0.32); }
+    .msg.is-ok { background: rgba(16, 185, 129, 0.16); color: #a7f3d0; border: 1px solid rgba(16, 185, 129, 0.35); }
+    .msg.is-info { background: rgba(137, 194, 168, 0.14); color: #d1fae5; border: 1px solid rgba(137, 194, 168, 0.3); }
+    .foot {
+      margin-top: 14px;
+      font-size: 11.5px;
+      color: #64748b;
+      text-align: center;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card">
+      <div class="head">
+        <h1>登录塔吉多</h1>
+        <span class="badge">异环官方社区</span>
+      </div>
+      <p class="sub">使用绑定《异环》的老虎 / 完美世界手机号登录塔吉多，可同步实时体力便笺、每日签到、都市档案与异能者完整面板。</p>
+
+      <div class="tabs">
+        <button type="button" class="tab is-on" data-tab="sms">手机验证码登录</button>
+        <button type="button" class="tab" data-tab="token">粘贴 RefreshToken</button>
+      </div>
+
+      <div class="pane is-on" id="pane-sms">
+        <div class="field">
+          <label for="mobile">手机号（+86）</label>
+          <input id="mobile" type="tel" maxlength="11" placeholder="输入绑定异环的 11 位手机号" autocomplete="off" />
+        </div>
+        <div class="field">
+          <label for="code">短信验证码</label>
+          <div class="row">
+            <input id="code" type="text" maxlength="8" placeholder="输入短信验证码" autocomplete="off" />
+            <button type="button" class="btn btn-ghost" id="btn-send">获取验证码</button>
+          </div>
+        </div>
+        <button type="button" class="btn btn-primary" id="btn-sms-login">登录并同步异环档案</button>
+      </div>
+
+      <div class="pane" id="pane-token">
+        <div class="field">
+          <label for="rtoken">塔吉多 refreshToken</label>
+          <textarea id="rtoken" placeholder="粘贴塔吉多 App 的 refreshToken（仅加密保存在本机）"></textarea>
+        </div>
+        <button type="button" class="btn btn-primary" id="btn-token-login">验证并绑定</button>
+      </div>
+
+      <div class="msg" id="msg"></div>
+      <div class="foot">凭据仅通过系统 safeStorage 加密保存在本机，不会上传第三方服务器</div>
+    </div>
+  </div>
+  <script>
+    const msgEl = document.getElementById('msg');
+    const mobileEl = document.getElementById('mobile');
+    const codeEl = document.getElementById('code');
+    const sendBtn = document.getElementById('btn-send');
+    const smsLoginBtn = document.getElementById('btn-sms-login');
+    const rtokenEl = document.getElementById('rtoken');
+    const tokenLoginBtn = document.getElementById('btn-token-login');
+
+    function showMsg(text, kind) {
+      msgEl.textContent = text;
+      msgEl.className = 'msg is-show ' + (kind === 'ok' ? 'is-ok' : kind === 'err' ? 'is-err' : 'is-info');
+    }
+
+    document.querySelectorAll('.tab').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const target = btn.dataset.tab;
+        document.querySelectorAll('.tab').forEach((b) => b.classList.toggle('is-on', b === btn));
+        document.querySelectorAll('.pane').forEach((p) => p.classList.toggle('is-on', p.id === 'pane-' + target));
+        msgEl.className = 'msg';
+      });
+    });
+
+    let countdown = 0;
+    let timer = null;
+    function startCountdown() {
+      countdown = 60;
+      sendBtn.disabled = true;
+      sendBtn.textContent = countdown + 's 后重发';
+      timer = setInterval(() => {
+        countdown -= 1;
+        if (countdown <= 0) {
+          clearInterval(timer);
+          sendBtn.disabled = false;
+          sendBtn.textContent = '获取验证码';
+        } else {
+          sendBtn.textContent = countdown + 's 后重发';
+        }
+      }, 1000);
+    }
+
+    sendBtn.addEventListener('click', async () => {
+      const mobile = mobileEl.value.trim();
+      if (!/^1[3-9]\d{9}$/.test(mobile)) {
+        showMsg('请输入正确的 11 位中国大陆手机号', 'err');
+        return;
+      }
+      sendBtn.disabled = true;
+      showMsg('正在发送验证码…', 'info');
+      try {
+        const res = await window.tajiduoLogin.sendSms({ mobile });
+        if (res && res.ok) {
+          showMsg(res.message || '验证码已发送，请注意查收', 'ok');
+          startCountdown();
+        } else {
+          sendBtn.disabled = false;
+          showMsg((res && res.error) || '发送验证码失败', 'err');
+        }
+      } catch (e) {
+        sendBtn.disabled = false;
+        showMsg(String((e && e.message) || e), 'err');
+      }
+    });
+
+    smsLoginBtn.addEventListener('click', async () => {
+      const mobile = mobileEl.value.trim();
+      const code = codeEl.value.trim();
+      if (!/^1[3-9]\d{9}$/.test(mobile)) {
+        showMsg('请输入正确的手机号', 'err');
+        return;
+      }
+      if (!/^\d{4,8}$/.test(code)) {
+        showMsg('请输入短信验证码', 'err');
+        return;
+      }
+      smsLoginBtn.disabled = true;
+      showMsg('正在登录塔吉多并读取异环角色…', 'info');
+      try {
+        const res = await window.tajiduoLogin.submitSms({ mobile, code });
+        if (res && res.ok) {
+          showMsg('登录成功，正在同步异环数据…', 'ok');
+        } else {
+          smsLoginBtn.disabled = false;
+          showMsg((res && res.error) || '登录失败', 'err');
+        }
+      } catch (e) {
+        smsLoginBtn.disabled = false;
+        showMsg(String((e && e.message) || e), 'err');
+      }
+    });
+
+    tokenLoginBtn.addEventListener('click', async () => {
+      const refreshToken = rtokenEl.value.trim();
+      if (!refreshToken) {
+        showMsg('请粘贴塔吉多 refreshToken', 'err');
+        return;
+      }
+      tokenLoginBtn.disabled = true;
+      showMsg('正在校验 refreshToken 并读取异环角色…', 'info');
+      try {
+        const res = await window.tajiduoLogin.submitToken({ refreshToken });
+        if (res && res.ok) {
+          showMsg('绑定成功，正在同步异环数据…', 'ok');
+        } else {
+          tokenLoginBtn.disabled = false;
+          showMsg((res && res.error) || 'Token 校验失败', 'err');
+        }
+      } catch (e) {
+        tokenLoginBtn.disabled = false;
+        showMsg(String((e && e.message) || e), 'err');
+      }
+    });
+  </script>
+</body>
+</html>

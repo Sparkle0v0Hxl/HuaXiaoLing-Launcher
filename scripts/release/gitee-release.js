@@ -38,7 +38,7 @@ const minisign = require('../../electron/minisign');
 const OWNER = 'SparkleHxl';
 const REPO = 'hxl-update';
 const BRANCH = 'master';
-const DEFAULT_MIRROR = 'https://ghfast.top/';
+const DEFAULT_MIRROR = 'https://ghproxy.net/';
 
 const token = (process.env.GITEE_TOKEN || '').trim();
 const BUILD = process.env.BUILD_DIR || 'H:\\HXL-pack\\dist';

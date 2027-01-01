@@ -27,6 +27,7 @@ const { promisify } = require('node:util');
 const execFileAsync = promisify(execFile);
 
 const { PROFILES, findSevenZip, decryptManifest, encryptManifest } = require('./endfield-packs');
+const { httpFetch, directFetch } = require('./http-fetch');
 const linkSource = require('./link-source');
 const netThrottle = require('./net-throttle');
 
@@ -100,7 +101,7 @@ async function fetchLatest(profile, version = '') {
       },
     ],
   };
-  const response = await fetch(profile.api, {
+  const response = await httpFetch(profile.api, {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'user-agent': UA },
     body: JSON.stringify(body),
@@ -328,14 +329,17 @@ async function downloadPack(pack, target, signal, onTick) {
     offset = 0;
   }
   let lastError = null;
-  for (let attempt = 0; attempt < 3; attempt += 1) {
+  for (let attempt = 0; attempt < 5; attempt += 1) {
     throwIfCancelled(signal);
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 30 * 60 * 1000);
+    const connectTimer = setTimeout(() => controller.abort(new Error('连接超时（30 秒未响应）')), 30 * 1000);
+    let stallTimer = null;
+    let shouldResetTmp = false;
     try {
       const headers = { 'user-agent': UA };
       if (offset > 0) headers.range = `bytes=${offset}-`;
-      const response = await fetch(pack.url, { headers, signal: controller.signal });
+      const response = await directFetch(pack.url, { headers, signal: controller.signal });
+      clearTimeout(connectTimer);
       if (!response.ok && response.status !== 206) throw new Error(`HTTP ${response.status}`);
       if (response.status === 206) {
         const from = Number((response.headers.get('content-range') || '').split('/')[0]?.split('-')[0]);
@@ -350,11 +354,18 @@ async function downloadPack(pack, target, signal, onTick) {
         resumed = false;
       }
       if (offset > 0 && !resumed) offset = 0;
+      let lastDataAt = Date.now();
+      stallTimer = setInterval(() => {
+        if (Date.now() - lastDataAt > 60 * 1000) {
+          controller.abort(new Error('下载卡顿（60 秒无数据）'));
+        }
+      }, 5000);
       const handle = await fsp.open(tmp, resumed ? 'r+' : 'w');
       try {
         let position = offset;
         if (!response.body) throw new Error('响应没有数据体');
         for await (const piece of response.body) {
+          lastDataAt = Date.now();
           throwIfCancelled(signal);
           await handle.write(piece, 0, piece.length, position);
           position += piece.length;
@@ -362,23 +373,39 @@ async function downloadPack(pack, target, signal, onTick) {
           onTick?.(piece.length);
         }
         await handle.truncate(position);
+        offset = position;
       } finally {
         await handle.close();
       }
-      clearTimeout(timer);
+      clearInterval(stallTimer);
+      stallTimer = null;
       if (pack.size && (await fsp.stat(tmp)).size !== pack.size) {
+        shouldResetTmp = true;
         throw new Error(`大小不符（${(await fsp.stat(tmp)).size} ≠ ${pack.size}）`);
       }
-      if (pack.md5 && (await md5File(tmp)) !== pack.md5) throw new Error(`${path.basename(target)} 校验失败（md5 不符）`);
+      if (pack.md5 && (await md5File(tmp)) !== pack.md5) {
+        shouldResetTmp = true;
+        throw new Error(`${path.basename(target)} 校验失败（md5 不符）`);
+      }
       await fsp.rm(target, { force: true });
       await fsp.rename(tmp, target);
       return;
     } catch (error) {
-      clearTimeout(timer);
+      clearTimeout(connectTimer);
+      if (stallTimer) clearInterval(stallTimer);
+      if (signal?.cancelled) throw error;
       lastError = error;
-      await fsp.rm(tmp, { force: true }).catch(() => {});
-      offset = 0;
-      await new Promise((resolve) => setTimeout(resolve, 800 * (attempt + 1)));
+      if (shouldResetTmp) {
+        await fsp.rm(tmp, { force: true }).catch(() => {});
+        offset = 0;
+      } else {
+        try {
+          offset = (await fsp.stat(tmp)).size || 0;
+        } catch {
+          offset = 0;
+        }
+      }
+      await new Promise((resolve) => setTimeout(resolve, Math.min(8000, 1000 * (attempt + 1))));
     }
   }
   throw new Error(`预下载包下载失败 ${path.basename(target)}：${lastError?.message || '未知错误'}`);
@@ -753,7 +780,7 @@ async function applyEndfieldPredownload({ channel, installRoot, signal, onProgre
     // 差分清单地址也按同一份来源取（pre_patch 优先），否则会拿正式更新那份清单去套预下载的包。
     const patchInfoUrl = String(sourceList?.v2_patch_info_url || latest.patch?.v2_patch_info_url || '');
     if (!manifest && patchInfoUrl) {
-      const response = await fetch(patchInfoUrl, {
+      const response = await httpFetch(patchInfoUrl, {
         headers: { 'user-agent': UA },
         signal: AbortSignal.timeout(60000),
       });

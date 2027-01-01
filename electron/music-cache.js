@@ -20,10 +20,11 @@
  */
 
 const fs = require('fs');
+const fsp = require('fs/promises');
 const path = require('path');
 const crypto = require('crypto');
 
-const DEFAULT_CONFIG = { musicCache: true, musicCacheLimitMB: 2048 };
+const DEFAULT_CONFIG = { musicCache: true, musicCacheLimitMB: 0 };
 const CONFIG_FILE = 'config.json';
 const KNOWN_EXT = ['mp3', 'flac', 'ogg', 'wav', 'm4a', 'aac', 'wma', 'ape', 'opus', 'webm'];
 
@@ -136,7 +137,7 @@ function sidecarOf(dir, key) {
 function getCached(song, level) {
   try {
     const cfg = readConfig();
-    if (cfg.musicCache === false || Number(cfg.musicCacheLimitMB) === 0) return null;
+    if (cfg.musicCache === false) return null;
     const dir = musicCacheDir();
     const key = hashKey(song, level);
     const metaPath = sidecarOf(dir, key);
@@ -272,7 +273,7 @@ async function downloadOne(url, song, level, key) {
 function saveFromUrl(url, song, level) {
   try {
     const cfg = readConfig();
-    if (cfg.musicCache === false || Number(cfg.musicCacheLimitMB) === 0) return Promise.resolve(null);
+    if (cfg.musicCache === false) return Promise.resolve(null);
     if (!/^https?:\/\//i.test(String(url || ''))) return Promise.resolve(null);
     const key = hashKey(song, level);
     if (downloads.has(key)) return downloads.get(key);
@@ -290,12 +291,22 @@ function saveFromUrl(url, song, level) {
 function pruneToLimit() {
   try {
     const cfg = readConfig();
-    const cap = (Number(cfg.musicCacheLimitMB) || 0) * 1024 * 1024;
-    if (!cap) return;
     const dir = musicCacheDir();
+    const cap = (Number(cfg.musicCacheLimitMB) || 0) * 1024 * 1024;
     const items = [];
     let total = 0;
+    const recentCutoff = Date.now() - 10 * 60 * 1000;
     for (const name of fs.readdirSync(dir)) {
+      if (name.endsWith('.part')) {
+        const partPath = path.join(dir, name);
+        try {
+          if (fs.statSync(partPath).mtimeMs < recentCutoff) fs.unlinkSync(partPath);
+        } catch {
+          /* ignore */
+        }
+        continue;
+      }
+      if (!cap) continue;
       if (!name.endsWith('.json') || name === CONFIG_FILE) continue;
       const metaPath = path.join(dir, name);
       try {
@@ -314,7 +325,7 @@ function pruneToLimit() {
         /* 坏 sidecar 跳过 */
       }
     }
-    if (total <= cap) return;
+    if (!cap || total <= cap) return;
     const target = cap * 0.9;
     items.sort((a, b) => a.lastUsedAt - b.lastUsedAt);
     for (const item of items) {
@@ -469,6 +480,97 @@ function installMusicCacheProtocol() {
   });
 }
 
+async function listCachedSongs(dirOverride) {
+  const dir = dirOverride || musicCacheDir();
+  const items = [];
+  let totalBytes = 0;
+  try {
+    const names = await fsp.readdir(dir);
+    for (const name of names) {
+      if (!name.endsWith('.json') || name === CONFIG_FILE) continue;
+      const key = name.slice(0, -5);
+      if (!/^[a-f0-9]{40}$/i.test(key)) continue;
+      const metaPath = path.join(dir, name);
+      try {
+        const raw = await fsp.readFile(metaPath, 'utf8');
+        const meta = JSON.parse(raw);
+        const ext = String(meta.ext || 'mp3').toLowerCase();
+        const audioPath = path.join(dir, `${key}.${ext}`);
+        const st = await fsp.stat(audioPath);
+        if (!st || !st.isFile()) continue;
+        const bytes = st.size || 0;
+        totalBytes += bytes;
+        items.push({
+          key,
+          title: String(meta.title || '').trim() || '未命名曲目',
+          artist: String(meta.artist || '').trim(),
+          album: String(meta.album || '').trim(),
+          ext,
+          bytes,
+          lastUsedAt: Number(meta.lastUsedAt) || st.mtimeMs || 0,
+          createdAt: Number(meta.createdAt) || st.birthtimeMs || 0,
+        });
+      } catch {
+        /* 孤立 sidecar 或坏 JSON 跳过 */
+      }
+    }
+  } catch {
+    /* 目录不存在返回空列表 */
+  }
+  items.sort((a, b) => b.bytes - a.bytes);
+  return { totalBytes, count: items.length, items };
+}
+
+async function deleteCachedSongs(keys, dirOverride) {
+  const dir = dirOverride || musicCacheDir();
+  const list = Array.isArray(keys) ? keys : [keys];
+  let removed = 0;
+  let freed = 0;
+  for (const rawKey of list) {
+    const key = String(rawKey || '').trim();
+    if (!/^[a-f0-9]{40}$/i.test(key)) continue;
+    const metaPath = path.join(dir, `${key}.json`);
+    let ext = '';
+    try {
+      const meta = JSON.parse(await fsp.readFile(metaPath, 'utf8'));
+      ext = String(meta.ext || '').toLowerCase();
+    } catch {
+      /* sidecar 不可读则按常见扩展名探测 */
+    }
+    const candidates = ext ? [ext] : KNOWN_EXT;
+    let deletedAudio = false;
+    for (const candidateExt of candidates) {
+      const audioPath = path.join(dir, `${key}.${candidateExt}`);
+      try {
+        const st = await fsp.stat(audioPath);
+        await fsp.unlink(audioPath);
+        freed += st.size || 0;
+        deletedAudio = true;
+        break;
+      } catch {
+        /* 换下一个扩展名 */
+      }
+    }
+    let deletedMeta = false;
+    try {
+      await fsp.unlink(metaPath);
+      deletedMeta = true;
+    } catch {
+      /* ignore */
+    }
+    if (deletedAudio || deletedMeta) removed += 1;
+  }
+  if (removed > 0) {
+    try {
+      const source = require('./music-source');
+      if (source && typeof source.clearResolveCache === 'function') source.clearResolveCache();
+    } catch {
+      /* ignore */
+    }
+  }
+  return { ok: true, removed, freed, stats: stats() };
+}
+
 function installMusicCacheIpc(_ctx) {
   const { ipcMain, shell } = require('electron');
   const reg = (channel, fn) => {
@@ -480,6 +582,8 @@ function installMusicCacheIpc(_ctx) {
     ipcMain.handle(channel, fn);
   };
   reg('music-cache:stats', async () => stats());
+  reg('music-cache:list', async () => listCachedSongs());
+  reg('music-cache:delete', async (_event, keys) => deleteCachedSongs(keys));
   reg('music-cache:clear', async () => clear());
   reg('music-cache:open', async () => {
     try {
@@ -499,6 +603,8 @@ module.exports = {
   saveFromUrl,
   pruneToLimit,
   stats,
+  listCachedSongs,
+  deleteCachedSongs,
   clear,
   installMusicCacheProtocol,
   installMusicCacheIpc,

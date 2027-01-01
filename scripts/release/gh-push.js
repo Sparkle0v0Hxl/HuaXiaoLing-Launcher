@@ -28,9 +28,13 @@ async function api(method, url, body) {
       });
       const text = await r.text();
       let json = null;
-      try { json = text ? JSON.parse(text) : null; } catch { json = { raw: text.slice(0, 300) }; }
+      let notJson = false;
+      try { json = text ? JSON.parse(text) : null; } catch { json = { raw: text.slice(0, 300) }; notJson = true; }
       if (!r.ok) {
-        if ((r.status === 403 || r.status === 429) && i < 3) { await new Promise(s => setTimeout(s, 3000)); continue; }
+        // 2027-01-01：本机加速/代理层偶发回 502/408 或 GitHub HTML 错误页（"Bad request · GitHub"），
+        // 这类是瞬时故障不是请求有问题 —— 统一退避重试，别把整个发布链打断。
+        const transient = r.status === 408 || r.status >= 500 || (r.status === 400 && (notJson || /^\s*</.test(text)));
+        if ((transient || r.status === 403 || r.status === 429) && i < 3) { await new Promise(s => setTimeout(s, 3000 * (i + 1))); continue; }
         return { ok: false, status: r.status, json };
       }
       return { ok: true, status: r.status, json };

@@ -20,6 +20,7 @@ const GAME_KEY_TO_BIZ = {
   starrail: 'hkrpg_cn',
   zzz: 'nap_cn',
   bh3: 'bh3_cn',
+  hyg: 'hyg_cn',
 };
 
 const BIZ_TO_GAME_KEY = {
@@ -27,6 +28,7 @@ const BIZ_TO_GAME_KEY = {
   hkrpg_cn: 'starrail',
   nap_cn: 'zzz',
   bh3_cn: 'bh3',
+  hyg_cn: 'hyg',
 };
 
 const SIGN_GAMES = {
@@ -60,6 +62,14 @@ const SIGN_GAMES = {
     actId: 'e202306201626331',
     url: 'https://api-takumi.mihoyo.com/event/luna/sign',
     signGame: 'bh3',
+    origin: 'https://act.mihoyo.com',
+  },
+  hyg_cn: {
+    gameKey: 'hyg',
+    name: '星布谷地',
+    actId: 'e202611241658231',
+    url: 'https://api-takumi.mihoyo.com/event/luna/sign',
+    signGame: 'planet',
     origin: 'https://act.mihoyo.com',
   },
 };

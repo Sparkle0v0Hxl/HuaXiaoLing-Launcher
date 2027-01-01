@@ -1535,6 +1535,7 @@ function installServersIpc(ctx) {
             await updateEndfieldGame({
               root: installDir,
               channel: packChannel,
+              signal,
               onProgress: (progress) =>
                 send('sophon:progress', {
                   jobId,

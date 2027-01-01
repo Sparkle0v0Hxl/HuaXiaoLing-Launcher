@@ -10,6 +10,7 @@ function subscribe(channel, callback) {
 
 contextBridge.exposeInMainWorld('launcher', {
   getState: () => ipcRenderer.invoke('state:get'),
+  notifyFirstPaint: () => ipcRenderer.send('app:first-paint'),
   getInfo: () => ipcRenderer.invoke('app:info'),
   gameNotices: (gameId) => ipcRenderer.invoke('game:notices', gameId),
   // 完整更新说明（打包进来的 更新说明.md）
@@ -90,6 +91,27 @@ contextBridge.exposeInMainWorld('launcher', {
     sign: (input) => ipcRenderer.invoke('kuro:sign', input),
   },
 
+  // 塔吉多（异环官方社区与游戏档案数据源）
+  tajiduo: {
+    login: (input) => ipcRenderer.invoke('tajiduo:login', input),
+    loginToken: (input) => ipcRenderer.invoke('tajiduo:login-token', input),
+    status: (input) => ipcRenderer.invoke('tajiduo:status', input),
+    roles: (input) => ipcRenderer.invoke('tajiduo:roles', input),
+    logout: (input) => ipcRenderer.invoke('tajiduo:logout', input),
+    useAccount: (input) => ipcRenderer.invoke('tajiduo:use-account', input),
+    note: (input) => ipcRenderer.invoke('tajiduo:note', input),
+    record: (input) => ipcRenderer.invoke('tajiduo:record', input),
+    sign: (input) => ipcRenderer.invoke('tajiduo:sign', input),
+  },
+
+  // 蛮啾通行证（蓝色星原：旅谣）
+  manjuu: {
+    login: (input) => ipcRenderer.invoke('manjuu:login', input),
+    status: (input) => ipcRenderer.invoke('manjuu:status', input),
+    useAccount: (input) => ipcRenderer.invoke('manjuu:use-account', input),
+    logout: (input) => ipcRenderer.invoke('manjuu:logout', input),
+  },
+
   // 崩坏3 渠道扫码器
   bh3Scanner: {
     open: () => ipcRenderer.invoke('bh3-scanner:open'),
@@ -166,6 +188,15 @@ contextBridge.exposeInMainWorld('launcher', {
   // 单向 send：补间期间每帧都调，不需要回值，也不该为它排一条请求-响应往返
   startNavResize: (delta) => ipcRenderer.send('window:start-nav-resize', { delta }),
   startNavCollapse: () => ipcRenderer.invoke('window:start-nav-collapse'),
+  // 启动页外扩独立侧栏伴随窗口（紧贴主窗左沿滑出，零封面拉伸/位移）
+  startNavDrawer: {
+    open: (input) => ipcRenderer.invoke('start-nav-drawer:open', input),
+    close: (input) => ipcRenderer.invoke('start-nav-drawer:close', input),
+    resize: (input) => ipcRenderer.invoke('start-nav-drawer:resize', input),
+    sync: (payload) => ipcRenderer.send('start-nav-drawer:sync', payload),
+    onAction: (callback) => subscribe('start-nav-drawer:action', callback),
+    onClosed: (callback) => subscribe('start-nav-drawer:closed', callback),
+  },
 
   onState: (callback) => subscribe('state:changed', callback),
   onToast: (callback) => subscribe('toast', callback),
@@ -381,8 +412,10 @@ contextBridge.exposeInMainWorld('launcher', {
   /* 删掉一张链接导入的歌单：按 id 精确从缓存剔除（合并写遇到空列表会跳过，救不了删除） */
   musicRemovePlaylist: (payload) => ipcRenderer.invoke('music:playlist-remove', payload || {}),
   musicResolve: (input) => ipcRenderer.invoke('music:resolve', input),
-  /* 音乐缓存：统计 / 清空 / 打开缓存目录 / 同步开关与上限 */
+  /* 音乐缓存：统计 / 列表 / 逐首删除 / 清空 / 打开缓存目录 / 同步开关与上限 */
   musicCacheStats: () => ipcRenderer.invoke('music-cache:stats'),
+  musicCacheList: () => ipcRenderer.invoke('music-cache:list'),
+  musicCacheDelete: (keys) => ipcRenderer.invoke('music-cache:delete', keys),
   musicCacheClear: () => ipcRenderer.invoke('music-cache:clear'),
   musicCacheOpen: () => ipcRenderer.invoke('music-cache:open'),
   musicCacheConfig: (patch) => ipcRenderer.invoke('music-cache:config', patch || {}),
@@ -442,7 +475,7 @@ contextBridge.exposeInMainWorld('launcher', {
 
   /* 文件管理：分类统计与按类清理（只碰 userData 里明确列出的目录） */
   storage: {
-    usage: () => ipcRenderer.invoke('fs:usage'),
+    usage: (opts) => ipcRenderer.invoke('fs:usage', opts),
     clean: (id) => ipcRenderer.invoke('fs:clean', { id }),
   },
   openUpdateLog: () => ipcRenderer.invoke('app:open-update-log'),
@@ -510,7 +543,7 @@ contextBridge.exposeInMainWorld('launcher', {
      */
     akList: () => ipcRenderer.invoke('gacha:ak-list'),
     akBind: (token) => ipcRenderer.invoke('gacha:ak-bind', { token }),
-    akLogin: () => ipcRenderer.invoke('gacha:ak-login'),
+    akLogin: (input) => ipcRenderer.invoke('gacha:ak-login', input),
     akRemove: (id) => ipcRenderer.invoke('gacha:ak-remove', { id }),
     akActive: (id) => ipcRenderer.invoke('gacha:ak-active', { id }),
     stokenActive: (input) => ipcRenderer.invoke('gacha:stoken-active', input),

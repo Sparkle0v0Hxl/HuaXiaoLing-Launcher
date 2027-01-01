@@ -27,6 +27,7 @@ const { execFileSync } = require('node:child_process');
 const azur = require('./azur-packages');
 const azurSwitch = require('./azur-switch');
 const azurLauncher = require('./azur-launcher');
+const { httpFetch } = require('./http-fetch');
 
 /** 暂存目录：<游戏目录>\_hxl_predownload\<目标版本>\ */
 const STAGING_DIR = '_hxl_predownload';
@@ -341,7 +342,14 @@ async function downloadOne(entry, destAbs, signal) {
   for (let attempt = 0; attempt < 3; attempt += 1) {
     try {
       if (signal && (signal.cancelled || signal.aborted)) throw new Error('已取消');
-      const res = await fetch(url, { signal: signal && signal.aborted ? signal : undefined });
+      const reqSignals = [AbortSignal.timeout(60000)];
+      if (signal && typeof signal.aborted === 'boolean' && typeof signal.addEventListener === 'function') {
+        reqSignals.push(signal);
+      }
+      const reqSignal = reqSignals.length > 1 && typeof AbortSignal.any === 'function'
+        ? AbortSignal.any(reqSignals)
+        : reqSignals[0];
+      const res = await httpFetch(url, { signal: reqSignal });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const buf = Buffer.from(await res.arrayBuffer());
       const md5 = crypto.createHash('md5').update(buf).digest('hex');

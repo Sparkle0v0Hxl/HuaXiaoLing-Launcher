@@ -60,6 +60,7 @@ const { installPostartIpc } = require('./postart-ipc');
 const { installHoyolabIpc } = require('./hoyolab-ipc');
 const { installMiniBrowserIpc, toggleMiniBrowser, toggleMiniLock } = require('./mini-browser');
 const { installCompassIpc, toggleCompass, toggleCompassLock } = require('./compass-overlay');
+const { installStartNavDrawerIpc, prewarmStartNavDrawer } = require('./start-nav-drawer');
 // 主题包：一个包 = userData/art-pack/<id>/ 目录，带 theme.json（名字/皮肤/强调色/配色）。
 // 图片名单、包 id 校验、配色白名单、资源回落顺序全在这个模块里，主进程与渲染层共用同一份口径。
 /*
@@ -222,7 +223,7 @@ const diagnostics = require('./diagnostics');
 const { rotateLogIfOversized, createExpiredGachaSigStore } = require('./log-rotate');
 // 诊断报告里要写「当前内置的签名公钥是谁」，用同一个常量，避免两处各写一份对不上
 const minisign = require('./minisign');
-const { describeStorage, cleanGroup, cleanSafe } = require('./file-manager');
+const { describeStorage, cleanGroup, cleanSafe, cleanStartupTemp } = require('./file-manager');
 const { resolveLiveRoom } = require('./live-rooms');
 const { installLiveIpc } = require('./live-ipc');
 const { startDanmaku, pollDanmaku, stopDanmaku } = require('./live-danmaku');
@@ -254,6 +255,9 @@ const skland = require('./skland');
 const { installSklandIpc } = require('./skland-ipc');
 const kuro = require('./kuro');
 const { installKuroIpc } = require('./kuro-ipc');
+const tajiduo = require('./tajiduo');
+const { installTajiduoIpc } = require('./tajiduo-ipc');
+const { installManjuuIpc } = require('./manjuu-ipc');
 const { installBh3ScannerIpc } = require('./bh3-scanner-ipc');
 const { installGachaIpc } = require('./gacha-ipc');
 const { installServersIpc } = require('./servers-ipc');
@@ -2022,7 +2026,7 @@ const OFFICIAL_SITES = {
   endfield: 'https://endfield.hypergryph.com/',
   // 2.4.0 合并：明日方舟官网（封面同步 / 公告都用它）
   arknights: 'https://ak.hypergryph.com/',
-  neverness: 'https://nte.perfectworld.com/en/',
+  neverness: 'https://yh.wanmei.com/',
   // 鸣潮官网（库洛）
   wutheringwaves: 'https://www.kurogames.com/',
   // 蓝色星原：旅谣官网（蛮啾 / 上海蛮奈网络科技，2026-11-26 接入）
@@ -2460,26 +2464,46 @@ function pickArknightsCover(html) {
 
 function pickNevernessCover(html) {
   const candidates = [];
-  const pattern =
-    /https:\/\/nte\.perfectworld\.com\/[^"'\s>]+\/images\/(cover|main)(\d{6})\/([^"'\s>]+?\.(?:jpg|jpeg|png))/gi;
-  for (const match of html.matchAll(pattern)) {
+  const seen = new Set();
+  const skipFileRe = /(?:logo|icon|btn|qr|qrcode|arrow|title|txt|text|avatar|mask|dot|loading)/i;
+  const addCandidate = (rawUrl, kind, dateStr, file) => {
+    let url = rawUrl;
+    try {
+      url = new URL(rawUrl, 'https://yh.wanmei.com/').href;
+    } catch {
+      return;
+    }
+    if (!/^https:\/\/yh\.wanmei\.com\//i.test(url)) return;
+    if (/\/m\//i.test(url) || skipFileRe.test(file)) return;
+    if (seen.has(url)) return;
+    seen.add(url);
     candidates.push({
-      url: match[0],
-      kind: match[1].toLowerCase(),
-      date: Number(match[2]),
-      file: match[3].toLowerCase(),
+      url,
+      kind: kind.toLowerCase(),
+      date: Number(dateStr),
+      file: file.toLowerCase(),
     });
+  };
+  const absPattern =
+    /https:\/\/yh\.wanmei\.com\/images\/(cover|main)(\d{6})\/([^"'\s>]+?\.(?:jpg|jpeg|png|webp))/gi;
+  for (const match of html.matchAll(absPattern)) {
+    addCandidate(match[0], match[1], match[2], match[3]);
+  }
+  const relPattern =
+    /(?:["'(=\s])((?:\.\.?\/|\/)?images\/(cover|main)(\d{6})\/([^"'\s)>]+?\.(?:jpg|jpeg|png|webp)))/gi;
+  for (const match of html.matchAll(relPattern)) {
+    addCandidate(match[1], match[2], match[3], match[4]);
   }
   if (!candidates.length) return '';
   candidates.sort((a, b) => {
     if (b.date !== a.date) return b.date - a.date;
     if (a.kind !== b.kind) return a.kind === 'cover' ? -1 : 1;
     const score = (item) => {
-      let value = 1;
-      if (item.file.includes('slide2')) value = 3;
-      else if (item.file.includes('slide1')) value = 2;
-      if (item.url.includes('/m/')) value -= 0.5;
-      return value;
+      if (item.file.includes('box3slide1')) return 5;
+      if (item.file.includes('slide1')) return 4;
+      if (item.file.includes('box3slide2')) return 3;
+      if (item.file.includes('slide2')) return 2;
+      return 1;
     };
     return score(b) - score(a);
   });
@@ -2491,13 +2515,13 @@ async function ensureNevernessCover() {
   const game = store.data.games.find((item) => item.builtinKey === 'neverness');
   if (!game) return;
   const cachedCover =
-    game.cover && /^covers\/official-neverness\.(?:jpg|jpeg|png)$/i.test(game.cover)
+    game.cover && /^covers\/official-neverness\.(?:jpg|jpeg|png|webp)$/i.test(game.cover)
       ? path.join(app.getPath('userData'), game.cover)
       : null;
-  let imageUrl = 'https://nte.perfectworld.com/en/images/cover260930/slide2.jpg';
+  let imageUrl = 'https://yh.wanmei.com/images/cover261217/box3Slide1.jpg';
   let liveVersion = '';
   try {
-    const page = await fetch('https://nte.perfectworld.com/en/', {
+    const page = await fetch('https://yh.wanmei.com/', {
       headers: { 'user-agent': BROWSER_UA, accept: 'text/html' },
       signal: AbortSignal.timeout(15000),
     });
@@ -2518,9 +2542,11 @@ async function ensureNevernessCover() {
   } catch {
     /* use fallback hero */
   }
+  const hasLegacyEnCover = String(game.nevernessCoverUrl || '').includes('nte.perfectworld.com');
   // 已经有一张缓存图、且这次没抓到「新版本号」也没换封面地址就别反复下；
-  // 版本号变了（或首页换了新的 cover 路径）才重新拉，这样异环大版本更新后封面会自动跟着换。
+  // 版本号变了（或首页换了新的 cover 路径，或仍是旧英文服封面）才重新拉。
   if (
+    !hasLegacyEnCover &&
     cachedCover &&
     fs.existsSync(cachedCover) &&
     (!liveVersion || liveVersion === game.nevernessCoverVersion) &&
@@ -2530,7 +2556,7 @@ async function ensureNevernessCover() {
   }
   try {
     const response = await fetch(imageUrl, {
-      headers: { 'user-agent': BROWSER_UA, referer: 'https://nte.perfectworld.com/en/', accept: 'image/*' },
+      headers: { 'user-agent': BROWSER_UA, referer: 'https://yh.wanmei.com/', accept: 'image/*' },
       signal: AbortSignal.timeout(25000),
     });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
@@ -3058,6 +3084,10 @@ async function syncOfficialGame(game, backgrounds) {
           ogImage = '';
         }
       }
+      // 蓝色星原官网的 og:image 是正方形小图标 .png，会覆盖并删掉随包内置的 4K 官方主视觉 official-azurpromilia.jpg
+      if (game.builtinKey === 'azurpromilia') {
+        ogImage = '';
+      }
       if (game.builtinKey === 'endfield') {
         const endfieldCover = pickEndfieldCover(html);
         if (endfieldCover) {
@@ -3074,7 +3104,7 @@ async function syncOfficialGame(game, backgrounds) {
           html.match(/web_event[_-]([0-9]+(?:\.[0-9]+)?)/i);
         if (nteVersion) version = nteVersion[1];
         const nteImage = pickNevernessCover(html);
-        if (nteImage) ogImage = nteImage;
+        ogImage = nteImage || '';
       }
       // 2.4.0 合并：明日方舟封面同步（官网轮播活动图 / 最新上传图）
       if (game.builtinKey === 'arknights') {
@@ -9476,7 +9506,7 @@ async function applyProxySettings() {
     if (rules) {
       await target.setProxy({ proxyRules: rules, proxyBypassRules: '<local>' });
     } else {
-      await target.setProxy({ mode: 'direct' });
+      await target.setProxy({ mode: 'system' });
     }
   } catch {
     /* 代理填错不该让启动器起不来 */
@@ -9506,11 +9536,11 @@ function applyDownloadLimit() {
  * 差得远，自己解析迟早出错。
  */
 async function readSystemProxy() {
-  const target = session.defaultSession;
-  if (!target) return { ok: false, rules: '', detail: '当前没有可用的网络会话' };
+  const probe = session.fromPartition(`hxl-sys-proxy-${Date.now()}`, { cache: false });
   let raw = '';
   try {
-    raw = await target.resolveProxy('https://raw.githubusercontent.com/');
+    await probe.setProxy({ mode: 'system' });
+    raw = await probe.resolveProxy('https://raw.githubusercontent.com/');
   } catch (error) {
     return { ok: false, rules: '', detail: `读不到系统代理：${error.message}` };
   }
@@ -10222,6 +10252,7 @@ function createWindow() {
   const bounds = initialWindowBounds();
   const minSize = adaptiveMinSize(bounds);
   const maxSize = adaptiveMaxSize(bounds);
+  const savedTheme = store?.data?.settings?.theme === 'light' ? 'light' : 'dark';
   win = new BrowserWindow({
     width: bounds.width,
     height: bounds.height,
@@ -10232,7 +10263,7 @@ function createWindow() {
     maxWidth: maxSize.width,
     maxHeight: maxSize.height,
     show: false,
-    backgroundColor: '#0b060b',
+    backgroundColor: savedTheme === 'light' ? '#f6edde' : '#0b060b',
     title: '花筱灵启动器',
     icon: loadWindowIcon(),
     frame: process.platform === 'win32' ? false : true,
@@ -10384,6 +10415,8 @@ function createWindow() {
     // 提权重启之后把刚才点的那款游戏接上：用户点「开始游戏」→ 弹一次 UAC →
     // 启动器以管理员重开 → 这里自动继续开，不用他再点第二次。
     setTimeout(() => resumePendingLaunch(), 1600);
+    // 预热启动页外扩侧栏伴随窗口（不抢焦点、隐藏就绪，首次点击零延迟）
+    setTimeout(() => prewarmStartNavDrawer(win), 800);
     // 同理，因为权限不足被打断的更新也接着做：重启回来如果还挡着，
     // 预检会再报一次，至少不会出现「点了以管理员重启，回来什么都没有」。
     setTimeout(() => resumePendingUpdate(), 2000);
@@ -10480,6 +10513,63 @@ win.webContents.on('did-finish-load', () => {
 });
 
 
+  let readyToShow = false;
+  let rendererFirstPainted = process.env.HXL_LEGACY_SCRIPTS === '1';
+  let revealed = false;
+  let revealStartedAt = 0;
+  let revealTimer = null;
+
+  const revealMainWindow = () => {
+    if (revealed) return;
+    revealed = true;
+    if (revealTimer) {
+      clearTimeout(revealTimer);
+      revealTimer = null;
+    }
+    if (!win || win.isDestroyed()) return;
+    win.show();
+    if (splashWindow && !splashWindow.isDestroyed()) {
+      splashWindow.webContents
+        .executeJavaScript('document.body.classList.add("leaving")')
+        .catch(() => {});
+      const currentSplash = splashWindow;
+      setTimeout(() => {
+        if (currentSplash && !currentSplash.isDestroyed()) currentSplash.close();
+      }, 300);
+    }
+  };
+
+  const checkReveal = () => {
+    if (revealed || !readyToShow) return;
+    const gone = !splashWindow || splashWindow.isDestroyed();
+    const shownLongEnough = splashShownAt && Date.now() - splashShownAt >= 1050;
+    const timedOut = revealStartedAt && Date.now() - revealStartedAt >= 4500;
+    if (((gone || shownLongEnough) && rendererFirstPainted) || timedOut) {
+      revealMainWindow();
+      return;
+    }
+    if (!revealTimer) {
+      revealTimer = setTimeout(() => {
+        revealTimer = null;
+        checkReveal();
+      }, 50);
+    }
+  };
+
+  const onFirstPaint = (event) => {
+    if (!win || win.isDestroyed() || event.sender !== win.webContents) return;
+    rendererFirstPainted = true;
+    checkReveal();
+  };
+  ipcMain.on('app:first-paint', onFirstPaint);
+  win.once('closed', () => {
+    ipcMain.removeListener('app:first-paint', onFirstPaint);
+    if (revealTimer) {
+      clearTimeout(revealTimer);
+      revealTimer = null;
+    }
+  });
+
   win.once('ready-to-show', () => {
     // 启动时恢复上次选的窗口材质（必须在窗口可见前设好，否则会闪一下不透明底）
     try {
@@ -10490,37 +10580,13 @@ win.webContents.on('did-finish-load', () => {
     } catch (error) {
       console.warn('[material] 恢复失败:', error.message);
     }
-    const reveal = () => {
-      if (!win || win.isDestroyed()) return;
-      win.show();
-      if (splashWindow && !splashWindow.isDestroyed()) {
-        splashWindow.webContents
-          .executeJavaScript('document.body.classList.add("leaving")')
-          .catch(() => {});
-        const currentSplash = splashWindow;
-        setTimeout(() => {
-          if (currentSplash && !currentSplash.isDestroyed()) currentSplash.close();
-        }, 300);
-      }
-    };
     /*
-     * 加载图「一闪就没」的根因：以前是「主窗 ready-to-show 后固定等 1050ms」，
-     * 而 splash 的 show 在另一条事件链（ready-to-show）。GPU 首帧一慢，splash
-     * 还藏在 show:false 就被加 leaving 关掉，用户只看到直接进主界面。
-     * 现在改成等「splash 真的显示过 + 至少 1050ms」才放行；没建 splash 或它已被销毁则立即放行；
-     * 2500ms 硬上限兜底，GPU 再慢也不会把启动挂死。
-     * 现在改成等「splash 真的显示过 + 至少 1050ms」才放行；没建 splash 或它已被销毁则立即放行；
-     * 2500ms 硬上限兜底，GPU 再慢也不会把启动挂死。
+     * 既等 splash 显示够 1050ms，也等渲染层 boot() 完成首帧绘制并回发 app:first-paint，
+     * 避免先闪出未渲染的深色空壳（v2.4.0 / 大小姐 / 黑屏 .view）；4500ms 硬上限兜底。
      */
-    const started = Date.now();
-    const waitForSplash = () => {
-      const gone = !splashWindow || splashWindow.isDestroyed();
-      const shownLongEnough = splashShownAt && Date.now() - splashShownAt >= 1050;
-      const timedOut = Date.now() - started >= 2500;
-      if (gone || shownLongEnough || timedOut) reveal();
-      else setTimeout(waitForSplash, 50);
-    };
-    waitForSplash();
+    readyToShow = true;
+    revealStartedAt = Date.now();
+    checkReveal();
   });
 
   win.on('close', (event) => {
@@ -11584,6 +11650,15 @@ function installIpc() {
     win,
   });
 
+  const tajiduoBridge = installTajiduoIpc({
+    tajiduo,
+    win,
+  });
+
+  installManjuuIpc({
+    win,
+  });
+
   installBh3ScannerIpc({
     win,
     userData: () => app.getPath('userData'),
@@ -11801,7 +11876,7 @@ function installIpc() {
    * 数据全落 userData/codex/（设计文档 §11.1 第 4 条的数据目录隔离），
    * 不碰 GameFile.db、不改 launcher-data 既有键。
    */
-  installCodexIpc({ getStore: () => store, readHoyolabStore, pickHoyolabAccount, sklandBridge, kuroBridge });
+  installCodexIpc({ getStore: () => store, readHoyolabStore, pickHoyolabAccount, sklandBridge, kuroBridge, tajiduoBridge });
   // 原神成就自动读取（YaeAchievement.exe → UIAF），不改其它模块
   installYaeIpc({ userData: () => app.getPath('userData'), getStore: () => store, writeLog: writeLaunchLog });
   // 星铁成就清单：achv:meta（公开资料表，只读缓存）+ 米游社星铁「成就攻略」同步
@@ -11814,6 +11889,7 @@ function installIpc() {
   installDialogIpc({ win });
   installMiniBrowserIpc({ app });
   installCompassIpc({ app });
+  installStartNavDrawerIpc({ getMainWindow: () => win });
   installBackgroundIpc({ getOfficialSyncState: () => officialSyncState });
   installInstallIpc({ fetchLatestForChannel, shell });
   installArknightsIpc({ targetExists, send, pushState, ARKNIGHTS_CN_CHANNELS, updateEndfieldGame, externalLinkSources, endfieldPackWritableRoot, ARKNIGHTS_OFFICIAL_PROFILE, ARKNIGHTS_BILIBILI_PROFILE, verifyArknightsSource, updateEndfieldProfile, refreshPackChannels, getStore: () => store, getRunning: () => running, invalidateRuntimesAfterUpdate });
@@ -11827,7 +11903,21 @@ function installIpc() {
     setNtePredownloadAbort: (value) => { ntePredownloadAbort = value; },
   });
   installScreenshotsIpc({ targetExists, screenshotAllow, getStore: () => store });
-  installMiscIpc({
+  const isDownloadOrUpdateBusy = () => {
+    if (
+      Array.isArray(downloads?.items) &&
+      downloads.items.some(
+        (item) => item && (item.status === 'downloading' || item.status === 'queued')
+      )
+    ) {
+      return true;
+    }
+    if (sophonJobs.size > 0) return true;
+    if (predownloadJobs.size > 0) return true;
+    if (updateStatus?.downloading) return true;
+    return false;
+  };
+  const miscIpc = installMiscIpc({
     describeStorage, cleanSafe, pushState, cleanGroup, setStarRailFps, snapshot, pathToFileURL,
     neteaseGet, NETEASE_URL_BATCH, wuwaExeAt, findWeGameWuwaRoots, findWeGameDownloadRoots,
     WEGAME_WUWA_ID, pathsOverlap, send, sendProgress, hardlinkTree, updateLogDirs, updateStatus,
@@ -11839,6 +11929,7 @@ function installIpc() {
     minisign,
     os,
     setBh3OfficialRetry: (value) => { bh3OfficialRetry = Number(value) || 0; },
+    isDownloadBusy: isDownloadOrUpdateBusy,
   });
 
   // 更新弹窗配图（同人图）：读缓存，需要时刷新
@@ -15034,7 +15125,11 @@ globalThis.__hxlNeteaseWarmup = () => startNeteaseService(normalizeNeteaseBase()
   });
 
   // 把预热入口交出去：installIpc 里的这些函数是闭包，外面拿不到
-  return { primeGraphicsCache };
+  return {
+    primeGraphicsCache,
+    primeStorageCache: miscIpc?.primeStorageCache,
+    invalidateStorageCache: miscIpc?.invalidateStorageCache,
+  };
 }
 
 function normalizeGame(input) {
@@ -16047,6 +16142,50 @@ app.whenReady().then(async () => {
     store.data.settings.codex.enabled = true;
     bootStoreDirty = true;
   }
+  /*
+   * 手动解压覆盖冲突自检（2026-12-31）：
+   *   1) 旧便携版为展开目录 resources/app，手动解压新版 Portable.zip 后会与 resources/app.asar
+   *      并存，Electron 优先加载旧 resources/app 导致报错或版本停在旧版；这里把残留旧目录归档。
+   *   2) 解压覆盖时若托盘里旧进程未退出或解压工具中文乱码导致关键运行时文件缺失，给出明确中文提示。
+   */
+  if (app.isPackaged) {
+    try {
+      const exeDir = path.dirname(process.execPath);
+      const resDir = path.join(exeDir, 'resources');
+      const asarFile = path.join(resDir, 'app.asar');
+      const legacyAppDir = path.join(resDir, 'app');
+      if (fs.existsSync(asarFile) && fs.existsSync(legacyAppDir)) {
+        const archiveDir = path.join(app.getPath('userData'), 'tmp', `legacy-app-${Date.now()}`);
+        try {
+          fs.mkdirSync(path.dirname(archiveDir), { recursive: true });
+          fs.renameSync(legacyAppDir, archiveDir);
+          writeLaunchLog(`[startup] 检测到 resources/app 与 app.asar 并存，已归档旧目录到 ${archiveDir}`);
+        } catch {
+          try {
+            fs.rmSync(legacyAppDir, { recursive: true, force: true });
+            writeLaunchLog('[startup] 检测到 resources/app 与 app.asar 并存，已清理旧展开目录');
+          } catch (cleanErr) {
+            writeLaunchLog(`[startup] 清理残留 resources/app 失败：${(cleanErr && cleanErr.message) || cleanErr}`);
+          }
+        }
+      }
+      const zhPak = path.join(exeDir, 'locales', 'zh-CN.pak');
+      if (!fs.existsSync(zhPak)) {
+        writeLaunchLog(`[startup] 关键语言包缺失：${zhPak}`);
+        try {
+          dialog.showErrorBox(
+            '花筱灵启动器文件不完整',
+            '检测到程序目录缺少关键运行时文件（locales\\zh-CN.pak），可能是手动解压覆盖时启动器仍在托盘运行，或解压工具编码异常所致。\n\n' +
+              '建议恢复方式：\n' +
+              '1. 先从右下角系统托盘彻底退出启动器；\n' +
+              '2. 推荐使用安装版（Setup.exe）直接覆盖安装，或将便携包解压到干净目录后把旧目录的 data 文件夹拷过去（账号与抽卡数据都在 data 里，不会丢失）。'
+          );
+        } catch { /* ignore */ }
+      }
+    } catch {
+      /* 自检失败绝不阻断正常启动 */
+    }
+  }
   // 代理要在任何联网动作之前生效（更新检查、封面、公告都在后面）
   await applyProxySettings();
   // 限速同样要在启动时就装上：开机自动检查更新那次下载也会受它约束
@@ -16338,7 +16477,35 @@ app.whenReady().then(async () => {
   setTimeout(startKuroGachaWatcher, 5000);
   // 自更新：开机后 15 秒查一次，之后每 6 小时一次（老版本机器靠这个收到提示）
   settlePreviousUpdate();
-  updater.cleanTemp(updateTempBase()).catch(() => {});
+  // 每次启动自动清理安全临时文件与过期游戏下载缓存（3.5s 后异步执行，不抢首帧；
+  // 统一替代 updater.cleanTemp 避免竞态锁住 app.asar），清理完毕立即预热文件管理统计快照。
+  setTimeout(() => {
+    cleanStartupTemp(app.getPath('userData'), {
+      isBusy: () => {
+        if (
+          Array.isArray(downloads?.items) &&
+          downloads.items.some(
+            (item) => item && (item.status === 'downloading' || item.status === 'queued')
+          )
+        ) {
+          return true;
+        }
+        if (sophonJobs.size > 0) return true;
+        if (predownloadJobs.size > 0) return true;
+        if (updateStatus?.downloading) return true;
+        return false;
+      },
+      log: writeLaunchLog,
+      games: store?.data?.games || [],
+      bundleCovers: path.join(app.getAppPath(), 'data', 'covers'),
+    })
+      .catch((error) => {
+        writeLaunchLog(`[startup-clean] 未捕获异常：${error?.message || error}`);
+      })
+      .finally(() => {
+        ipc?.primeStorageCache?.();
+      });
+  }, 3500);
   setTimeout(() => autoCheckLauncherUpdate(), 15000);
   setInterval(() => autoCheckLauncherUpdate(), 6 * 60 * 60 * 1000);
   setTimeout(async () => {

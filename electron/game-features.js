@@ -91,6 +91,24 @@ const FEATURES = [
     site: 'kuro',
   },
   {
+    key: 'nte-explore',
+    name: '探索与成就',
+    eyebrow: 'EXPLORATION',
+    desc: '海特洛市各区探索进度与金银铜成就统计',
+    category: 'record',
+    needsLogin: true,
+    site: 'tajiduo',
+  },
+  {
+    key: 'nte-assets',
+    name: '房产与载具',
+    eyebrow: 'CITY ASSETS',
+    desc: '海特洛市都市房产、居住角色与载具车库收藏',
+    category: 'record',
+    needsLogin: true,
+    site: 'tajiduo',
+  },
+  {
     key: 'theater',
     name: '幻想真境剧诗',
     eyebrow: 'IMAGINARIUM',
@@ -124,6 +142,16 @@ const FEATURES = [
     name: '记忆战场',
     eyebrow: 'BATTLE FIELD',
     desc: '本周记忆战场 BOSS 与最高得分',
+    category: 'record',
+    needsLogin: true,
+    site: 'game-record',
+  },
+  {
+    // 往世乐土：崩坏3 的深层序列挑战战报
+    key: 'god-war',
+    name: '往世乐土',
+    eyebrow: 'ELYSIAN REALM',
+    desc: '往世乐土深层序列最高难度与通关记录',
     category: 'record',
     needsLogin: true,
     site: 'game-record',
@@ -344,7 +372,11 @@ const GAMES = [
     vendor: 'mihoyo',
     launcher: 'hyp',
     accent: '#ffcf76',
-    login: null,
+    login: {
+      provider: 'miyoushe',
+      methods: ['qrcode', 'sms', 'password'],
+      note: '米游社星布谷地专区（hyg_cn），支持角色绑定与每日自动签到',
+    },
   },
   {
     key: 'endfield',
@@ -374,9 +406,9 @@ const GAMES = [
     launcher: 'nte',
     accent: '#89c2a8',
     login: {
-      provider: 'perfectworld',
-      methods: ['password'],
-      note: '完美世界通行证；目前只用于启动游戏，官方暂无对外战绩接口',
+      provider: 'tajiduo',
+      methods: ['sms', 'token'],
+      note: '塔吉多 / 完美世界账号；登录后可看实时体力、每日签到、都市档案与异能者面板',
     },
   },
   {
@@ -440,6 +472,19 @@ const GAMES = [
      *
      * 目前没有任何战绩 / 抽卡对外接口，能力表里只有本机数据。
      */
+    login: {
+      provider: 'manjuu',
+      methods: ['sms', 'password'],
+      note: '蛮啾通行证；可同步蓝色星原账号与角色 UID 信息',
+    },
+  },
+  {
+    key: 'silverpalace',
+    name: '白银之城',
+    subtitle: 'Silver Palace',
+    vendor: 'happyelements',
+    launcher: 'silverpalace',
+    accent: '#b8c4d8',
     login: null,
   },
 ];
@@ -572,15 +617,21 @@ const TRAITS = {
     },
     'ultra-endless': {
       kind: 'game-record',
-      host: 'act',
-      referer: 'act',
-      api: '/game_record/appv2/honkai3rd/api/note?server={server}&role_id={role_id}',
+      host: 'record',
+      referer: 'record',
+      api: '/game_record/app/honkai3rd/api/newAbyssReport?server={server}&role_id={role_id}',
     },
     'battle-field': {
       kind: 'game-record',
-      host: 'act',
-      referer: 'act',
-      api: '/game_record/appv2/honkai3rd/api/note?server={server}&role_id={role_id}',
+      host: 'record',
+      referer: 'record',
+      api: '/game_record/app/honkai3rd/api/battleFieldReport?server={server}&role_id={role_id}',
+    },
+    'god-war': {
+      kind: 'game-record',
+      host: 'record',
+      referer: 'record',
+      api: '/game_record/app/honkai3rd/api/godWar?server={server}&role_id={role_id}',
     },
     'play-time': { kind: 'local' },
     screenshot: { kind: 'local' },
@@ -589,32 +640,18 @@ const TRAITS = {
     graphics: { kind: 'registry', key: 'HKCU\\Software\\miHoYo\\Honkai Impact 3' },
     'install-manager': { kind: 'hyp' },
     notice: { kind: 'notice', api: 'bh3' },
-    codex: { kind: 'surface', state: 'none', reason: '图鉴数据源还没有接入（圣芙蕾雅档案馆可在概览页「资料站」进入）' },
-    mine: { kind: 'surface', state: 'none', reason: '玩家角色数据还没有接入' },
+    codex: { kind: 'surface', state: 'ok', provider: '圣芙蕾雅档案馆 · 米游社官方百科' },
+    mine: { kind: 'surface', state: 'ok', provider: '米游社官方女武神名册' },
+    bench: { kind: 'surface', state: 'ok', provider: '女武神养成攻略与材料计算' },
     achievements: { kind: 'surface', state: 'partial' },
   },
   hyg: {
-    /*
-     * 星布谷地的能力表（2026-12-02 接入）。
-     *
-     * 只写已经能确证的四项：
-     *   play-time / screenshot —— 纯本地统计，与游戏内部结构无关
-     *   install-manager: hyp —— 官方 HoYoPlay 清单（实测 2244 文件 / 13.204 GiB，
-     *     现有 sophon 引擎直接可消费），所以它和米家四游一样归在 hyp 这一类
-     *   notice —— 走 hyp-connect 的 getGameContent，hyg_cn 在 cocos 公告体系里
-     *     （和崩坏3 同一条链路）
-     *
-     * 不写的：
-     *   gacha —— 没有可用的公开抽卡记录 operation host（见 GAMES 里的说明）
-     *   daily-note / 各种战绩 —— 官方没有对外端点
-     * graphics（2026-12-22 补齐）：实测 HKCU\Software\miHoYo\星布谷地 下有一整套
-     *   Unity Screenmanager 画质值（与自动探测命中的是同一个键），挂成 trait，不再每次探测。
-     */
     'play-time': { kind: 'local' },
     screenshot: { kind: 'local' },
     graphics: { kind: 'registry', key: 'HKCU\\Software\\miHoYo\\星布谷地' },
     'install-manager': { kind: 'hyp' },
     notice: { kind: 'notice', api: 'hyg' },
+    codex: { kind: 'surface', state: 'ok', provider: '星布谷地官方百科 · 观测枢' },
   },
   endfield: {
     /*
@@ -643,12 +680,17 @@ const TRAITS = {
     graphics: { kind: 'registry', key: 'HKCU\\Software\\Hypergryph\\Endfield' },
   },
   neverness: {
+    'daily-note': { kind: 'tajiduo', api: 'apihub/awapi/yh/roleHome' },
+    'nte-explore': { kind: 'tajiduo', api: 'apihub/awapi/yh/areaProgress' },
+    'nte-assets': { kind: 'tajiduo', api: 'apihub/awapi/yh/realestate' },
     gacha: { kind: 'db', table: 'GachaImport' },
     'play-time': { kind: 'local' },
     screenshot: { kind: 'local' },
     'install-manager': { kind: 'pack', id: 'neverness' },
     notice: { kind: 'notice', api: 'neverness' },
     codex: { kind: 'surface', state: 'ok', provider: '公开资料 · 异环社区 WIKI（ntestation.com · 社区）' },
+    mine: { kind: 'surface', state: 'ok', provider: '塔吉多官方异能者档案' },
+    bench: { kind: 'surface', state: 'ok', provider: '异能者养成攻略与材料计算' },
   },
   arknights: {
     'play-time': { kind: 'local' },
@@ -693,6 +735,11 @@ const TRAITS = {
     // 只有静态资料（档案/属性/技能/临阶/故事/推荐），没有玩家数据接口。
     codex: { kind: 'surface', state: 'ok', provider: '公开资料站 · 星原档案室（非官方）' },
   },
+  silverpalace: {
+    'play-time': { kind: 'local' },
+    screenshot: { kind: 'local' },
+    'install-manager': { kind: 'pack', id: 'silverpalace' },
+  },
 };
 
 /* ------------------------------------------------------------------ */
@@ -725,6 +772,7 @@ const LOGIN_PROVIDERS = {
       starrail: 'https://www.miyoushe.com/sr/',
       zzz: 'https://www.miyoushe.com/zzz/',
       bh3: 'https://www.miyoushe.com/bh3/',
+      hyg: 'https://www.miyoushe.com/planet/',
     },
     cookieDomains: ['miyoushe.com', 'mihoyo.com', 'hoyolab.com'],
     // Starward 用的就是这套：等 header__avatarwrp 出现就点它
@@ -756,7 +804,7 @@ const LOGIN_PROVIDERS = {
       refererRecord: 'https://webstatic.mihoyo.com/',
       refererAct: 'https://act.mihoyo.com/',
     },
-    gameBiz: { genshin: 'hk4e_cn', starrail: 'hkrpg_cn', zzz: 'nap_cn', bh3: 'bh3_cn' },
+    gameBiz: { genshin: 'hk4e_cn', starrail: 'hkrpg_cn', zzz: 'nap_cn', bh3: 'bh3_cn', hyg: 'hyg_cn' },
   },
   /** HoYoLAB（国际服） */
   hoyolab: {
@@ -813,11 +861,30 @@ const LOGIN_PROVIDERS = {
     label: '完美世界通行证',
     home: 'https://yh.wanmei.com/',
     cookieDomains: ['perfectworld.com', 'wanmei.com'],
-    /* 官网的登录弹窗是「获取验证码」+ 账号密码两套入口 */
     openDialogScript: '',
     methods: ['sms', 'password'],
     api: {},
     gameBiz: { neverness: 'nte_cn' },
+  },
+  tajiduo: {
+    id: 'tajiduo',
+    label: '塔吉多',
+    home: 'https://yh.wanmei.com/',
+    cookieDomains: ['tajiduo.com', 'wanmei.com', 'laohu.com'],
+    openDialogScript: '',
+    methods: ['sms', 'token'],
+    api: {},
+    gameBiz: { neverness: '1289' },
+  },
+  manjuu: {
+    id: 'manjuu',
+    label: '蛮啾通行证',
+    home: 'https://pay.manjuu.com/azurpromilia/',
+    cookieDomains: ['manjuu.com'],
+    openDialogScript: '',
+    methods: ['sms', 'password'],
+    api: {},
+    gameBiz: { azurpromilia: '35' },
   },
   /** 库街区（库洛）：鸣潮 / 战双，未内置，留给后续扩展 */
   kuro: {

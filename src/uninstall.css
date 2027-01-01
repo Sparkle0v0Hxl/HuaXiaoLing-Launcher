@@ -46,7 +46,7 @@ html, body {
   inset: 0;
   background:
     linear-gradient(90deg, rgba(20, 22, 30, 0.82) 0%, rgba(20, 22, 30, 0.56) 54%, rgba(20, 22, 30, 0.24) 100%),
-    url('assets/setup-bg.webp') center / cover no-repeat;
+    url('../src-esm/assets/setup-bg.webp') center / cover no-repeat;
   z-index: 0;
 }
 

@@ -337,6 +337,8 @@ async function uninstallInfo(installDir) {
  * 窗口尺寸和安装程序对齐（720×480，无边框），用的是主程序 asar 里的图。
  */
 function runUninstallWindow({ BrowserWindow, ipcMain, app, rootDir }) {
+  const iconPng = path.join(rootDir, 'build', 'icon-window-64.png');
+  const winIcon = fs.existsSync(iconPng) ? iconPng : path.join(rootDir, 'build', 'icon.ico');
   const win = new BrowserWindow({
     width: 720,
     height: 480,
@@ -346,6 +348,7 @@ function runUninstallWindow({ BrowserWindow, ipcMain, app, rootDir }) {
     frame: false,
     backgroundColor: '#202020',
     show: false,
+    icon: winIcon,
     title: `卸载 ${APP_NAME}`,
     webPreferences: {
       preload: path.join(__dirname, 'uninstall-preload.js'),

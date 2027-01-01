@@ -686,10 +686,11 @@ async function downloadChunkFile(url, target, expectedSize, expectedMd5, signal,
     throwIfCancelled(signal);
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 10 * 60 * 1000);
+    let stallTimer = null;
     try {
       const headers = { 'user-agent': UA, accept: '*/*' };
       if (offset > 0) headers.range = `bytes=${offset}-`;
-      const response = await fetch(url, { headers, signal: controller.signal });
+      const response = await directFetch(url, { headers, signal: controller.signal });
       // 200 = 服务端不支持续传，从头写；206 = 接着上次的写
       if (!response.ok && response.status !== 206) throw new Error(`HTTP ${response.status}`);
       if (response.status === 206) {
@@ -706,11 +707,16 @@ async function downloadChunkFile(url, target, expectedSize, expectedMd5, signal,
         resumed = false;
       }
       if (offset > 0 && !resumed) offset = 0;
+      let lastDataAt = Date.now();
+      stallTimer = setInterval(() => {
+        if (Date.now() - lastDataAt > 60 * 1000) controller.abort(new Error('下载卡顿（60 秒无数据）'));
+      }, 5000);
       const handle = await fsp.open(tmp, resumed ? 'r+' : 'w');
       try {
         let position = offset;
         if (!response.body) throw new Error('响应没有数据体');
         for await (const piece of response.body) {
+          lastDataAt = Date.now();
           throwIfCancelled(signal);
           await handle.write(piece, 0, piece.length, position);
           position += piece.length;
@@ -722,6 +728,8 @@ async function downloadChunkFile(url, target, expectedSize, expectedMd5, signal,
       } finally {
         await handle.close();
       }
+      clearInterval(stallTimer);
+      stallTimer = null;
       clearTimeout(timer);
       if (expectedSize && (await fsp.stat(tmp)).size !== expectedSize) {
         throw new Error(`大小不符（${(await fsp.stat(tmp)).size} ≠ ${expectedSize}）`);
@@ -733,6 +741,7 @@ async function downloadChunkFile(url, target, expectedSize, expectedMd5, signal,
       return;
     } catch (error) {
       clearTimeout(timer);
+      if (stallTimer) clearInterval(stallTimer);
       lastError = error;
       await fsp.rm(tmp, { force: true }).catch(() => {});
       offset = 0;
